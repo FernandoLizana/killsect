@@ -7,12 +7,42 @@ export default async function operation(req: Request, res: Response): Promise<vo
   await handler(req, res, async (redis) => {
     const id = roomCode(query(req.query.code)); const op = query(req.query.operation);
     if (op === 'join') { method(req, 'POST'); return join(redis, id, body(req)); }
+    if (op === 'resume') {
+      method(req, 'POST'); const data = body(req);
+      return locked(redis, id, async () => {
+        const stored = await load(redis, id); const player = authenticate(stored, data.playerToken);
+        await save(redis, stored);
+        return { room: stored.room, playerId: player.id };
+      });
+    }
+    if (op === 'leave') {
+      method(req, 'POST'); const data = body(req);
+      return locked(redis, id, async () => {
+        const stored = await load(redis, id); const player = authenticate(stored, data.playerToken);
+        if (player.isHost) {
+          await redis.del(`room:${id}`, `room:${id}:actions`); await redis.zrem('rooms:public', id);
+        } else {
+          stored.room.players = stored.room.players.filter((item) => item.id !== player.id);
+          delete stored.tokens[data.playerToken as string];
+          await save(redis, stored);
+        }
+        return { left: true };
+      });
+    }
     if (op === 'state') {
       method(req, 'GET');
       const raw = query(req.query.since) ?? '-1';
       if (!/^-1$|^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return fail(400, 'Invalid since');
       return locked(redis, id, async () => {
         const stored = await load(redis, id);
+        if (stored.room.status === 'in_match') {
+          const room = stored.room;
+          await save(redis, stored);
+          return {
+            room, roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId,
+            schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
+          };
+        }
         const actions = await redis.lrange<TurnAction>(`room:${id}:actions`, Number(raw) + 1, -1);
         await save(redis, stored);
         return { room: stored.room, actions };
@@ -54,6 +84,10 @@ export default async function operation(req: Request, res: Response): Promise<vo
         await redis.rpush(`room:${id}:actions`, turn);
       }
       await save(redis, stored);
+      if (op === 'start') return {
+        room, roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId,
+        schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
+      };
       return { room };
     });
   });

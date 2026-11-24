@@ -23,6 +23,16 @@ const strings = {
   insecticide: ['Insecticida', 'Bug Spray'], flamethrower: ['Lanzallamas', 'Flamethrower'],
   wings: ['Alas', 'Wing Burst'], fly: ['Volar', 'Fly'],
   invalidPlacement: ['Elige suelo cercano', 'Choose nearby ground'],
+  online: ['Duelo online', 'Online'], onlineDesc: ['Crea una sala o únete a un duelo.', 'Create a room or join a duel.'], onlineTitle: ['Duelo online', 'Online duel'],
+  createRoom: ['Crear sala', 'Create room'], roomName: ['Nombre de la sala', 'Room name'], visibility: ['Visibilidad', 'Visibility'], publicRoom: ['Pública', 'Public'], privateRoom: ['Privada', 'Private'],
+  joinRoom: ['Unirse a sala', 'Join room'], playerName: ['Tu nombre', 'Your name'], roomCode: ['Código de sala', 'Room code'], quickJoin: ['Unirse rápido', 'Quick join'], publicRooms: ['Salas públicas', 'Public rooms'], noRooms: ['No hay salas públicas disponibles.', 'No public rooms are available.'],
+  waitingRoom: ['Sala de espera', 'Waiting room'], roomCodeShare: ['Código de sala', 'Room code'], copyLink: ['Copiar enlace', 'Copy link'], copied: ['Enlace copiado', 'Link copied'], copyUnavailable: ['No se pudo copiar. Puedes compartir el código.', 'Could not copy. You can share the code instead.'],
+  host: ['Anfitrión', 'Host'], playerCount: ['Jugadores', 'Players'], level: ['Planeta', 'Level'], scheme: ['Esquema', 'Scheme'], readyState: ['Listo', 'Ready'], notReady: ['No listo', 'Not ready'],
+  roomCodeInvalid: ['Código inválido. Debe tener 6 caracteres; O, 0, I y 1 no se permiten.', 'Invalid code. It must have 6 characters; O, 0, I and 1 are not allowed.'], roomNotFound: ['No se encontró la sala.', 'Room not found.'], roomFull: ['La sala está llena.', 'The room is full.'], roomStarted: ['La partida ya empezó.', 'The match has already started.'],
+  onlineNotConfigured: ['Online no está configurado.', 'Online is not configured.'], onlineRateLimited: ['Demasiadas solicitudes. Espera un momento e inténtalo de nuevo.', 'Too many requests. Wait a moment and try again.'], onlineUnavailable: ['El servicio online no está disponible. Inténtalo de nuevo.', 'The online service is unavailable. Try again.'], onlineNetworkError: ['No se pudo conectar. Comprueba tu conexión e inténtalo de nuevo.', 'Could not connect. Check your connection and try again.'], onlineError: ['No se pudo completar la solicitud online.', 'The online request could not be completed.'],
+  waitingForPlayers: ['Esperando jugadores…', 'Waiting for players…'], cancel: ['Cancelar', 'Cancel'],
+  classic: ['Clásico', 'Classic'], hostSettings: ['Ajustes del anfitrión', 'Host settings'], saveSettings: ['Guardar ajustes', 'Save settings'], maxPlayers: ['Máximo de jugadores', 'Maximum players'],
+  startRequirements: ['Se necesitan dos jugadores listos para empezar.', 'Two ready players are required to start.'], matchReady: ['Partida lista', 'Match ready'], enterGame: ['Entrar', 'Enter'], waitingForDuel: ['Esperando el duelo…', 'Waiting for the duel…'], leaveOnline: ['Salir de la partida online', 'Leave online match'],
   ammo: ['Munición', 'Ammo'], delay: ['Espera', 'Delay'],
 } as const;
 export type TextKey = keyof typeof strings;

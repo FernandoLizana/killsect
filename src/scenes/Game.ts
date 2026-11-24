@@ -25,6 +25,7 @@ import { hitscan } from '../weapons/hitscan';
 import { meleeContains } from '../weapons/melee';
 import { SimParticles, type SimParticle } from '../sim/SimParticles';
 import { tickStatus, type Status } from '../sim/Status';
+import type { OnlineStartPayload } from '../online/api';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -110,14 +111,18 @@ export class Game extends Phaser.Scene {
   private actions: TurnAction[] = [];
   private action!: TurnAction;
   private starLayers: StarLayer[] = [];
+  private online = false;
+  private onlineRoomCode = '';
+  private onlineStart: OnlineStartPayload | null = null;
   private gravityAt = (pos: Vec2): Phaser.Math.Vector2 => new Phaser.Math.Vector2(CENTER.x - pos.x, CENTER.y - pos.y).normalize().scale(presets[this.match.planetPreset].gravityStrength);
 
   constructor() {
     super('Game');
   }
 
-  init(data: { match?: MatchConfig; scores?: number[]; round?: number; matchMs?: number; actions?: TurnAction[]; replay?: Replay }): void {
+  init(data: { match?: MatchConfig; scores?: number[]; round?: number; matchMs?: number; actions?: TurnAction[]; replay?: Replay; online?: boolean; roomCode?: string; playerToken?: string; startPayload?: OnlineStartPayload }): void {
     this.match = data.match ?? state.match;
+    this.online = data.online === true; this.onlineRoomCode = data.roomCode ?? ''; this.onlineStart = data.startPayload ?? null;
     this.scores = data.scores ?? [0, 0]; this.round = data.round ?? 1; this.matchMs = data.matchMs ?? 0; this.ending = false;
     this.jumpHeld = false;
     this.charging = false; this.fireHeld = true; this.cancelCharge = false;
@@ -253,6 +258,7 @@ export class Game extends Phaser.Scene {
     this.events.once('shutdown', () => { this.input.keyboard!.off('keydown', zoomKey); this.input.off('wheel', wheel); });
     const keyboard = this.input.keyboard!;
     const pause = (): void => {
+      if (this.online) { this.exitOnline(); return; }
       if (this.weaponMenu.close()) return;
       this.charging = false; this.fireHeld = true; this.cancelCharge = true;
       this.scene.pause(); this.scene.launch('Pause');
@@ -267,9 +273,11 @@ export class Game extends Phaser.Scene {
     this.events.on('resume', resume);
     this.events.once('shutdown', () => { keyboard.off('keydown-ESC', pause); keyboard.off('keydown-R', replay); this.events.off('resume', resume); });
     this.renderFrame(0, 0);
+    if (this.online) this.drawOnlineWaiting();
   }
 
   update(_time: number, delta: number): void {
+    if (this.online) return;
     if (this.replay && !this.ending) {
       for (let i = 0; i < 2000 && this.replay && !this.ending; i++) {
         if (++this.replay.ticks > 1000000) {
@@ -290,6 +298,22 @@ export class Game extends Phaser.Scene {
       }
     }
     this.renderFrame(_time, delta);
+  }
+
+  private drawOnlineWaiting(): void {
+    const shade = this.add.graphics().fillStyle(0x080b14, 0.72).fillRect(0, 0, WIDTH, HEIGHT);
+    this.uiLayer.add(shade);
+    const panel = this.add.graphics().fillStyle(0x111c2c, 0.98).lineStyle(3, 0x72e0cb).fillRoundedRect(510, 330, 900, 420, 22).strokeRoundedRect(510, 330, 900, 420, 22);
+    this.uiLayer.add(panel);
+    const title = this.add.text(WIDTH / 2, 420, t('waitingForDuel'), { fontFamily: 'sans-serif', fontSize: '56px', color: '#72e0cb' }).setOrigin(0.5);
+    const details = this.add.text(WIDTH / 2, 520, `${t('roomCode')}: ${this.onlineRoomCode}   ·   ${t('seed')}: ${this.onlineStart?.roundSeed ?? this.match.planetSeed}`, { fontFamily: 'sans-serif', fontSize: '28px', color: '#e5eaf2' }).setOrigin(0.5);
+    const leave = this.add.text(WIDTH / 2, 640, t('leaveOnline'), { fontFamily: 'sans-serif', fontSize: '30px', color: '#ffffff', backgroundColor: '#20354b', padding: { x: 28, y: 18 } }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+    leave.on('pointerdown', () => this.exitOnline());
+    this.uiLayer.add([title, details, leave]);
+  }
+
+  private exitOnline(): void {
+    if (this.online) this.scene.start('OnlineLobby');
   }
 
   private fixedUpdate(_time: number): void {

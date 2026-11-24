@@ -11,6 +11,7 @@ export class Boot extends Phaser.Scene {
     const weapons = new WeaponRegistry(); [bazooka, gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings].forEach((weapon) => weapons.register(weapon));
     this.registry.set('weapons', weapons);
     this.sound.volume = state.settings.volume / 100;
-    void preloadArt(this).then(() => this.scene.start('Title')).catch(() => this.scene.start('Title'));
+    const firstScene = new URLSearchParams(window.location.search).has('room') ? 'OnlineLobby' : 'Title';
+    void preloadArt(this).then(() => this.scene.start(firstScene)).catch(() => this.scene.start(firstScene));
   }
 }

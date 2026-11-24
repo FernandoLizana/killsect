@@ -1,0 +1,372 @@
+import Phaser from 'phaser';
+import { defaultMatch, type PlanetPreset } from '../config/matchConfig';
+import { t } from '../i18n';
+import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
+
+const CODE_KEY = 'killsect.online.room';
+const TOKEN_KEY = 'killsect.online.token';
+const NAME_KEY = 'killsect.online.name';
+const LEVELS: readonly PlanetPreset[] = ['small', 'medium', 'large'];
+
+function levelKey(levelId: string): 'small' | 'medium' | 'large' {
+  return LEVELS.includes(levelId as PlanetPreset) ? levelId as PlanetPreset : 'medium';
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+}
+
+export class OnlineLobby extends Phaser.Scene {
+  private root!: HTMLElement;
+  private dom!: Phaser.GameObjects.DOMElement;
+  private room: OnlineRoom | null = null;
+  private startPayload: OnlineStartPayload | null = null;
+  private playerId = '';
+  private playerToken = '';
+  private isHost = false;
+  private publicRooms: PublicRoom[] = [];
+  private roomListTimer = 0;
+  private roomTimer = 0;
+  private error = '';
+  private notice = '';
+  private name = '';
+  private roomName = '';
+  private joinCode = '';
+  private visibility: 'public' | 'private' = 'public';
+  private busy = false;
+  private closed = false;
+  private readonly onInput = (event: Event): void => {
+    const input = event.target as HTMLInputElement | HTMLSelectElement;
+    if (input.name === 'playerName') { this.name = input.value; sessionStorage.setItem(NAME_KEY, this.name); }
+    if (input.name === 'roomName') this.roomName = input.value;
+    if (input.name === 'roomCode') this.joinCode = input.value;
+    if (input.name === 'visibility') this.visibility = input.value === 'private' ? 'private' : 'public';
+  };
+  private readonly onClick = (event: Event): void => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+    if (button && !button.disabled) void this.action(button.dataset.action ?? '');
+  };
+
+  constructor() { super('OnlineLobby'); }
+
+  create(): void {
+    this.closed = false;
+    this.name = sessionStorage.getItem(NAME_KEY) ?? '';
+    this.dom = this.add.dom(960, 540).createFromHTML('<div id="online-lobby"></div>').setOrigin(0.5);
+    this.root = this.dom.node as HTMLElement;
+    this.root.addEventListener('input', this.onInput);
+    this.root.addEventListener('change', this.onInput);
+    this.root.addEventListener('click', this.onClick);
+    this.input.keyboard?.on('keydown-ESC', this.back);
+    this.events.once('shutdown', this.shutdown, this);
+    this.render();
+    void this.resumeOrJoinLink();
+  }
+
+  private readonly back = (): void => { void this.leaveAndReturn(); };
+
+  private shutdown(): void {
+    this.closed = true;
+    window.clearInterval(this.roomListTimer);
+    window.clearInterval(this.roomTimer);
+    this.root?.removeEventListener('input', this.onInput);
+    this.root?.removeEventListener('change', this.onInput);
+    this.root?.removeEventListener('click', this.onClick);
+    this.input.keyboard?.off('keydown-ESC', this.back);
+    this.dom?.destroy();
+  }
+
+  private async resumeOrJoinLink(): Promise<void> {
+    const urlCode = new URLSearchParams(window.location.search).get('room');
+    const savedCode = sessionStorage.getItem(CODE_KEY);
+    const savedToken = sessionStorage.getItem(TOKEN_KEY);
+    let resumeFailed = false;
+    if (savedCode && savedToken && (!urlCode || urlCode.toUpperCase() === savedCode)) {
+      try {
+        const result = await onlineRequest<{ room: OnlineRoom; playerId: string }>(`/api/rooms/${savedCode}/resume`, { playerToken: savedToken });
+        this.useRoom(savedCode, savedToken, result.room, result.playerId);
+        return;
+      } catch (error) {
+        sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
+        this.error = this.message(error);
+        resumeFailed = true;
+      }
+    }
+    if (savedCode && savedToken && urlCode && urlCode.toUpperCase() !== savedCode) {
+      void onlineRequest(`/api/rooms/${savedCode}/leave`, { playerToken: savedToken }).catch(() => undefined);
+      sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
+    }
+    this.render();
+    if (urlCode && !resumeFailed) await this.join(urlCode);
+    else this.startRoomListPolling();
+  }
+
+  private async action(name: string): Promise<void> {
+    if (name === 'back') { await this.leaveAndReturn(); return; }
+    if (name === 'create') { await this.createRoom(); return; }
+    if (name === 'join') { await this.join(this.joinCode); return; }
+    if (name === 'quick') { await this.quickJoin(); return; }
+    if (name === 'copy') { await this.copyLink(); return; }
+    if (name === 'ready') { await this.toggleReady(); return; }
+    if (name === 'save-settings') { await this.saveSettings(); return; }
+    if (name === 'start') { await this.startMatch(); return; }
+    if (name === 'enter') { this.enterMatch(); return; }
+    if (name.startsWith('join:')) { await this.join(name.slice(5)); }
+  }
+
+  private async createRoom(): Promise<void> {
+    const name = this.roomName.trim();
+    if (!name) { this.error = t('roomName'); this.render(); return; }
+    await this.perform(async () => {
+      const result = await onlineRequest<{ code: string; playerToken: string }>('/api/rooms', {
+        name, visibility: this.visibility, hostName: this.playerName(), schemeId: 'classic', levelId: defaultMatch.planetPreset, maxPlayers: 2,
+      });
+      await this.enterRoom(result.code, result.playerToken);
+    });
+  }
+
+  private async join(value: string): Promise<void> {
+    const normalized = normalizeRoomCode(value);
+    if (!normalized.code) { this.error = t('roomCodeInvalid'); this.render(); return; }
+    await this.perform(async () => {
+      const result = await onlineRequest<{ playerToken: string }>(`/api/rooms/${normalized.code}/join`, { name: this.playerName() });
+      await this.enterRoom(normalized.code!, result.playerToken);
+    });
+  }
+
+  private async quickJoin(): Promise<void> {
+    await this.perform(async () => {
+      const result = await onlineRequest<{ code: string; playerToken: string }>('/api/quick', { name: this.playerName() });
+      await this.enterRoom(result.code, result.playerToken);
+    });
+  }
+
+  private playerName(): string { return (this.name.trim() || 'Player').slice(0, 16); }
+
+  private async enterRoom(code: string, token: string): Promise<void> {
+    const result = await onlineRequest<{ room: OnlineRoom; playerId: string }>(`/api/rooms/${code}/resume`, { playerToken: token });
+    sessionStorage.setItem(CODE_KEY, code); sessionStorage.setItem(TOKEN_KEY, token);
+    this.useRoom(code, token, result.room, result.playerId);
+  }
+
+  private useRoom(code: string, token: string, room: OnlineRoom, playerId: string): void {
+    this.room = room; this.playerId = playerId; this.playerToken = token;
+    this.isHost = room.hostId === playerId;
+    this.startPayload = room.status === 'waiting' ? null : this.payloadFromRoom(room);
+    this.error = ''; this.notice = '';
+    this.stopRoomListPolling();
+    this.render();
+    if (room.status === 'waiting') this.startRoomPolling(code);
+  }
+
+  private async perform(operation: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true; this.error = ''; this.render();
+    try { await operation(); }
+    catch (error) { this.error = this.message(error); this.render(); }
+    finally { this.busy = false; if (!this.closed) this.render(); }
+  }
+
+  private message(error: unknown): string {
+    if (!(error instanceof OnlineApiError)) return t('onlineNetworkError');
+    if (error.status === 0) return t('onlineNetworkError');
+    if (error.status === 404) return t('roomNotFound');
+    if (error.status === 409 && /two players|ready/i.test(error.message)) return t('startRequirements');
+    if (error.status === 409) return /full/i.test(error.message) ? t('roomFull') : /started|progress/i.test(error.message) ? t('roomStarted') : t('onlineError');
+    if (error.status === 429) return t('onlineRateLimited');
+    if (error.status === 503) return /not configured/i.test(error.message) ? t('onlineNotConfigured') : t('onlineUnavailable');
+    return t('onlineError');
+  }
+
+  private async fetchPublicRooms(): Promise<void> {
+    try {
+      this.publicRooms = await onlineRequest<PublicRoom[]>('/api/rooms?status=open');
+      this.updatePublicRooms();
+    } catch (error) {
+      this.error = this.message(error);
+      this.updateMessage();
+    }
+  }
+
+  private startRoomListPolling(): void {
+    this.stopRoomListPolling();
+    void this.fetchPublicRooms();
+    this.roomListTimer = window.setInterval(() => { if (!this.room && !this.closed) void this.fetchPublicRooms(); }, 2000);
+  }
+
+  private stopRoomListPolling(): void { window.clearInterval(this.roomListTimer); this.roomListTimer = 0; }
+
+  private startRoomPolling(code: string): void {
+    window.clearInterval(this.roomTimer);
+    const poll = async (): Promise<void> => {
+      try {
+        const result = await onlineRequest<{ room: OnlineRoom } & Partial<OnlineStartPayload>>(`/api/rooms/${code}/state`);
+        this.room = result.room;
+        if (result.room.status !== 'waiting') this.startPayload = result.roundSeed === undefined ? this.payloadFromRoom(result.room) : result as OnlineStartPayload;
+        this.render();
+        if (result.room.status !== 'waiting') window.clearInterval(this.roomTimer);
+      } catch (error) {
+        this.error = this.message(error);
+        this.updateMessage();
+        if (error instanceof OnlineApiError && error.status === 404) {
+          sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
+          this.room = null; this.playerId = ''; this.playerToken = '';
+          window.clearInterval(this.roomTimer); this.render(); this.startRoomListPolling();
+        }
+      }
+    };
+    void poll();
+    this.roomTimer = window.setInterval(() => { if (!this.closed && this.room?.status === 'waiting') void poll(); }, 2000);
+  }
+
+  private async toggleReady(): Promise<void> {
+    if (!this.room) return;
+    const player = this.room.players.find((item) => item.id === this.playerId);
+    if (!player) return;
+    await this.perform(async () => {
+      const result = await onlineRequest<{ room: OnlineRoom }>(`/api/rooms/${this.room!.code}/ready`, { playerToken: this.playerToken, ready: !player.ready });
+      this.room = result.room; this.render();
+    });
+  }
+
+  private async saveSettings(): Promise<void> {
+    if (!this.room || !this.isHost) return;
+    const levelId = this.root.querySelector<HTMLSelectElement>('[name="hostLevel"]')?.value ?? this.room.levelId;
+    const schemeId = this.root.querySelector<HTMLSelectElement>('[name="hostScheme"]')?.value ?? this.room.schemeId;
+    await this.perform(async () => {
+      const result = await onlineRequest<{ room: OnlineRoom }>(`/api/rooms/${this.room!.code}/settings`, {
+        playerToken: this.playerToken, levelId, schemeId, maxPlayers: 2,
+      });
+      this.room = result.room; this.render();
+    });
+  }
+
+  private async startMatch(): Promise<void> {
+    if (!this.room || !this.isHost) return;
+    await this.perform(async () => {
+      const result = await onlineRequest<OnlineStartPayload & { room: OnlineRoom }>(`/api/rooms/${this.room!.code}/start`, { playerToken: this.playerToken });
+      this.room = result.room; this.startPayload = result; this.render();
+      window.clearInterval(this.roomTimer);
+    });
+  }
+
+  private payloadFromRoom(room: OnlineRoom): OnlineStartPayload {
+    const roster = [...room.players].sort((a, b) => (a.team ?? room.players.indexOf(a)) - (b.team ?? room.players.indexOf(b)));
+    return {
+      roundSeed: room.roundSeed ?? room.planetSeed, planetSeed: room.planetSeed, levelId: room.levelId,
+      schemeId: room.schemeId, scheme: room.scheme, roster, order: roster.map((player) => player.id),
+    };
+  }
+
+  private enterMatch(): void {
+    if (!this.room || !this.startPayload) return;
+    this.scene.start('Game', {
+      online: true, roomCode: this.room.code, playerToken: this.playerToken, startPayload: this.startPayload,
+      match: {
+        ...structuredClone(defaultMatch), planetSeed: this.startPayload.planetSeed,
+        planetPreset: levelKey(this.startPayload.levelId),
+        teams: this.startPayload.roster.map((player, index) => ({
+          ...structuredClone(defaultMatch.teams[index] ?? defaultMatch.teams[0]), name: player.name,
+        })),
+      },
+    });
+  }
+
+  private async copyLink(): Promise<void> {
+    if (!this.room) return;
+    const url = new URL(window.location.href); url.search = ''; url.searchParams.set('room', this.room.code);
+    try { await navigator.clipboard.writeText(url.toString()); this.notice = t('copied'); }
+    catch { this.notice = t('copyUnavailable'); }
+    this.render();
+  }
+
+  private async leaveAndReturn(): Promise<void> {
+    if (this.room && this.playerToken) void onlineRequest(`/api/rooms/${this.room.code}/leave`, { playerToken: this.playerToken }).catch(() => undefined);
+    sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
+    const url = new URL(window.location.href); url.searchParams.delete('room'); window.history.replaceState({}, '', url.toString());
+    this.scene.start('MainMenu');
+  }
+
+  private updateMessage(): void {
+    const message = this.root?.querySelector<HTMLElement>('[data-message]');
+    if (message) { message.textContent = this.error || this.notice; message.style.display = this.error || this.notice ? 'block' : 'none'; }
+  }
+
+  private updatePublicRooms(): void {
+    const list = this.root?.querySelector<HTMLElement>('#public-list');
+    if (!list) return;
+    list.innerHTML = this.publicRooms.length ? this.publicRooms.map((room) => `
+      <button class="room-card" data-action="join:${escapeHtml(room.code)}">
+        <strong>${escapeHtml(room.name)}</strong><span>${escapeHtml(room.hostName)} · ${room.playerCount}/${room.maxPlayers}</span>
+        <span>${escapeHtml(room.levelId)} · ${escapeHtml(room.schemeId)}</span>
+      </button>`).join('') : `<p>${escapeHtml(t('noRooms'))}</p>`;
+  }
+
+  private render(): void {
+    if (!this.root) return;
+    const style = `<style>
+      #online-lobby{width:1920px;height:1080px;box-sizing:border-box;overflow:auto;background:rgba(5,10,19,.94);color:#e5eaf2;font:26px sans-serif;display:flex;align-items:center;justify-content:center}
+      .online-panel{box-sizing:border-box;width:min(1580px,96%);max-height:96%;overflow:auto;background:#111c2c;border:2px solid #52667c;border-radius:22px;padding:36px 48px;text-align:center}
+      .online-panel h1{font-size:52px;color:#72e0cb;margin:0 0 18px}.online-panel h2{font-size:34px;margin:12px 0}
+      .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left}.online-box{border:1px solid #52667c;border-radius:16px;padding:24px;background:#162435}
+      .online-box label{display:block;font-size:21px;margin:8px 0 4px}.online-box input,.online-box select{box-sizing:border-box;width:100%;height:64px;border-radius:10px;border:2px solid #52667c;background:#080f1c;color:#fff;font-size:24px;padding:10px 14px}
+      .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}.online-btn,.room-card{border:2px solid #52667c;border-radius:14px;background:#20354b;color:#fff;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}.online-btn:hover,.room-card:hover{border-color:#72e0cb;background:#263e50}.online-btn:disabled{opacity:.55}
+      .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}.room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}.room-card strong{font-size:24px}
+      .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}.online-notice{color:#a7f2ce;margin:10px}.room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}.player-row{padding:10px;border-bottom:1px solid #52667c}.player-row span{margin-left:10px;color:#9be6d6}.small-note{font-size:20px;color:#bcc8d8}.online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
+    </style>`;
+    const message = this.error || this.notice;
+    let content: string;
+    if (this.room?.status === 'in_match') content = this.matchReadyHtml();
+    else if (this.room) content = this.roomHtml();
+    else content = this.browseHtml();
+    this.root.innerHTML = `${style}<main class="online-panel"><h1>${escapeHtml(t('onlineTitle'))}</h1>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    this.updatePublicRooms();
+  }
+
+  private browseHtml(): string {
+    return `<section class="online-grid">
+      <div class="online-box"><h2>${escapeHtml(t('createRoom'))}</h2>
+        <label>${escapeHtml(t('playerName'))}</label><input name="playerName" maxlength="16" value="${escapeHtml(this.name)}" autocomplete="nickname">
+        <label>${escapeHtml(t('roomName'))}</label><input name="roomName" maxlength="24" value="${escapeHtml(this.roomName)}">
+        <label>${escapeHtml(t('visibility'))}</label><select name="visibility"><option value="public" ${this.visibility === 'public' ? 'selected' : ''}>${escapeHtml(t('publicRoom'))}</option><option value="private" ${this.visibility === 'private' ? 'selected' : ''}>${escapeHtml(t('privateRoom'))}</option></select>
+        <button class="online-btn" data-action="create" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('createRoom'))}</button>
+      </div>
+      <div class="online-box"><h2>${escapeHtml(t('joinRoom'))}</h2>
+        <label>${escapeHtml(t('playerName'))}</label><input name="playerName" maxlength="16" value="${escapeHtml(this.name)}" autocomplete="nickname">
+        <label>${escapeHtml(t('roomCode'))}</label><input name="roomCode" maxlength="6" value="${escapeHtml(this.joinCode)}" autocapitalize="characters">
+        <button class="online-btn" data-action="join" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('joinRoom'))}</button>
+        <button class="online-btn" data-action="quick" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('quickJoin'))}</button>
+      </div>
+      <div class="online-box" style="grid-column:1 / -1"><h2>${escapeHtml(t('publicRooms'))}</h2><div id="public-list" class="room-list"></div></div>
+    </section>`;
+  }
+
+  private roomHtml(): string {
+    const room = this.room!;
+    const player = room.players.find((item) => item.id === this.playerId);
+    const rows = room.players.map((item) => `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span></div>`).join('');
+    const settings = this.isHost ? `<div class="room-settings"><h2>${escapeHtml(t('hostSettings'))}</h2>
+      <label>${escapeHtml(t('scheme'))}</label><select name="hostScheme"><option value="classic" ${room.schemeId === 'classic' ? 'selected' : ''}>${escapeHtml(t('classic'))}</option></select>
+      <label>${escapeHtml(t('level'))}</label><select name="hostLevel">${LEVELS.map((level) => `<option value="${level}" ${room.levelId === level ? 'selected' : ''}>${escapeHtml(t(level))}</option>`).join('')}</select>
+      <p>${escapeHtml(t('maxPlayers'))}: 2</p><button class="online-btn" data-action="save-settings" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('saveSettings'))}</button></div>`
+      : `<p>${escapeHtml(t('scheme'))}: ${escapeHtml(t('classic'))} · ${escapeHtml(t('level'))}: ${escapeHtml(t(levelKey(room.levelId)))}</p><p>${escapeHtml(t('maxPlayers'))}: ${room.maxPlayers}</p>`;
+    const canStart = room.players.length >= 2 && room.players.every((item) => item.ready);
+    return `<section class="online-box"><h2>${escapeHtml(t('waitingRoom'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
+      <p>${escapeHtml(t('visibility'))}: ${escapeHtml(room.visibility === 'public' ? t('publicRoom') : t('privateRoom'))} · ${escapeHtml(t('playerCount'))}: ${room.players.length}/${room.maxPlayers}</p>
+      <div>${settings}</div><p>${escapeHtml(t('waitingForPlayers'))}</p><div>${rows}</div>
+      <div class="online-buttons"><button class="online-btn" data-action="copy">${escapeHtml(t('copyLink'))}</button>
+      <button class="online-btn" data-action="ready" ${this.busy || !player ? 'disabled' : ''}>${escapeHtml(player?.ready ? t('notReady') : t('readyState'))}</button>
+      ${this.isHost ? `<button class="online-btn" data-action="start" ${this.busy || !canStart ? 'disabled' : ''}>${escapeHtml(t('start'))}</button>` : ''}</div>
+    </section>`;
+  }
+
+  private matchReadyHtml(): string {
+    const room = this.room!;
+    const payload = this.startPayload ?? this.payloadFromRoom(room);
+    const teams = payload.roster.map((player, index) => `<div class="player-row">${escapeHtml(t('team'))} ${index + 1}: ${escapeHtml(player.name)}</div>`).join('');
+    return `<section class="online-box"><h2>${escapeHtml(t('matchReady'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
+      <p>${escapeHtml(t('seed'))}: ${payload.roundSeed} · ${escapeHtml(t('planet'))}: ${escapeHtml(t(levelKey(payload.levelId)))} · ${escapeHtml(t('scheme'))}: ${escapeHtml(t('classic'))}</p>
+      <div>${teams}</div><div class="online-buttons"><button class="online-btn" data-action="enter">${escapeHtml(t('enterGame'))}</button></div>
+    </section>`;
+  }
+}
