@@ -1,11 +1,42 @@
 import Phaser from 'phaser';
-import type { PlanetPreset } from '../config/matchConfig';
+import { effectiveQuality, type PlanetPreset } from '../config/matchConfig';
 import { baseRadius, surfaceRadius } from '../planet';
 import { matchRandom } from '../game/Random';
 import type { Vec2 } from '../weapons/types';
+import { hd2d2Scenes, sceneForPreset } from '../fx/hd2d2Scenes';
 import { presets } from './presets';
 
+type TexturePixels = { data: Uint8ClampedArray; width: number; height: number };
+type TerrainArt = { inner: TexturePixels; crust: TexturePixels; innerNormal: TexturePixels | null; crustNormal: TexturePixels | null };
+
+const texturePixels = new Map<string, TexturePixels | null>();
 let textureId = 0;
+
+function pixelsForTexture(scene: Phaser.Scene, key: string): TexturePixels | null {
+  if (texturePixels.has(key)) return texturePixels.get(key) ?? null;
+  if (!scene.textures.exists(key)) { texturePixels.set(key, null); return null; }
+  try {
+    const source = scene.textures.get(key).getSourceImage();
+    if (!(source instanceof HTMLImageElement) && !(source instanceof HTMLCanvasElement)) { texturePixels.set(key, null); return null; }
+    const canvas = document.createElement('canvas');
+    canvas.width = source.width;
+    canvas.height = source.height;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) { texturePixels.set(key, null); return null; }
+    context.drawImage(source, 0, 0);
+    const image = context.getImageData(0, 0, source.width, source.height);
+    const pixels = { data: image.data, width: source.width, height: source.height };
+    texturePixels.set(key, pixels);
+    return pixels;
+  } catch {
+    texturePixels.set(key, null);
+    return null;
+  }
+}
+
+function wrapped(value: number, size: number): number {
+  return ((value % size) + size) % size;
+}
 
 export class TerrainBitmap {
   private readonly size: number;
@@ -20,6 +51,10 @@ export class TerrainBitmap {
   private readonly cells: Uint8Array;
   private readonly details: Uint8Array;
   private readonly texture: Phaser.Textures.CanvasTexture;
+  private readonly terrainArt: TerrainArt | null;
+  private readonly normalCanvas: HTMLCanvasElement | null;
+  private readonly normalContext: CanvasRenderingContext2D | null;
+  private readonly surfaceByDegree: Float32Array;
   readonly image: Phaser.GameObjects.Image;
   readonly carves: { x: number; y: number; radius: number }[] = [];
 
@@ -29,6 +64,10 @@ export class TerrainBitmap {
     this.gravityRadius = baseRadius[preset] * this.radiusScale;
     this.gravityStrength = options.gravityStrength ?? presets[preset].gravityStrength;
     this.caveDensity = options.caveDensity ?? presets[preset].caves;
+    this.surfaceByDegree = new Float32Array(360);
+    for (let degree = 0; degree < this.surfaceByDegree.length; degree++) {
+      this.surfaceByDegree[degree] = surfaceRadius(degree * Math.PI / 180, seed, preset, this.radiusScale);
+    }
     const half = this.gravityRadius + Math.max(12, 40 * this.radiusScale);
     this.size = Math.ceil((half * 2 + 1) * resolution);
     this.cellSize = (half * 2 + 1) / this.size;
@@ -47,8 +86,29 @@ export class TerrainBitmap {
       }
     }
     this.makeSurfaceDetails();
+    const sceneId = sceneForPreset(preset);
+    const inner = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-inner`) : null;
+    const crust = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-crust`) : null;
+    this.terrainArt = inner && crust ? {
+      inner, crust,
+      innerNormal: pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-inner-n`),
+      crustNormal: pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-crust-n`),
+    } : null;
+    let normalCanvas: HTMLCanvasElement | null = null;
+    let normalContext: CanvasRenderingContext2D | null = null;
+    if (this.terrainArt?.innerNormal && this.terrainArt.crustNormal && effectiveQuality(scene.game) === 'high') {
+      normalCanvas = document.createElement('canvas');
+      normalCanvas.width = this.size;
+      normalCanvas.height = this.size;
+      normalContext = normalCanvas.getContext('2d', { willReadFrequently: true });
+      if (!normalContext) normalCanvas = null;
+    }
+    this.normalCanvas = normalCanvas;
+    this.normalContext = normalCanvas ? normalContext : null;
     const key = `terrain-${textureId++}`;
     this.texture = scene.textures.createCanvas(key, this.size, this.size)!;
+    if (this.normalCanvas) this.texture.setDataSource(this.normalCanvas);
+    this.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
     this.redraw(0, 0, this.size - 1, this.size - 1);
     this.image = scene.add.image(center.x - half * scale, center.y - half * scale, key).setOrigin(0).setScale(scale * this.cellSize);
     this.image.once('destroy', () => scene.textures.remove(key));
@@ -91,7 +151,11 @@ export class TerrainBitmap {
         }
       }
     }
-    if (changed) { this.carves.push({ x: pos.x, y: pos.y, radius }); this.redraw(minX, minY, maxX, maxY); }
+    if (changed) {
+      this.carves.push({ x: pos.x, y: pos.y, radius });
+      const rim = Math.ceil(6 / this.cellSize);
+      this.redraw(Math.max(0, minX - rim), Math.max(0, minY - rim), Math.min(this.size - 1, maxX + rim), Math.min(this.size - 1, maxY + rim));
+    }
   }
 
   restoreCarves(carves: { x: number; y: number; radius: number }[]): void {
@@ -134,26 +198,146 @@ export class TerrainBitmap {
     }
   }
 
+  private surfaceForAngle(angle: number): number {
+    const degree = wrapped(Math.floor(angle * 180 / Math.PI), this.surfaceByDegree.length);
+    return this.surfaceByDegree[degree] ?? this.gravityRadius;
+  }
+
+  private isInsideCarve(x: number, y: number): boolean {
+    return this.carves.some((carve) => (x - carve.x) ** 2 + (y - carve.y) ** 2 <= carve.radius ** 2);
+  }
+
+  private craterEdgeDistance(x: number, y: number): number {
+    let nearest = Infinity;
+    for (const carve of this.carves) {
+      const edge = Math.hypot(x - carve.x, y - carve.y) - carve.radius;
+      if (edge >= 0 && edge < nearest) nearest = edge;
+    }
+    return nearest;
+  }
+
+  private blendDetail(data: Uint8ClampedArray, index: number, detail: number, opacity: number): void {
+    if (detail === 1 || detail === 2 || detail === 3) {
+      const color = detail === 1 ? [105, 100, 95] : detail === 2 ? [145, 205, 210] : [102, 165, 96];
+      data[index] = data[index]! * (1 - opacity) + color[0]! * opacity;
+      data[index + 1] = data[index + 1]! * (1 - opacity) + color[1]! * opacity;
+      data[index + 2] = data[index + 2]! * (1 - opacity) + color[2]! * opacity;
+    } else if (detail === 4) {
+      const shade = 1 - opacity * 0.3;
+      data[index] = data[index]! * shade; data[index + 1] = data[index + 1]! * shade; data[index + 2] = data[index + 2]! * shade;
+    }
+  }
+
   private redraw(minX: number, minY: number, maxX: number, maxY: number): void {
     const width = maxX - minX + 1; const height = maxY - minY + 1;
     const image = this.texture.context.createImageData(width, height);
+    const normalImage = this.normalCanvas ? this.normalContext?.createImageData(width, height) ?? null : null;
+    const sceneId = sceneForPreset(this.preset);
+    const sceneArt = this.terrainArt;
+    const crustRows = hd2d2Scenes[sceneId].terrain;
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
-        if (!this.cells[y * this.size + x]) continue;
-        const distance = Math.hypot(this.left + x * this.cellSize - this.center.x, this.top + y * this.cellSize - this.center.y);
+        const worldX = this.left + x * this.cellSize; const worldY = this.top + y * this.cellSize;
+        const dx = worldX - this.center.x; const dy = worldY - this.center.y;
+        const distance = Math.hypot(dx, dy);
+        const angle = Math.atan2(dy, dx);
         const i = ((y - minY) * width + x - minX) * 4;
-        const shade = Math.min(1, distance / (this.size / 2));
-        if (distance <= this.coreRadius) { image.data[i] = 112; image.data[i + 1] = 69; image.data[i + 2] = 54; }
-        else { const color = presets[this.preset].palette; image.data[i] = color[0] * (0.65 + 0.35 * shade); image.data[i + 1] = color[1] * (0.65 + 0.35 * shade); image.data[i + 2] = color[2] * (0.65 + 0.35 * shade); }
-        const detail = this.details[y * this.size + x];
-        if (detail === 1) { image.data[i] = 105; image.data[i + 1] = 100; image.data[i + 2] = 95; }
-        else if (detail === 2) { image.data[i] = 145; image.data[i + 1] = 205; image.data[i + 2] = 210; }
-        else if (detail === 3) { image.data[i] = 102; image.data[i + 1] = 165; image.data[i + 2] = 96; }
-        else if (detail === 4) { image.data[i] *= 0.7; image.data[i + 1] *= 0.7; image.data[i + 2] *= 0.7; }
-        image.data[i + 3] = 255;
+        const solid = this.cells[y * this.size + x] !== 0;
+        if (!sceneArt) {
+          if (!solid) continue;
+          const shade = Math.min(1, distance / (this.size / 2));
+          if (distance <= this.coreRadius) { image.data[i] = 112; image.data[i + 1] = 69; image.data[i + 2] = 54; }
+          else {
+            const color = presets[this.preset].palette;
+            image.data[i] = color[0] * (0.65 + 0.35 * shade); image.data[i + 1] = color[1] * (0.65 + 0.35 * shade); image.data[i + 2] = color[2] * (0.65 + 0.35 * shade);
+          }
+          const detail = this.details[y * this.size + x];
+          if (detail === 1) { image.data[i] = 105; image.data[i + 1] = 100; image.data[i + 2] = 95; }
+          else if (detail === 2) { image.data[i] = 145; image.data[i + 1] = 205; image.data[i + 2] = 210; }
+          else if (detail === 3) { image.data[i] = 102; image.data[i + 1] = 165; image.data[i + 2] = 96; }
+          else if (detail === 4) { image.data[i] *= 0.7; image.data[i + 1] *= 0.7; image.data[i + 2] *= 0.7; }
+          image.data[i + 3] = 255;
+          continue;
+        }
+
+        const surface = this.surfaceForAngle(angle);
+        const depth = surface - distance;
+        const insideCrater = this.isInsideCarve(worldX, worldY);
+        const u = Math.floor(angle * surface);
+        let drawn = false;
+        let nx = 0; let ny = 0; let nz = 1;
+        if (solid) {
+          const innerX = wrapped(u, sceneArt.inner.width);
+          const innerY = wrapped(Math.floor(depth), sceneArt.inner.height);
+          const sourceIndex = (innerY * sceneArt.inner.width + innerX) * 4;
+          const depthShade = Math.max(0.6, 1 - Math.min(420, Math.max(0, depth)) * 0.4 / 420);
+          image.data[i] = sceneArt.inner.data[sourceIndex]! * depthShade;
+          image.data[i + 1] = sceneArt.inner.data[sourceIndex + 1]! * depthShade;
+          image.data[i + 2] = sceneArt.inner.data[sourceIndex + 2]! * depthShade;
+          image.data[i + 3] = 255;
+          drawn = true;
+          if (normalImage && sceneArt.innerNormal) {
+            const normalX = wrapped(u, sceneArt.innerNormal.width);
+            const normalY = wrapped(Math.floor(depth), sceneArt.innerNormal.height);
+            const normalIndex = (normalY * sceneArt.innerNormal.width + normalX) * 4;
+            nx = (sceneArt.innerNormal.data[normalIndex]! - 128) / 127;
+            ny = (sceneArt.innerNormal.data[normalIndex + 1]! - 128) / 127;
+            nz = sceneArt.innerNormal.data[normalIndex + 2]! / 127 - 1;
+          }
+        }
+
+        const crustRow = Math.floor(depth) + crustRows.surfaceRow;
+        if (!insideCrater && crustRow >= 0 && crustRow <= crustRows.solidTo && (solid || depth < 0)) {
+          const crustX = wrapped(u, sceneArt.crust.width);
+          const crustY = wrapped(crustRow, sceneArt.crust.height);
+          const sourceIndex = (crustY * sceneArt.crust.width + crustX) * 4;
+          const alpha = sceneArt.crust.data[sourceIndex + 3]! / 255;
+          if (alpha > 0) {
+            if (drawn) {
+              image.data[i] = sceneArt.crust.data[sourceIndex]! * alpha + image.data[i]! * (1 - alpha);
+              image.data[i + 1] = sceneArt.crust.data[sourceIndex + 1]! * alpha + image.data[i + 1]! * (1 - alpha);
+              image.data[i + 2] = sceneArt.crust.data[sourceIndex + 2]! * alpha + image.data[i + 2]! * (1 - alpha);
+            } else {
+              image.data[i] = sceneArt.crust.data[sourceIndex]!;
+              image.data[i + 1] = sceneArt.crust.data[sourceIndex + 1]!;
+              image.data[i + 2] = sceneArt.crust.data[sourceIndex + 2]!;
+              image.data[i + 3] = alpha * 255;
+              drawn = true;
+            }
+            if (normalImage && sceneArt.crustNormal) {
+              const normalX = wrapped(u, sceneArt.crustNormal.width);
+              const normalY = wrapped(crustRow, sceneArt.crustNormal.height);
+              const normalIndex = (normalY * sceneArt.crustNormal.width + normalX) * 4;
+              const crustNx = (sceneArt.crustNormal.data[normalIndex]! - 128) / 127;
+              const crustNy = (sceneArt.crustNormal.data[normalIndex + 1]! - 128) / 127;
+              const crustNz = sceneArt.crustNormal.data[normalIndex + 2]! / 127 - 1;
+              nx = nx * (1 - alpha) + crustNx * alpha;
+              ny = ny * (1 - alpha) + crustNy * alpha;
+              nz = nz * (1 - alpha) + crustNz * alpha;
+            }
+          }
+        }
+        if (!drawn) continue;
+        this.blendDetail(image.data, i, this.details[y * this.size + x] ?? 0, 0.3);
+        const rim = this.craterEdgeDistance(worldX, worldY);
+        if (rim <= 2) { image.data[i] = 42; image.data[i + 1] = 27; image.data[i + 2] = 24; }
+        else if (rim <= 5) { image.data[i] *= 0.55; image.data[i + 1] *= 0.55; image.data[i + 2] *= 0.55; }
+        if (normalImage) {
+          const rotatedX = nx * Math.cos(angle) - ny * Math.sin(angle);
+          const rotatedY = nx * Math.sin(angle) + ny * Math.cos(angle);
+          const length = Math.hypot(rotatedX, rotatedY, nz) || 1;
+          normalImage.data[i] = (rotatedX / length * 127 + 128);
+          normalImage.data[i + 1] = (rotatedY / length * 127 + 128);
+          normalImage.data[i + 2] = (nz / length * 127 + 128);
+          normalImage.data[i + 3] = 255;
+        }
       }
     }
     this.texture.context.putImageData(image, minX, minY);
     this.texture.refresh();
+    if (normalImage && this.normalContext) {
+      this.normalContext.putImageData(normalImage, minX, minY);
+      this.texture.dataSource[0]?.update();
+    }
   }
 }

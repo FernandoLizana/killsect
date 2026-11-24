@@ -23,6 +23,8 @@ import { CameraRig, type CameraFrame } from '../game/CameraRig';
 import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
 import { Particles } from '../fx/Particles';
+import { LightRig } from '../fx/LightRig';
+import { BlobShadows } from '../fx/BlobShadows';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
 import { hitscan } from '../weapons/hitscan';
@@ -93,6 +95,8 @@ export class Game extends Phaser.Scene {
   private shotCount = 0;
   private scorches: { pos: Vec2; team: number }[] = [];
   private projectiles!: ProjectileSystem;
+  private lightRig!: LightRig;
+  private shadowRig!: BlobShadows;
   private objects = new WorldObjects();
   private simParticles = new SimParticles();
   private statuses: Record<string, Status> = {};
@@ -297,10 +301,15 @@ export class Game extends Phaser.Scene {
       this.worldLayer.add(atmosphere);
       this.worldLayer.add(planet.image);
     });
+    this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER);
+    this.events.once('shutdown', () => this.lightRig.destroy());
+    this.terrain.planets.forEach((planet) => this.lightRig.apply(planet.image));
     this.spawnSchemeWorld(this.roundSeed);
     const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
+    this.shadowRig = new BlobShadows(this, this.worldLayer, count);
+    this.events.once('shutdown', () => this.shadowRig.destroy());
     const remaining = this.match.teams.map((team) => team.insects);
     const spawnTeams: number[] = [];
     while (spawnTeams.length < count) {
@@ -347,6 +356,7 @@ export class Game extends Phaser.Scene {
         accessory: profile.accessory, tombstone: profile.tombstone, position, localUp, planetIndex: spawn?.planetIndex ?? this.terrain.planetIndexAt(position),
       });
       this.worldLayer.add(actor.insect); this.worldLayer.add(actor.marker); this.worldLayer.add(actor.label);
+      this.lightRig.apply(actor.gangSprite);
       this.actors.push(actor);
     });
     this.turns = new TurnManager(this.actors, (this.round - 1) % 2);
@@ -398,6 +408,7 @@ export class Game extends Phaser.Scene {
       this.cameraRig.impact(pos, radius, this.time.now, this.actors[this.turns.active]?.position ?? pos);
       this.particles.impact(pos, radius);
       this.particles.emit(pos, 36, 260, 'explosion', presets[this.match.planetPreset].palette);
+      this.lightRig.flash('explosion', pos, radius);
       sfx.play('explosion', radius);
     }, { carve: (pos, radius) => this.carveTerrain(pos, radius) },
     { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom());
@@ -947,6 +958,7 @@ export class Game extends Phaser.Scene {
       this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
       const muzzle = active.position.clone().add(active.localUp.clone().scale(30)).add(direction.clone().scale(24));
       this.projectiles.spawn(this.weapon, active.id, muzzle, direction.scale(power), params);
+      this.lightRig.flash('muzzle', muzzle);
       const stock = this.inventory[active.team][this.weapon.id];
       if (stock.ammo !== 'infinite') stock.ammo--;
       sfx.play('fire');
@@ -956,6 +968,7 @@ export class Game extends Phaser.Scene {
     if (canFireWeapon && this.weapon.aimMode === 'point' && (this.weapon.kind === 'hitscan' || this.weapon.kind === 'melee') && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       const direction = active.localUp.clone().rotate(active.aimAngle);
       const center = active.position.clone().add(active.localUp.clone().scale(20));
+      this.lightRig.flash('muzzle', { x: center.x + direction.x * 24, y: center.y + direction.y * 24 });
       const recordedShot = replayAction?.shots?.find((item) => item.tick === this.tick);
       const shot = recordedShot ? structuredClone(recordedShot) : { tick: this.tick, angle: active.aimAngle, power: 0, params: { shotIndex: this.shotCount } };
       active.aimAngle = shot.angle;
@@ -982,6 +995,8 @@ export class Game extends Phaser.Scene {
     }
     if (canFireWeapon && this.weapon.kind === 'spray' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       this.sprayMs = 0; this.emitted = 0;
+      const direction = active.localUp.clone().rotate(active.aimAngle);
+      this.lightRig.flash('muzzle', active.position.clone().add(active.localUp.clone().scale(20)).add(direction.scale(20)));
       const shot = { tick: this.tick, angle: active.aimAngle, power: 0 };
       this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
       const stock = this.inventory[active.team][this.weapon.id];
@@ -1347,6 +1362,7 @@ export class Game extends Phaser.Scene {
         data: { spray: -(body.id + 1), owner: body.ownerId, turn: this.actions.length, hits: [], mushroom: true } });
     }
     this.particles.emit(body.pos, 10, 90, 'dust', presets[this.match.planetPreset].palette);
+    this.lightRig.flash('explosion', body.pos, 28);
     sfx.play('explosion', 18);
   }
 
@@ -1476,6 +1492,13 @@ export class Game extends Phaser.Scene {
         this.wingActive && actor === active, actor.team === this.gangVictoryTeam,
       );
     }
+    this.shadowRig.update(this.actors, this.terrain);
+    const glowSources = this.objects.bodies
+      .filter((body) => body.kind === 'mushroom' || (body.kind === 'crate' && body.data.crateType === 'health'))
+      .slice(0, 2)
+      .map((body) => ({ id: String(body.id), pos: body.pos }));
+    const flame = this.simParticles.pool.find((particle) => particle?.kind === 'fire');
+    this.lightRig.update(delta, time, this.projectiles.bodies, glowSources, flame ? [flame] : []);
     this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);
     this.wingLabel.setText(this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '');
