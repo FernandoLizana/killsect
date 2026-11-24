@@ -1,9 +1,10 @@
-export interface InputState { walk: number; jump: boolean; aim: number; charge: boolean; cancelCharge?: boolean }
+export interface InputState { walk: number; jump: boolean; aim: number; charge: boolean; cancelCharge?: boolean; confirmSkip?: boolean }
 export interface TurnAction {
   turn: number;
   seq: number;
   insectId: number;
   weaponId: string;
+  selects?: { tick: number; weaponId: string }[];
   moves: { tick: number; input: InputState }[];
   fire: { tick: number; angle: number; power: number; params?: Record<string, unknown> } | null;
   hash: string;

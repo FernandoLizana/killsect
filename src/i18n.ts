@@ -12,6 +12,10 @@ const strings = {
   matchTime: ['Partida', 'Match'], round: ['Ronda', 'Round'], draw: ['Empate', 'Draw'], winner: ['Ganador', 'Winner'], rematch: ['Revancha', 'Rematch'], menu: ['Menú', 'Menu'],
   beetle: ['Escarabajo', 'Beetle'], ant: ['Hormiga', 'Ant'], ladybug: ['Mariquita', 'Ladybug'], mantis: ['Mantis', 'Mantis'],
   music: ['Música', 'Music'], sfx: ['Efectos', 'SFX'],
+  bazooka: ['Bazuca Bellota', 'Acorn Bazooka'], weapons: ['Armas', 'Weapons'],
+  low: ['Bajo', 'Low'], high: ['Alto', 'High'],
+  gall: ['Agalla Explosiva', 'Oak-Gall Grenade'], eggSac: ['Saco de Huevos', 'Egg Sac'], skip: ['Pasar turno', 'Skip Turn'],
+  ammo: ['Munición', 'Ammo'], delay: ['Espera', 'Delay'],
 } as const;
 export type TextKey = keyof typeof strings;
 export function t(key: TextKey): string { return strings[key][state.settings.language === 'es' ? 0 : 1]; }

@@ -1,13 +1,24 @@
 export interface Vec2 { x: number; y: number }
 
+export type WeaponKind = 'projectile' | 'thrown' | 'hitscan' | 'spray' | 'melee' | 'placed' | 'walker' | 'strike' | 'tool' | 'utility';
 export interface WeaponDef {
   id: string;
-  displayName: string;
-  maxAmmo: number | 'infinite';
+  nameKey: import('../i18n').TextKey;
+  kind: WeaponKind;
+  ammo: number | 'infinite';
+  delayTurns: number;
+  shotsPerTurn?: number;
+  fuse?: { minMs: number; maxMs: number; selectable: boolean };
+  windFactor?: number;
+  gravityFactor?: number;
+  restitution?: number;
+  friction?: number;
+  endsTurn?: boolean;
+  retreatMs?: number;
   minPower: number;
   maxPower: number;
   chargeTimeMs: number;
-  aimMode: 'arc' | 'point';
+  aimMode: 'arc' | 'point' | 'actor' | 'none';
   projectile: ProjectileDef;
 }
 

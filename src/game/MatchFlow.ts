@@ -27,6 +27,13 @@ export class MatchFlow {
 
   recordShot(): void { this.shotMs = 0; this.settledMs = 0; this.endWaitMs = 0; }
 
+  skip(): FlowEvent {
+    if (this.match.matchTimeSec && this.matchMs >= this.match.matchTimeSec * 1000) return { type: 'match', winner: this.hpWinner() };
+    this.turns.next();
+    this.turnMs = 0; this.shotMs = -1; this.settledMs = 0; this.endWaitMs = 0;
+    return { type: 'turn' };
+  }
+
   evaluate(active: InsectActor, projectileCount: number, elapsed: number): FlowEvent | null {
     const aliveTeams = this.match.teams.map((_team, i) => this.actors.some((actor) => actor.team === i && actor.hp > 0));
     const allSettled = projectileCount === 0 && this.actors.every((actor) => actor.hp <= 0 || actor.grounded);
@@ -39,7 +46,7 @@ export class MatchFlow {
     else this.endWaitMs = 0;
     if (endRequested && canEndSettledTurn && allSettled) this.settledMs += elapsed;
     else this.settledMs = 0;
-    if (this.settledMs < 1000 && !(endRequested && this.endWaitMs >= 5000)) return null;
+    if (this.settledMs < 1000 && !(endRequested && this.endWaitMs >= 5000 && projectileCount === 0)) return null;
 
     if (this.match.matchTimeSec && this.matchMs >= this.match.matchTimeSec * 1000 && allSettled) {
       return { type: 'match', winner: this.hpWinner() };
