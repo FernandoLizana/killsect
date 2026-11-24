@@ -1,0 +1,37 @@
+import { t, type TextKey } from '../i18n';
+import { MenuScene } from './menu';
+
+export class MainMenu extends MenuScene {
+  private showingCredits = false;
+  constructor() { super('MainMenu'); }
+  create(): void { this.showingCredits = false; super.create(); }
+  protected back(): void {
+    if (this.showingCredits) { this.showingCredits = false; this.refresh(); }
+    else this.scene.start('Title');
+  }
+  protected render(): void {
+    this.background(); this.text(960, 130, 'KILLSECT', 86, '#72e0cb');
+    if (this.showingCredits) {
+      this.panel(960, 530, 900, 400); this.text(960, 450, t('credits'), 50); this.text(960, 540, t('creditsText'), 32);
+      this.button(960, 650, 260, 70, t('close'), () => this.back()); return;
+    }
+    const description = this.text(960, 890, t('localDesc'), 28);
+    const cards: { key: TextKey; desc: TextKey; action: () => void }[] = [
+      { key: 'local', desc: 'localDesc', action: () => this.scene.start('MatchSetup') },
+      { key: 'how', desc: 'howDesc', action: () => this.scene.start('HowToPlay') },
+      { key: 'options', desc: 'optionsDesc', action: () => this.scene.start('Options', { caller: 'MainMenu' }) },
+      { key: 'credits', desc: 'creditsDesc', action: () => { this.showingCredits = true; this.refresh(); } },
+    ];
+    cards.forEach((card, i) => {
+      const x = 670 + i % 2 * 580; const y = 365 + Math.floor(i / 2) * 260;
+      this.button(x, y, 520, 200, t(card.key), card.action, () => description.setText(t(card.desc)));
+      const icon = this.add.graphics(); icon.lineStyle(4, 0x72e0cb);
+      if (i === 0) { icon.strokeCircle(x, y - 58, 18); icon.lineBetween(x - 25, y - 58, x + 25, y - 58); }
+      if (i === 1) { icon.strokeRoundedRect(x - 20, y - 77, 40, 35, 5); icon.lineBetween(x, y - 77, x, y - 42); }
+      if (i === 2) { icon.strokeCircle(x, y - 58, 18); icon.strokeCircle(x, y - 58, 6); }
+      if (i === 3) { icon.strokeCircle(x, y - 58, 18); icon.lineBetween(x, y - 62, x, y - 47); }
+      this.layer.add(icon);
+    });
+    this.button(1710, 985, 270, 75, t('exit'), () => this.back());
+  }
+}

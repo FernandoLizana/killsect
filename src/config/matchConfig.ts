@@ -1,0 +1,60 @@
+export type PlanetPreset = 'small' | 'medium' | 'large';
+export interface MatchConfig {
+  planetSeed: number;
+  planetPreset: PlanetPreset;
+  teams: { name: string; color: number; insects: number }[];
+  hp: 50 | 100 | 150;
+  turnTimeSec: 30 | 45 | 60;
+  winsRequired: 1 | 2 | 3;
+}
+export interface Settings { volume: number; language: 'es' | 'en'; showHints: boolean }
+
+export const defaultMatch: MatchConfig = {
+  planetSeed: 173, planetPreset: 'medium',
+  teams: [{ name: 'Luna', color: 0x88db89, insects: 2 }, { name: 'Sol', color: 0xffa45b, insects: 2 }],
+  hp: 100, turnTimeSec: 45, winsRequired: 2,
+};
+export const defaultSettings: Settings = { volume: 100, language: 'es', showHints: true };
+
+function read(key: string): unknown {
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
+}
+function write(key: string, value: unknown): void {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Storage may be unavailable. */ }
+}
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function choice<T>(value: unknown, choices: readonly T[], fallback: T): T {
+  return choices.includes(value as T) ? value as T : fallback;
+}
+export function loadSettings(): Settings {
+  const data = record(read('killsect.settings'));
+  return {
+    volume: typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, Math.min(100, data.volume)) : defaultSettings.volume,
+    language: choice(data.language, ['es', 'en'] as const, defaultSettings.language),
+    showHints: typeof data.showHints === 'boolean' ? data.showHints : defaultSettings.showHints,
+  };
+}
+export function loadMatch(): MatchConfig {
+  const data = record(read('killsect.match'));
+  const teams = Array.isArray(data.teams) ? data.teams : [];
+  return {
+    planetSeed: typeof data.planetSeed === 'number' && Number.isSafeInteger(data.planetSeed) ? data.planetSeed : defaultMatch.planetSeed,
+    planetPreset: choice(data.planetPreset, ['small', 'medium', 'large'] as const, defaultMatch.planetPreset),
+    teams: defaultMatch.teams.map((fallback, i) => {
+      const team = record(teams[i]);
+      return {
+        name: typeof team.name === 'string' && team.name.trim() && team.name.length <= 24 ? team.name : fallback.name,
+        color: typeof team.color === 'number' && Number.isInteger(team.color) && team.color >= 0 && team.color <= 0xffffff ? team.color : fallback.color,
+        insects: typeof team.insects === 'number' && Number.isInteger(team.insects) && team.insects >= 1 && team.insects <= 4 ? team.insects : fallback.insects,
+      };
+    }),
+    hp: choice(data.hp, [50, 100, 150] as const, defaultMatch.hp),
+    turnTimeSec: choice(data.turnTimeSec, [30, 45, 60] as const, defaultMatch.turnTimeSec),
+    winsRequired: choice(data.winsRequired, [1, 2, 3] as const, defaultMatch.winsRequired),
+  };
+}
+export const state = { settings: loadSettings(), match: loadMatch() };
+export function saveSettings(): void { write('killsect.settings', state.settings); }
+export function saveMatch(): void { write('killsect.match', state.match); }
