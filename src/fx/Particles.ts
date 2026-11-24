@@ -8,6 +8,9 @@ type Effect = 'explosion' | 'dust' | 'muzzle';
 export class Particles {
   private readonly pool: Particle[] = [];
   private muzzleFlash: { x: number; y: number; life: number } | null = null;
+  private blastFlash: { x: number; y: number; radius: number; life: number } | null = null;
+
+  impact(pos: Vec2, radius: number): void { this.blastFlash = { x: pos.x, y: pos.y, radius, life: 180 }; }
 
   emit(pos: Vec2, count: number, speed: number, effect: Effect, palette: readonly number[]): void {
     if (effect === 'muzzle') this.muzzleFlash = { x: pos.x, y: pos.y, life: 65 };
@@ -38,6 +41,16 @@ export class Particles {
         const alpha = this.muzzleFlash.life / 65;
         graphics.fillStyle(0xfff6bd, alpha).fillCircle(this.muzzleFlash.x, this.muzzleFlash.y, 14 * alpha);
       } else this.muzzleFlash = null;
+    }
+    if (this.blastFlash) {
+      this.blastFlash.life -= delta;
+      if (this.blastFlash.life > 0) {
+        const progress = 1 - this.blastFlash.life / 180;
+        const alpha = this.blastFlash.life / 180;
+        const radius = this.blastFlash.radius;
+        graphics.fillStyle(0xfff1cf, alpha * 0.32).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * (0.25 + progress * 0.45));
+        graphics.fillStyle(0xffad48, alpha * 0.2).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * progress);
+      } else this.blastFlash = null;
     }
     for (const particle of this.pool) {
       if (particle.life <= 0) continue;

@@ -28,6 +28,8 @@ const JUMP_SPEED = 420;
 const STEP = 1 / 120;
 
 type Actor = InsectActor;
+type Star = { x: number; y: number; radius: number; alpha: number; twinkle: boolean; phase: number };
+type StarLayer = { graphics: Phaser.GameObjects.Graphics; stars: Star[] };
 
 export class Game extends Phaser.Scene {
   private match!: MatchConfig;
@@ -44,7 +46,6 @@ export class Game extends Phaser.Scene {
   private chargeMs = 0;
   private walkDirection = 0;
   private trail: { x: number; y: number; life: number }[] = [];
-  private blasts: { x: number; y: number; radius: number; life: number }[] = [];
   private pendingTurnBanner: string | null = null;
   private pendingRoundBanner: { title: string; outcome: FlowEvent } | null = null;
   private pendingDamageNumbers: { x: number; y: number; amount: number }[] = [];
@@ -68,6 +69,7 @@ export class Game extends Phaser.Scene {
   private tick = 0;
   private actions: TurnAction[] = [];
   private action!: TurnAction;
+  private starLayers: StarLayer[] = [];
   private gravityAt = (pos: Vec2): Phaser.Math.Vector2 => new Phaser.Math.Vector2(CENTER.x - pos.x, CENTER.y - pos.y).normalize().scale(presets[this.match.planetPreset].gravityStrength);
 
   constructor() {
@@ -79,7 +81,7 @@ export class Game extends Phaser.Scene {
     this.scores = data.scores ?? [0, 0]; this.round = data.round ?? 1; this.matchMs = data.matchMs ?? 0; this.ending = false;
     this.jumpHeld = false; this.accumulator = 0;
     this.charging = false; this.fireHeld = true;
-    this.chargeMs = 0; this.trail = []; this.blasts = [];
+    this.chargeMs = 0; this.trail = []; this.starLayers = [];
     this.actors = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
     this.pendingDamageNumbers = []; this.pendingDeaths = []; this.pendingFlashes = [];
     this.frameAccumulator = 0; this.tick = 0; this.actions = data.actions ?? [];
@@ -98,14 +100,28 @@ export class Game extends Phaser.Scene {
       const background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale);
       this.worldLayer.add(background);
     }
-    const graphics = this.add.graphics();
-    this.worldLayer.add(graphics);
     const random = new Phaser.Math.RandomDataGenerator(['stars']);
-    graphics.fillStyle(0xdce9ff, 0.65);
-    for (let i = 0; i < 180; i++) {
-      graphics.fillCircle(random.between(CENTER.x - WORLD_HALF, CENTER.x + WORLD_HALF), random.between(CENTER.y - WORLD_HALF, CENTER.y + WORLD_HALF), random.realInRange(1, 2.5));
+    for (const layer of [{ factor: 0.12, count: 100 }, { factor: 0.36, count: 72 }, { factor: 0.72, count: 48 }]) {
+      const graphics = this.add.graphics().setScrollFactor(layer.factor);
+      this.worldLayer.add(graphics);
+      const stars = Array.from({ length: layer.count }, () => ({
+        x: random.between(CENTER.x - WORLD_HALF, CENTER.x + WORLD_HALF),
+        y: random.between(CENTER.y - WORLD_HALF, CENTER.y + WORLD_HALF),
+        radius: random.realInRange(0.8, 2.2),
+        alpha: random.realInRange(0.25, 0.75),
+        twinkle: random.between(0, 4) === 0,
+        phase: random.realInRange(0, Math.PI * 2),
+      }));
+      this.starLayers.push({ graphics, stars });
     }
 
+    const atmosphere = this.add.graphics();
+    const atmosphereColor = this.match.planetPreset === 'medium' ? 0x82e0a1 : this.match.planetPreset === 'large' ? 0xe7ad65 : 0xb9a99a;
+    const radius = baseRadius[this.match.planetPreset];
+    atmosphere.lineStyle(36, atmosphereColor, 0.045).strokeCircle(CENTER.x, CENTER.y, radius + 24);
+    atmosphere.lineStyle(20, atmosphereColor, 0.08).strokeCircle(CENTER.x, CENTER.y, radius + 12);
+    atmosphere.lineStyle(8, atmosphereColor, 0.14).strokeCircle(CENTER.x, CENTER.y, radius + 4);
+    this.worldLayer.add(atmosphere);
     this.terrain = new TerrainBitmap(this, CENTER, this.match.planetSeed + (this.round - 1) * 7919, this.match.planetPreset);
     this.worldLayer.add(this.terrain.image);
 
@@ -142,13 +158,18 @@ export class Game extends Phaser.Scene {
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
     this.particles = new Particles();
-    this.cameraRig = new CameraRig(this.cameras.main, this.match.planetPreset);
+    this.cameraRig = new CameraRig(this.cameras.main, this.match.planetPreset, this.game.renderer.type === Phaser.WEBGL);
     this.projectiles = new ProjectileSystem({
       gravityAt: this.gravityAt,
       solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
       actorHitTest: (pos, radius) => this.actorHitTest(pos, radius),
     }, (pos) => Math.abs(pos.x - CENTER.x) <= WORLD_HALF && Math.abs(pos.y - CENTER.y) <= WORLD_HALF,
-    (pos, radius) => { this.blasts.push({ ...pos, radius, life: 300 }); this.cameraRig.holdImpact(pos, this.time.now + 600); this.cameraRig.shake(180, radius / 10000); this.particles.emit(pos, 36, 260, 'explosion', presets[this.match.planetPreset].palette); sfx.play('explosion', radius); }, this.terrain,
+    (pos, radius) => {
+      this.cameraRig.impact(pos, radius, this.time.now, this.actors[this.turns.active]?.position ?? pos);
+      this.particles.impact(pos, radius);
+      this.particles.emit(pos, 36, 260, 'explosion', presets[this.match.planetPreset].palette);
+      sfx.play('explosion', radius);
+    }, this.terrain,
     { damageInRadius: (pos, radius, max) => this.damage(pos, radius, max) });
     this.hint = this.add.text(35, 35, t('gameHint'), {
       fontFamily: 'sans-serif',
@@ -229,6 +250,7 @@ export class Game extends Phaser.Scene {
       active.velocity.copy(normal).scale(JUMP_SPEED);
       active.velocity.add(new Phaser.Math.Vector2(-normal.y, normal.x).scale(direction * WALK_SPEED));
       active.grounded = false;
+      active.tookOffAt = _time;
     }
     this.jumpHeld = jump;
     if (direction && active.grounded && _time > this.footstepAt) { sfx.play('footstep'); this.footstepAt = _time + 250; }
@@ -240,7 +262,10 @@ export class Game extends Phaser.Scene {
         if (actor.hp <= 0) continue;
         const wasGrounded = actor.grounded;
         stepInsect(actor, { walk: actor === active ? direction : 0 }, this.terrain, this.gravityAt, STEP);
-        if (!wasGrounded && actor.grounded) this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
+        if (!wasGrounded && actor.grounded) {
+          actor.landedAt = this.time.now;
+          this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
+        }
         if (Math.abs(actor.position.x - CENTER.x) > WORLD_HALF || Math.abs(actor.position.y - CENTER.y) > WORLD_HALF) this.kill(actor);
       }
       this.projectiles.step(STEP);
@@ -310,19 +335,20 @@ export class Game extends Phaser.Scene {
   }
 
   private kill(actor: Actor): void {
-    if (!actor.insect.active) return;
+    if (!actor.insect.active || actor.deadAt !== null) return;
     sfx.play('death');
-    actor.hp = 0; this.pendingDeaths.push(actor);
+    actor.hp = 0; actor.deadAt = this.time.now; actor.marker.setVisible(false); this.pendingDeaths.push(actor);
   }
 
   private renderFrame(time: number, delta: number): void {
     const active = this.actors[this.turns.active];
     if (!active) return;
     this.flushViewEvents();
+    this.drawStars(time);
     const canMove = active.hp > 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && (this.flow.shotMs < 0 || this.flow.shotMs < 3000);
     for (const actor of this.actors) {
-      if (actor.hp <= 0) continue;
-      drawInsectView(actor, this.match.teams[actor.team], actor === active, actor === active && canMove && this.walkDirection !== 0, this.charging, time);
+      if (actor.hp <= 0 && actor.deadAt === null) continue;
+      drawInsectView(actor, this.match.teams[actor.team], actor === active && actor.hp > 0, actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0, this.charging && actor.hp > 0, time);
     }
     this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.matchMs, this.totals());
@@ -350,7 +376,6 @@ export class Game extends Phaser.Scene {
       const ring = this.add.circle(actor.position.x, actor.position.y, 10).setStrokeStyle(3, this.match.teams[actor.team].color);
       this.worldLayer.add(ring);
       this.tweens.add({ targets: ring, scale: 4, alpha: 0, duration: 300, onComplete: () => ring.destroy() });
-      this.tweens.add({ targets: actor.insect, alpha: 0, duration: 200, onComplete: () => actor.insect.destroy() });
     }
     for (const item of this.pendingDamageNumbers.splice(0)) {
       const text = this.add.text(item.x, item.y, `-${item.amount}`, { fontSize: '26px', color: '#ffffff' });
@@ -380,6 +405,8 @@ export class Game extends Phaser.Scene {
     }
     for (const body of this.projectiles.bodies) {
       if (this.weapon.projectile.trail) this.trail.push({ ...body.pos, life: 200 });
+      g.fillStyle(0xff9b3d, 0.1).fillCircle(body.pos.x, body.pos.y, body.radius * 4);
+      g.fillStyle(0xffc45f, 0.2).fillCircle(body.pos.x, body.pos.y, body.radius * 2.4);
       g.fillStyle(0xffdf8b);
       g.fillCircle(body.pos.x, body.pos.y, body.radius);
     }
@@ -389,15 +416,16 @@ export class Game extends Phaser.Scene {
       g.fillCircle(dot.x, dot.y, 3);
     }
     this.trail = this.trail.filter((dot) => dot.life > 0);
-    for (const blast of this.blasts) {
-      blast.life -= delta;
-      const progress = 1 - Math.max(0, blast.life) / 300;
-      g.fillStyle(0xffd68c, (1 - progress) * 0.5);
-      g.fillCircle(blast.x, blast.y, blast.radius * progress);
-      g.lineStyle(3, 0xffca70, 1 - progress);
-      g.strokeCircle(blast.x, blast.y, blast.radius * progress);
-    }
-    this.blasts = this.blasts.filter((blast) => blast.life > 0);
     this.particles.draw(g, delta, this.gravityAt, this.terrain);
+  }
+
+  private drawStars(time: number): void {
+    for (const layer of this.starLayers) {
+      layer.graphics.clear();
+      for (const star of layer.stars) {
+        const shimmer = star.twinkle ? 0.55 + 0.45 * Math.sin(time * 0.001 + star.phase) : 1;
+        layer.graphics.fillStyle(0xdce9ff, star.alpha * shimmer).fillCircle(star.x, star.y, star.radius);
+      }
+    }
   }
 }

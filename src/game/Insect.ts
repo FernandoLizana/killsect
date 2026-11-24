@@ -17,36 +17,79 @@ export interface InsectActor {
   label: Phaser.GameObjects.Text;
   labelText: string;
   labelColor: string;
+  landedAt: number;
+  tookOffAt: number;
+  deadAt: number | null;
 }
 
-function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, legFrame = 0): void {
+function shade(color: number, amount: number): number {
+  const red = Math.round(((color >> 16) & 0xff) * amount);
+  const green = Math.round(((color >> 8) & 0xff) * amount);
+  const blue = Math.round((color & 0xff) * amount);
+  return (red << 16) | (green << 8) | blue;
+}
+
+function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, legFrame = 0, aimAngle = 0, blink = false): void {
   graphics.clear();
-  const dark = 0x203b35;
+  const ink = 0x172125;
+  const highlight = shade(color, 1.28);
+  const shadeColor = shade(color, 0.58);
   const swing = legFrame ? 4 : -4;
-  graphics.lineStyle(3, dark);
+  graphics.lineStyle(5, ink);
   for (const y of [-12, -23, -32]) {
     graphics.lineBetween(-6, y, -19, y + swing).lineBetween(6, y, 19, y - swing);
   }
-  graphics.lineStyle(2, 0x172b2c).fillStyle(color);
-  if (species === 'beetle') {
-    graphics.fillEllipse(0, -21, 40, 30).fillCircle(0, -40, 8);
-    graphics.lineStyle(2, 0x263b32).lineBetween(0, -35, 0, -7);
-  } else if (species === 'ant') {
-    graphics.fillCircle(0, -12, 10).fillCircle(0, -27, 7).fillCircle(0, -40, 8);
-    graphics.lineStyle(3, dark).lineBetween(-2, -20, -3, -21).lineBetween(2, -20, 3, -21);
-    graphics.lineBetween(-4, -46, -11, -53).lineBetween(4, -46, 11, -53);
-    graphics.lineBetween(-6, -12, -14, -6).lineBetween(6, -12, 14, -6);
-  } else if (species === 'ladybug') {
-    graphics.fillEllipse(0, -22, 38, 35).fillCircle(0, -41, 8);
-    graphics.lineStyle(2, 0x263b32).lineBetween(0, -38, 0, -7);
-    graphics.fillStyle(0x263b32).fillCircle(-8, -24, 3).fillCircle(8, -24, 3).fillCircle(-7, -13, 3).fillCircle(7, -13, 3);
-  } else {
-    graphics.fillEllipse(0, -22, 12, 34).fillTriangle(-10, -40, 10, -40, 0, -55);
-    graphics.lineStyle(3, dark).lineBetween(-5, -17, -15, -28).lineBetween(-15, -28, -5, -34);
-    graphics.lineBetween(5, -17, 15, -28).lineBetween(15, -28, 5, -34);
-    graphics.lineBetween(-5, -8, -15, -3).lineBetween(5, -8, 15, -3);
+  graphics.lineStyle(2, 0x4a514b);
+  for (const y of [-12, -23, -32]) {
+    graphics.lineBetween(-6, y, -19, y + swing).lineBetween(6, y, 19, y - swing);
   }
-  graphics.fillStyle(dark).fillCircle(-3, -42, 2).fillCircle(3, -42, 2);
+  graphics.fillStyle(color);
+  if (species === 'beetle') {
+    graphics.fillEllipse(0, -22, 46, 34).fillStyle(shadeColor).fillTriangle(-22, -30, 0, -38, 0, -7);
+    graphics.lineStyle(4, ink).strokeEllipse(0, -22, 46, 34);
+    graphics.lineStyle(2, accent, 0.95).strokeEllipse(0, -22, 42, 30);
+    graphics.lineStyle(2, ink).lineBetween(0, -38, 0, -7);
+    graphics.fillStyle(highlight, 0.8).fillEllipse(-8, -30, 10, 5);
+    graphics.fillStyle(color).fillCircle(0, -41, 9);
+    graphics.lineStyle(3, ink).strokeCircle(0, -41, 9);
+  } else if (species === 'ant') {
+    graphics.fillEllipse(0, -12, 22, 20).fillEllipse(0, -27, 16, 15).fillCircle(0, -41, 18);
+    graphics.fillStyle(shadeColor).fillEllipse(-4, -13, 9, 15).fillEllipse(-3, -28, 6, 11).fillEllipse(-4, -42, 6, 13);
+    graphics.lineStyle(3, ink).strokeEllipse(0, -12, 22, 20).strokeEllipse(0, -27, 16, 15).strokeCircle(0, -41, 9);
+    graphics.lineStyle(2, accent).lineBetween(-3, -19, 3, -19).lineBetween(-4, -34, 4, -34);
+    graphics.lineStyle(3, ink).lineBetween(-4, -47, -11, -54).lineBetween(4, -47, 11, -54);
+    graphics.lineBetween(-5, -46, -10, -43).lineBetween(5, -46, 10, -43);
+  } else if (species === 'ladybug') {
+    graphics.fillEllipse(0, -22, 42, 38).fillStyle(shadeColor).fillTriangle(-20, -32, 0, -40, 0, -5);
+    graphics.lineStyle(4, ink).strokeEllipse(0, -22, 42, 38);
+    graphics.lineStyle(2, accent, 0.95).strokeEllipse(0, -22, 38, 34);
+    graphics.fillStyle(highlight, 0.8).fillEllipse(-8, -33, 11, 6);
+    graphics.lineStyle(2, ink).lineBetween(0, -40, 0, -5);
+    graphics.fillStyle(ink).fillCircle(-9, -27, 3.2).fillCircle(9, -27, 3.2).fillCircle(-8, -14, 3).fillCircle(8, -14, 3);
+    graphics.fillStyle(color).fillCircle(0, -41, 9);
+    graphics.lineStyle(3, ink).strokeCircle(0, -41, 9);
+  } else {
+    graphics.fillEllipse(0, -23, 16, 38).fillStyle(shadeColor).fillEllipse(-3, -23, 6, 32);
+    graphics.lineStyle(3, ink).strokeEllipse(0, -23, 16, 38);
+    graphics.lineStyle(2, accent).lineBetween(0, -37, 0, -9);
+    graphics.fillStyle(color).fillTriangle(-11, -42, 11, -42, 0, -57);
+    graphics.fillStyle(shadeColor).fillTriangle(-11, -42, 0, -57, 0, -42);
+    graphics.lineStyle(3, ink).lineBetween(-11, -42, 0, -57).lineBetween(0, -57, 11, -42).lineBetween(11, -42, -11, -42);
+    graphics.lineStyle(4, ink).lineBetween(-5, -18, -15, -28).lineBetween(-15, -28, -5, -34);
+    graphics.lineBetween(5, -18, 15, -28).lineBetween(15, -28, 5, -34);
+    graphics.lineStyle(2, accent).lineBetween(-5, -18, -15, -28).lineBetween(5, -18, 15, -28);
+    graphics.lineStyle(3, ink).lineBetween(-5, -8, -15, -3).lineBetween(5, -8, 15, -3);
+  }
+  const eyeY = species === 'mantis' ? -46 : -41;
+  if (blink) {
+    graphics.lineStyle(2, ink).lineBetween(-7, eyeY, -2, eyeY).lineBetween(2, eyeY, 7, eyeY);
+  } else {
+    const gazeX = Math.sin(aimAngle) * 2;
+    const gazeY = -Math.cos(aimAngle) * 1.4;
+    graphics.fillStyle(0xf4f1dc).fillCircle(-4, eyeY, 3.2).fillCircle(4, eyeY, 3.2);
+    graphics.fillStyle(ink).fillCircle(-4 + gazeX, eyeY + gazeY, 1.7).fillCircle(4 + gazeX, eyeY + gazeY, 1.7);
+    graphics.fillStyle(0xffffff, 0.8).fillCircle(-4 + gazeX - 0.5, eyeY + gazeY - 0.7, 0.7).fillCircle(4 + gazeX - 0.5, eyeY + gazeY - 0.7, 0.7);
+  }
 }
 
 export function createInsect(scene: Phaser.Scene, options: {
@@ -54,11 +97,13 @@ export function createInsect(scene: Phaser.Scene, options: {
   position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2;
 }): InsectActor {
   const body = scene.add.graphics();
-  drawSpecies(body, options.species, options.color);
+  drawSpecies(body, options.species, options.color, options.color);
   const flash = scene.add.graphics();
-  drawSpecies(flash, options.species, 0xffffff);
+  drawSpecies(flash, options.species, 0xffffff, options.color);
   flash.setVisible(false);
   const insect = scene.add.container(options.position.x, options.position.y, [body, flash]);
+  body.setPosition(0, 25);
+  flash.setPosition(0, 25);
   const marker = scene.add.graphics().fillStyle(options.color).fillTriangle(-7, 0, 7, 0, 0, -12).setVisible(false);
   const label = scene.add.text(options.position.x, options.position.y, '', {
     fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', backgroundColor: '#18212c',
@@ -67,15 +112,50 @@ export function createInsect(scene: Phaser.Scene, options: {
     id: options.id, team: options.team, hp: options.hp, aimAngle: 0,
     position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true,
     localUp: options.localUp, insect, body, flash, marker, label, labelText: '', labelColor: '',
+    landedAt: -1000, tookOffAt: -1000, deadAt: null,
   };
 }
 
 export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number): void {
-  drawSpecies(actor.body, team.species, team.color, walking ? Math.floor(time / 120) % 2 : 0);
-  actor.body.y = walking ? Math.sin(time * 0.02) * 2 : 0;
+  const deathProgress = actor.deadAt === null ? 0 : Phaser.Math.Clamp((time - actor.deadAt) / 520, 0, 1);
+  if (deathProgress >= 1) {
+    actor.insect.destroy();
+    actor.marker.setVisible(false);
+    return;
+  }
+  const blinkOffset = Number(actor.id) * 317;
+  const blink = (time + blinkOffset) % 4300 < 115;
+  drawSpecies(actor.body, team.species, team.color, team.color, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink);
+  actor.body.y = 25 + (walking ? Math.sin(time * 0.02) * 2 : 0);
   actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : 0;
+  let scaleX = 1;
+  let scaleY = 1;
+  if (actor.deadAt === null && actor.grounded && !walking) {
+    const breath = Math.sin(time * 0.0022) * 0.035;
+    scaleX += breath;
+    scaleY -= breath * 0.65;
+  }
+  if (actor.deadAt === null && time - actor.landedAt < 180) {
+    const recover = Phaser.Math.Clamp((time - actor.landedAt) / 180, 0, 1);
+    const squash = 1 - recover;
+    scaleX += 0.13 * squash;
+    scaleY -= 0.22 * squash;
+  } else if (actor.deadAt === null && time - actor.tookOffAt < 150) {
+    const recover = Phaser.Math.Clamp((time - actor.tookOffAt) / 150, 0, 1);
+    const stretch = 1 - recover;
+    scaleX -= 0.08 * stretch;
+    scaleY += 0.14 * stretch;
+  }
+  actor.body.setScale(scaleX, scaleY);
+  actor.flash.setPosition(actor.body.x, actor.body.y).setRotation(actor.body.rotation).setScale(scaleX, scaleY);
   const rotation = Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2;
-  actor.insect.setPosition(actor.position.x, actor.position.y).setRotation(rotation);
+  const tumble = actor.deadAt === null ? 0 : (Number(actor.id) % 2 ? -1 : 1) * deathProgress * Math.PI * 2;
+  actor.insect.setPosition(actor.position.x + actor.localUp.x * 25, actor.position.y + actor.localUp.y * 25)
+    .setRotation(rotation + tumble).setAlpha(actor.deadAt === null ? 1 : 1 - deathProgress);
+  if (actor.deadAt !== null) {
+    actor.marker.setVisible(false);
+    return;
+  }
   const bob = active ? Math.sin(time * 0.006) * 4 : 0;
   actor.marker.setPosition(actor.position.x + actor.localUp.x * (64 + bob), actor.position.y + actor.localUp.y * (64 + bob))
     .setRotation(rotation).setVisible(active);
