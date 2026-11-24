@@ -4,6 +4,8 @@ export interface OnlinePlayer {
   ready: boolean;
   isHost: boolean;
   team?: number;
+  profile?: unknown;
+  lastSeen?: number;
 }
 
 export interface OnlineRoom {
@@ -19,6 +21,8 @@ export interface OnlineRoom {
   planetSeed: number;
   roundSeed: number | null;
   players: OnlinePlayer[];
+  winnerTeam?: number;
+  finishedReason?: string;
 }
 
 export interface PublicRoom {
@@ -46,12 +50,12 @@ export class OnlineApiError extends Error {
   constructor(public readonly status: number, message: string) { super(message); }
 }
 
-export async function onlineRequest<T>(path: string, data?: Record<string, unknown>): Promise<T> {
+export async function onlineRequest<T>(path: string, data?: Record<string, unknown>, playerToken?: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {
       method: data ? 'POST' : 'GET',
-      headers: data ? { 'Content-Type': 'application/json' } : undefined,
+      headers: { ...(data ? { 'Content-Type': 'application/json' } : {}), ...(playerToken ? { 'x-player-token': playerToken } : {}) },
       body: data ? JSON.stringify(data) : undefined,
     });
   } catch {

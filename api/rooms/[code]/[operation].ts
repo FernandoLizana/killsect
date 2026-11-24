@@ -1,6 +1,6 @@
 import { action } from '../../_lib/action.js';
-import { body, fail, handler, method, optionalText, query, text, type Request, type Response } from '../../_lib/http.js';
-import { authenticate, host, join, load, locked, maxPlayers, roomCode, save, waiting } from '../../_lib/rooms.js';
+import { body, fail, handler, method, object, optionalText, query, text, type Request, type Response } from '../../_lib/http.js';
+import { authenticate, host, join, load, locked, maxPlayers, roomCode, save, ttl, waiting } from '../../_lib/rooms.js';
 import type { TurnAction } from '../../../src/game/TurnAction';
 
 export default async function operation(req: Request, res: Response): Promise<void> {
@@ -19,13 +19,17 @@ export default async function operation(req: Request, res: Response): Promise<vo
       method(req, 'POST'); const data = body(req);
       return locked(redis, id, async () => {
         const stored = await load(redis, id); const player = authenticate(stored, data.playerToken);
+        stored.room.players = stored.room.players.filter((item) => item.id !== player.id);
+        delete stored.tokens[data.playerToken as string];
         if (player.isHost) {
-          await redis.del(`room:${id}`, `room:${id}:actions`); await redis.zrem('rooms:public', id);
-        } else {
-          stored.room.players = stored.room.players.filter((item) => item.id !== player.id);
-          delete stored.tokens[data.playerToken as string];
-          await save(redis, stored);
+          const nextHost = stored.room.players[0];
+          if (nextHost) {
+            nextHost.isHost = true; stored.room.hostId = nextHost.id;
+          } else {
+            stored.room.status = 'finished'; stored.room.finishedReason = 'abandoned';
+          }
         }
+        await save(redis, stored);
         return { left: true };
       });
     }
@@ -33,26 +37,66 @@ export default async function operation(req: Request, res: Response): Promise<vo
       method(req, 'GET');
       const raw = query(req.query.since) ?? '-1';
       if (!/^-1$|^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return fail(400, 'Invalid since');
+      const snapshotRaw = query(req.query.snapshotSince);
+      if (snapshotRaw !== undefined && (!/^-1$|^\d+$/.test(snapshotRaw) || !Number.isSafeInteger(Number(snapshotRaw)))) return fail(400, 'Invalid snapshotSince');
       return locked(redis, id, async () => {
         const stored = await load(redis, id);
+        const token = req.headers['x-player-token'];
+        if (typeof token !== 'string') return fail(401, 'Invalid player token');
+        authenticate(stored, token);
+        const actions = await redis.lrange<TurnAction>(`room:${id}:actions`, Number(raw) + 1, -1);
+        await save(redis, stored);
+        const savedSnapshot = snapshotRaw === undefined ? null : await redis.get<{ seq: number; hash: string; state: unknown }>(`room:${id}:snapshot`);
+        const snapshot = savedSnapshot && savedSnapshot.seq > Number(snapshotRaw) ? savedSnapshot : undefined;
         if (stored.room.status === 'in_match') {
           const room = stored.room;
-          await save(redis, stored);
           return {
-            room, roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId,
+            room, actions, ...(snapshot ? { snapshot } : {}), roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId,
             schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
           };
         }
-        const actions = await redis.lrange<TurnAction>(`room:${id}:actions`, Number(raw) + 1, -1);
-        await save(redis, stored);
-        return { room: stored.room, actions };
+        return { room: stored.room, actions, ...(snapshot ? { snapshot } : {}) };
       });
     }
-    if (!['ready', 'settings', 'start', 'actions'].includes(op ?? '')) return fail(404, 'Endpoint not found');
+    if (!['ready', 'settings', 'start', 'actions', 'snapshot', 'forfeit', 'claim', 'finish'].includes(op ?? '')) return fail(404, 'Endpoint not found');
     method(req, 'POST'); const data = body(req);
     return locked(redis, id, async () => {
       const stored = await load(redis, id); const room = stored.room;
-      if (op === 'ready') {
+      if (op === 'snapshot') {
+        const player = authenticate(stored, data.playerToken);
+        if (room.status !== 'in_match') return fail(409, 'Match is not in progress');
+        if (!Number.isSafeInteger(data.seq) || (data.seq as number) < 0) return fail(400, 'Invalid snapshot sequence');
+        const seq = data.seq as number;
+        const snapshot = object(data.snapshot);
+        const hash = text(data.hash, 'hash', 128);
+        if (snapshot.seq !== seq || snapshot.hash !== hash || JSON.stringify(snapshot).length > 500000) return fail(400, 'Invalid snapshot');
+        const [turn] = await redis.lrange<TurnAction>(`room:${id}:actions`, seq, seq);
+        if (!turn || turn.team !== player.team || turn.hash !== hash) return fail(403, 'Snapshot does not match your action');
+        const existing = await redis.get<{ seq: number; hash: string }>(`room:${id}:snapshot`);
+        if (existing && existing.seq > seq) return fail(409, 'A newer snapshot already exists');
+        if (existing?.seq === seq && existing.hash !== hash) return fail(409, 'Conflicting snapshot');
+        await redis.set(`room:${id}:snapshot`, { seq, hash, state: snapshot }, { ex: ttl });
+      } else if (op === 'forfeit') {
+        const player = authenticate(stored, data.playerToken);
+        if (room.status === 'finished') return { room };
+        if (room.status !== 'in_match' || player.team === undefined) return fail(409, 'Match is not in progress');
+        room.status = 'finished'; room.winnerTeam = 1 - player.team; room.finishedReason = 'forfeit';
+      } else if (op === 'claim') {
+        const player = authenticate(stored, data.playerToken);
+        if (room.status === 'finished') return { room };
+        if (room.status !== 'in_match' || player.team === undefined) return fail(409, 'Match is not in progress');
+        room.status = 'finished'; room.winnerTeam = player.team; room.finishedReason = 'forfeit';
+      } else if (op === 'finish') {
+        authenticate(stored, data.playerToken);
+        if (!Number.isSafeInteger(data.winnerTeam) || (data.winnerTeam as number) < -1 || (data.winnerTeam as number) > 1) return fail(400, 'Invalid winnerTeam');
+        if (room.status === 'finished') return { room };
+        if (room.status !== 'in_match') return fail(409, 'Match is not in progress');
+        if (data.finalSeq !== undefined) {
+          if (!Number.isSafeInteger(data.finalSeq) || (data.finalSeq as number) < -1) return fail(400, 'Invalid finalSeq');
+          if ((data.finalSeq as number) !== await redis.llen(`room:${id}:actions`) - 1) return fail(409, 'Final action is not stored');
+        }
+        room.status = 'finished'; room.winnerTeam = data.winnerTeam as number; room.finishedReason = 'match';
+      } else if (op === 'ready') {
         const player = authenticate(stored, data.playerToken); waiting(room);
         if (typeof data.ready !== 'boolean') return fail(400, 'Invalid ready');
         player.ready = data.ready;
@@ -80,8 +124,14 @@ export default async function operation(req: Request, res: Response): Promise<vo
         if (room.status !== 'in_match') return fail(409, 'Match is not in progress');
         const turn = action(data.action);
         const length = await redis.llen(`room:${id}:actions`);
-        if (turn.seq !== length || player.team !== length % room.players.length) return fail(409, 'Out-of-order action or wrong team');
-        await redis.rpush(`room:${id}:actions`, turn);
+        if (turn.team !== player.team) return fail(403, 'Wrong team');
+        if (turn.seq < length) {
+          const existing = await redis.lrange<TurnAction>(`room:${id}:actions`, turn.seq, turn.seq);
+          if (existing[0]?.hash !== turn.hash) return fail(409, 'Conflicting action sequence');
+        } else {
+          if (turn.seq !== length) return fail(409, 'Out-of-order action');
+          await redis.rpush(`room:${id}:actions`, turn);
+        }
       }
       await save(redis, stored);
       if (op === 'start') return {

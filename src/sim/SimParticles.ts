@@ -13,6 +13,10 @@ export class SimParticles {
     if (index >= 0) this.pool[index] = particle;
   }
 
+  restore(particles: (SimParticle | null)[]): void {
+    this.pool.splice(0, this.pool.length, ...structuredClone(particles));
+  }
+
   step(dt: number, elapsed: number, turn: number, wind: Vec2, gravity: (pos: Vec2) => Vec2, solid: (pos: Vec2) => boolean, contact: (particle: SimParticle, solid: boolean) => void): void {
     for (let i = 0; i < this.pool.length; i++) {
       const p = this.pool[i];

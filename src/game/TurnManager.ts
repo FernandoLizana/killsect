@@ -1,4 +1,5 @@
 export interface TurnActor { team: number; hp: number }
+export interface TurnManagerSnapshot { team: number; indices: number[]; active: number }
 
 export class TurnManager {
   private team = 0;
@@ -19,4 +20,12 @@ export class TurnManager {
   }
 
   next(): void { if (!this.select(1 - this.team)) this.select(this.team); }
+
+  snapshot(): TurnManagerSnapshot { return { team: this.team, indices: [...this.indices], active: this.active }; }
+
+  restore(snapshot: TurnManagerSnapshot): void {
+    this.team = snapshot.team;
+    this.indices = [...snapshot.indices];
+    this.active = snapshot.active;
+  }
 }

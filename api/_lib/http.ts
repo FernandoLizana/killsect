@@ -53,7 +53,7 @@ export async function handler(req: Request, res: Response, run: (redis: Redis) =
     const forwarded = req.headers['x-forwarded-for'];
     const ip = (typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : '') || 'unknown';
     const count = Number(await redis.eval("local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return n", [`rl:${ip}`], []));
-    if (count > 60) return fail(429, 'Rate limit exceeded');
+    if (count > 180) return fail(429, 'Rate limit exceeded');
     res.status(200).json(await run(redis));
   } catch (error) {
     const status = error instanceof HttpError ? error.status : 503;

@@ -5,6 +5,7 @@ export interface WorldObject {
   id: number; kind: 'blast_cocoon' | 'antlion_pit'; pos: Vec2; vel: Vec2;
   armed: boolean; fuseMs: number; ownerId: string; data: { placedTurn: number; triggered: boolean };
 }
+export interface WorldObjectsSnapshot { nextId: number; bodies: WorldObject[] }
 
 export class WorldObjects {
   readonly bodies: WorldObject[] = [];
@@ -14,6 +15,13 @@ export class WorldObjects {
     if (this.bodies.length >= 128) return false;
     this.bodies.push({ id: this.nextId++, kind, pos: { ...pos }, vel: { x: 0, y: 0 }, armed: false, fuseMs: kind === 'blast_cocoon' ? 5000 : 0, ownerId, data: { placedTurn: turn, triggered: false } });
     return true;
+  }
+
+  snapshot(): WorldObjectsSnapshot { return { nextId: this.nextId, bodies: structuredClone(this.bodies) }; }
+
+  restore(snapshot: WorldObjectsSnapshot): void {
+    this.nextId = snapshot.nextId;
+    this.bodies.splice(0, this.bodies.length, ...structuredClone(snapshot.bodies));
   }
 
   step(dt: number, elapsed: number, turn: number, gravity: (pos: Vec2) => Vec2, solid: (pos: Vec2) => boolean, normal: (pos: Vec2) => Vec2, targets: Vec2[], explode: (body: WorldObject) => void): void {

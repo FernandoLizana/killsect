@@ -3,11 +3,12 @@ import { fail, optionalText, text } from './http.js';
 
 export type RoomVisibility = 'public' | 'private';
 export type RoomStatus = 'waiting' | 'in_match' | 'finished';
-export interface Player { id: string; name: string; ready: boolean; isHost: boolean; team?: number; profile?: unknown }
+export interface Player { id: string; name: string; ready: boolean; isHost: boolean; team?: number; profile?: unknown; lastSeen?: number }
 export interface Room {
   code: string; name: string; visibility: RoomVisibility; status: RoomStatus; hostId: string;
   maxPlayers: number; schemeId: string; scheme: unknown | null; levelId: string; planetSeed: number;
   roundSeed: number | null; config: unknown | null; players: Player[]; createdAt: number; updatedAt: number;
+  winnerTeam?: number; finishedReason?: string;
 }
 export interface StoredRoom { room: Room; tokens: Record<string, string> }
 export const ttl = 7200;
@@ -50,6 +51,13 @@ export function authenticate(stored: StoredRoom, value: unknown): Player {
   if (typeof value !== 'string' || !stored.tokens[value]) return fail(401, 'Invalid player token');
   const player = stored.room.players.find((item) => item.id === stored.tokens[value]);
   if (!player) return fail(401, 'Invalid player token');
+  player.lastSeen = Date.now();
+  const previousHost = stored.room.players.find((item) => item.id === stored.room.hostId);
+  if (previousHost && previousHost.id !== player.id && Date.now() - (previousHost.lastSeen ?? stored.room.createdAt) >= 30000) {
+    previousHost.isHost = false;
+    player.isHost = true;
+    stored.room.hostId = player.id;
+  }
   return player;
 }
 export function host(stored: StoredRoom, value: unknown): Player {
@@ -70,7 +78,7 @@ export async function create(redis: Redis, data: Record<string, unknown>): Promi
     const now = Date.now(); const roomCode = code();
     const room: Room = { code: roomCode, name, visibility: data.visibility, status: 'waiting', hostId: id, maxPlayers: limit,
       schemeId, scheme: data.scheme ?? null, levelId, planetSeed: crypto.getRandomValues(new Uint32Array(1))[0], roundSeed: null,
-      config: null, players: [{ id, name: hostName, ready: false, isHost: true }], createdAt: now, updatedAt: now };
+      config: null, players: [{ id, name: hostName, ready: false, isHost: true, lastSeen: now, ...(data.profile === undefined ? {} : { profile: data.profile }) }], createdAt: now, updatedAt: now };
     if (await redis.set(`room:${roomCode}`, { room, tokens: { [playerToken]: id } }, { nx: true, ex: ttl })) {
       if (room.visibility === 'public') await redis.zadd('rooms:public', { score: now, member: roomCode });
       return { code: roomCode, playerToken, isHost: true };
@@ -84,7 +92,7 @@ export async function join(redis: Redis, id: string, data: Record<string, unknow
     const stored = await load(redis, id); waiting(stored.room);
     if (stored.room.players.length >= stored.room.maxPlayers) return fail(409, 'Room is full');
     const playerId = randomId(); const playerToken = randomId();
-    stored.room.players.push({ id: playerId, name, ready: false, isHost: false, ...(data.profile === undefined ? {} : { profile: data.profile }) });
+    stored.room.players.push({ id: playerId, name, ready: false, isHost: false, lastSeen: Date.now(), ...(data.profile === undefined ? {} : { profile: data.profile }) });
     stored.tokens[playerToken] = playerId;
     await save(redis, stored);
     return { playerToken, room: stored.room };

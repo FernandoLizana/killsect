@@ -5,6 +5,8 @@ import { splitDirections } from './behaviours/split';
 import { larva } from './arsenal';
 import type { ImpactContext, ProjectileBody, StepContext, Vec2, WeaponDef } from './types';
 
+export interface ProjectileSnapshot { nextId: number; bodies: ProjectileBody[] }
+
 export class ProjectileSystem {
   private projectiles: { body: ProjectileBody; weapon: WeaponDef }[] = [];
   private nextId = 0;
@@ -19,6 +21,13 @@ export class ProjectileSystem {
   ) {}
 
   get bodies(): ProjectileBody[] { return this.projectiles.map(({ body }) => body); }
+
+  snapshot(): ProjectileSnapshot { return { nextId: this.nextId, bodies: structuredClone(this.bodies) }; }
+
+  restore(snapshot: ProjectileSnapshot, getWeapon: (id: string) => WeaponDef): void {
+    this.nextId = snapshot.nextId;
+    this.projectiles = snapshot.bodies.map((body) => ({ body: structuredClone(body), weapon: getWeapon(body.weaponId) }));
+  }
 
   spawn(weapon: WeaponDef, ownerId: string, pos: Vec2, vel: Vec2, params: Record<string, unknown> = {}): void {
     const body: ProjectileBody = {

@@ -1,10 +1,14 @@
 import Phaser from 'phaser';
 import type { Species } from '../config/matchConfig';
 import { getSpeciesDef } from './species';
+import type { AccessoryId, TombstoneId } from '../profile/playerProfile';
 
 export interface InsectActor {
   id: string;
   team: number;
+  displayName: string;
+  accessory: AccessoryId;
+  tombstone: TombstoneId;
   hp: number;
   aimAngle: number;
   position: Phaser.Math.Vector2;
@@ -30,7 +34,68 @@ function shade(color: number, amount: number): number {
   return (red << 16) | (green << 8) | blue;
 }
 
-function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, legFrame = 0, aimAngle = 0, blink = false, idle = 0): void {
+function drawAccessory(graphics: Phaser.GameObjects.Graphics, accessory: AccessoryId, accent: number): void {
+  const ink = 0x172125;
+  if (accessory === 'acorn-helmet') {
+    graphics.fillStyle(0xb7894f).fillTriangle(-12, -54, 12, -54, 0, -66).fillEllipse(0, -54, 25, 10);
+    graphics.lineStyle(2, ink).strokeEllipse(0, -54, 25, 10).lineBetween(-12, -54, 0, -66).lineBetween(0, -66, 12, -54);
+    graphics.lineStyle(3, 0x6a4b2d).lineBetween(0, -65, 1, -70);
+  } else if (accessory === 'leaf-beret') {
+    graphics.fillStyle(0x75a94b).fillEllipse(-1, -54, 28, 12);
+    graphics.lineStyle(2, ink).strokeEllipse(-1, -54, 28, 12).lineBetween(-12, -54, 9, -55).lineBetween(-4, -54, 1, -49);
+    graphics.fillStyle(0xc9e28b).fillEllipse(-6, -57, 8, 3);
+  } else if (accessory === 'dewdrop') {
+    graphics.fillStyle(0x8dd9e7).fillTriangle(0, -68, -8, -56, 8, -56).fillEllipse(0, -56, 16, 13);
+    graphics.lineStyle(2, ink).strokeEllipse(0, -56, 16, 13).lineBetween(0, -68, -8, -56).lineBetween(0, -68, 8, -56);
+    graphics.fillStyle(0xffffff, 0.8).fillEllipse(-3, -58, 4, 6);
+  } else if (accessory === 'pom-pom-antennae') {
+    graphics.lineStyle(3, ink).lineBetween(-4, -46, -11, -62).lineBetween(4, -46, 11, -62);
+    graphics.fillStyle(accent).fillCircle(-12, -64, 6).fillCircle(12, -64, 6);
+    graphics.lineStyle(2, ink).strokeCircle(-12, -64, 6).strokeCircle(12, -64, 6);
+    graphics.fillStyle(0xffffff, 0.7).fillCircle(-14, -66, 1.5).fillCircle(10, -66, 1.5);
+  } else if (accessory === 'bandana') {
+    graphics.fillStyle(0xd84e57).fillRect(-12, -51, 24, 6).fillTriangle(8, -49, 18, -54, 16, -44);
+    graphics.lineStyle(2, ink).strokeRect(-12, -51, 24, 6).lineBetween(8, -49, 18, -54).lineBetween(18, -54, 16, -44);
+    graphics.lineStyle(1, 0xffc7a6).lineBetween(-8, -48, 7, -48);
+  } else if (accessory === 'petal-crown') {
+    const colors = [0xff8e9b, 0xffc76a, 0xc98ce8, 0xff8e9b, 0xffc76a];
+    for (let index = 0; index < 5; index++) {
+      const x = (index - 2) * 7;
+      graphics.fillStyle(colors[index]).fillEllipse(x, -59 - (index % 2) * 2, 10, 14);
+      graphics.lineStyle(1.5, ink).strokeEllipse(x, -59 - (index % 2) * 2, 10, 14);
+    }
+    graphics.fillStyle(0xf5d35f).fillCircle(0, -57, 4).lineStyle(1.5, ink).strokeCircle(0, -57, 4);
+  } else if (accessory === 'pilot-goggles') {
+    graphics.fillStyle(0x91cdd0, 0.75).fillEllipse(-5, -41, 12, 9).fillEllipse(5, -41, 12, 9);
+    graphics.lineStyle(3, 0x65432d).strokeEllipse(-5, -41, 12, 9).strokeEllipse(5, -41, 12, 9).lineBetween(-1, -41, 1, -41);
+    graphics.lineStyle(2, 0xf6d18b).lineBetween(-11, -44, -15, -47).lineBetween(11, -44, 15, -47);
+    graphics.fillStyle(0xffffff, 0.8).fillCircle(-7, -43, 1.5).fillCircle(3, -43, 1.5);
+  } else if (accessory === 'petal-hood') {
+    graphics.lineStyle(4, accent).strokeEllipse(0, -45, 28, 27);
+    graphics.lineStyle(2, 0xffffff, 0.65).lineBetween(-9, -56, 0, -61).lineBetween(0, -61, 9, -56);
+    graphics.fillStyle(accent).fillCircle(-13, -43, 3).fillCircle(13, -43, 3);
+  } else if (accessory === 'mushroom-hat') {
+    graphics.fillStyle(0xd95d52).fillEllipse(0, -56, 30, 13).fillStyle(0xf2e5c4).fillEllipse(0, -50, 10, 10);
+    graphics.lineStyle(2, ink).strokeEllipse(0, -56, 30, 13).strokeEllipse(0, -50, 10, 10);
+    graphics.fillStyle(0xffe6bc).fillCircle(-8, -58, 2).fillCircle(4, -61, 2.5).fillCircle(10, -55, 1.8);
+  } else if (accessory === 'monocle') {
+    graphics.fillStyle(0x9de2e4, 0.4).fillCircle(5, -41, 6);
+    graphics.lineStyle(2.5, 0xd8b366).strokeCircle(5, -41, 7).lineBetween(10, -36, 14, -29);
+    graphics.fillStyle(0xffffff, 0.8).fillCircle(3, -43, 1.5);
+  } else if (accessory === 'headphones') {
+    graphics.lineStyle(4, 0x394857).strokeEllipse(0, -47, 28, 22);
+    graphics.fillStyle(0x6595a2).fillRoundedRect(-16, -47, 8, 15, 3).fillRoundedRect(8, -47, 8, 15, 3);
+    graphics.lineStyle(2, ink).strokeRoundedRect(-16, -47, 8, 15, 3).strokeRoundedRect(8, -47, 8, 15, 3);
+    graphics.fillStyle(0xb9e8e5).fillCircle(-12, -43, 2).fillCircle(12, -43, 2);
+  } else if (accessory === 'champion-band') {
+    graphics.fillStyle(0xe4b84f).fillRect(-12, -51, 24, 6);
+    graphics.lineStyle(2, ink).strokeRect(-12, -51, 24, 6);
+    graphics.fillStyle(0xf8e8ab).fillTriangle(-4, -54, 4, -54, 0, -61).fillTriangle(-4, -54, 0, -49, 4, -54);
+    graphics.lineStyle(1.5, ink).lineBetween(-4, -54, 0, -61).lineBetween(0, -61, 4, -54).lineBetween(-4, -54, 4, -54);
+  }
+}
+
+function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, accessory: AccessoryId, legFrame = 0, aimAngle = 0, blink = false, idle = 0): void {
   graphics.clear();
   const def = getSpeciesDef(species);
   const palette = def.palette;
@@ -144,16 +209,17 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
     graphics.fillStyle(0xffffff, 0.8).fillCircle(-4 + gazeX - 0.5, eyeY + gazeY - 0.7, 0.7).fillCircle(4 + gazeX - 0.5, eyeY + gazeY - 0.7, 0.7);
   }
   if (species === 'ladybug') graphics.fillStyle(ink).fillRect(-9, -44, 18, 5);
+  drawAccessory(graphics, accessory, accent);
 }
 
 export function createInsect(scene: Phaser.Scene, options: {
-  id: string; team: number; hp: number; species: Species; color: number;
+  id: string; team: number; hp: number; species: Species; color: number; displayName: string; accessory: AccessoryId; tombstone: TombstoneId;
   position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2;
 }): InsectActor {
   const body = scene.add.graphics();
-  drawSpecies(body, options.species, options.color, options.color);
+  drawSpecies(body, options.species, options.color, options.color, options.accessory);
   const flash = scene.add.graphics();
-  drawSpecies(flash, options.species, 0xffffff, options.color);
+  drawSpecies(flash, options.species, 0xffffff, options.color, options.accessory);
   flash.setVisible(false);
   const insect = scene.add.container(options.position.x, options.position.y, [body, flash]);
   body.setPosition(0, 25);
@@ -163,7 +229,7 @@ export function createInsect(scene: Phaser.Scene, options: {
     fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', backgroundColor: '#18212c',
   }).setOrigin(0.5);
   return {
-    id: options.id, team: options.team, hp: options.hp, aimAngle: 0,
+    id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,
     position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true,
     localUp: options.localUp, insect, body, flash, marker, label, labelText: '', labelColor: '',
     landedAt: -1000, tookOffAt: -1000, deadAt: null,
@@ -180,7 +246,7 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   const blinkOffset = Number(actor.id) * 317;
   const blink = (time + blinkOffset) % 4300 < 115;
   const idle = actor.deadAt === null && actor.grounded && !walking ? Math.sin(time * 0.004 + getSpeciesDef(team.species).id.length) : 0;
-  drawSpecies(actor.body, team.species, team.color, team.color, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink, idle);
+  drawSpecies(actor.body, team.species, team.color, team.color, actor.accessory, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink, idle);
   actor.body.y = 25 + (walking ? Math.sin(time * 0.02) * 2 : 0);
   actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : idle * 0.025;
   let scaleX = 1;
@@ -215,8 +281,35 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   actor.marker.setPosition(actor.position.x + actor.localUp.x * (64 + bob), actor.position.y + actor.localUp.y * (64 + bob))
     .setRotation(rotation).setVisible(active);
   actor.label.setPosition(actor.position.x + actor.localUp.x * 64, actor.position.y + actor.localUp.y * 64);
-  const labelText = `${team.name} ${actor.hp}`;
+  const labelText = `${actor.displayName} ${actor.hp}`;
   if (actor.labelText !== labelText) { actor.label.setText(labelText); actor.labelText = labelText; }
   const color = `#${team.color.toString(16).padStart(6, '0')}`;
   if (actor.labelColor !== color) { actor.label.setColor(color); actor.labelColor = color; }
+}
+
+export function createTombstone(scene: Phaser.Scene, position: Phaser.Math.Vector2, id: TombstoneId, trim: number): Phaser.GameObjects.Graphics {
+  const stone = scene.add.graphics().setPosition(position.x, position.y - 17);
+  const ink = 0x28312e;
+  if (id === 'cocoon') {
+    stone.fillStyle(0xcdbb91).fillEllipse(0, 0, 28, 36);
+    stone.lineStyle(3, ink).strokeEllipse(0, 0, 28, 36).lineStyle(2, 0x8f7b5b).lineBetween(-8, -12, 8, 12).lineBetween(8, -12, -8, 12);
+  } else if (id === 'pebble') {
+    stone.fillStyle(0x918d7b).fillEllipse(0, 0, 38, 27);
+    stone.lineStyle(3, ink).strokeEllipse(0, 0, 38, 27).lineStyle(2, 0xbeb9a3).lineBetween(-8, -5, -2, -8).lineBetween(3, 4, 10, 1);
+  } else if (id === 'dry-leaf') {
+    stone.fillStyle(0xb68b45).fillEllipse(0, 0, 38, 22).lineStyle(3, ink).strokeEllipse(0, 0, 38, 22);
+    stone.lineStyle(2, 0x654c2e).lineBetween(-16, 2, 15, -2).lineBetween(-4, 0, -9, -8).lineBetween(4, 0, 10, 8);
+  } else if (id === 'acorn') {
+    stone.fillStyle(0x9c6a37).fillEllipse(0, 2, 25, 31).lineStyle(3, ink).strokeEllipse(0, 2, 25, 31);
+    stone.fillStyle(0xc79a55).fillEllipse(0, -8, 31, 12).lineStyle(2, ink).strokeEllipse(0, -8, 31, 12);
+    stone.lineStyle(3, 0x60432d).lineBetween(0, -14, 2, -20);
+  } else {
+    stone.lineStyle(3, 0x537448).lineBetween(0, 8, 0, -8).lineBetween(0, -2, -8, -10).lineBetween(0, -4, 8, -12);
+    for (const [x, y, color] of [[-8, -10, 0xc9819b], [8, -12, 0xdf9e72], [0, -17, 0xe7bd65]] as const) {
+      stone.fillStyle(color).fillCircle(x, y, 6).lineStyle(2, ink).strokeCircle(x, y, 6);
+    }
+    stone.fillStyle(0x9e8c68).fillEllipse(0, 12, 33, 10).lineStyle(2, ink).strokeEllipse(0, 12, 33, 10);
+  }
+  stone.lineStyle(2, trim, 0.9).lineBetween(-5, 9, 5, 9);
+  return stone;
 }

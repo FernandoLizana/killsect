@@ -6,7 +6,7 @@ export function blast({ carveRadius, damageRadius, maxDamage }: {
   return {
     apply(ctx) {
       ctx.terrain.carve(ctx.position, carveRadius);
-      ctx.actors.damageInRadius(ctx.position, damageRadius, maxDamage);
+      ctx.actors.damageInRadius(ctx.position, damageRadius, maxDamage, ctx.body.ownerId);
     },
   };
 }

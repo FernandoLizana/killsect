@@ -1,22 +1,87 @@
+import type Phaser from 'phaser';
 import { t } from '../i18n';
 import type { MatchConfig } from '../config/matchConfig';
 import { sfx } from '../audio/Sfx';
+import { trimHex, type TeamProfile, type VoiceId } from '../profile/playerProfile';
+import { onlineRequest } from '../online/api';
 import { MenuScene } from './menu';
+
+export interface ScoreEntry {
+  teamIndex: number;
+  playerName: string;
+  teamName: string;
+  species: string;
+  insectNames: string[];
+  kills: number;
+  damageDealt: number;
+  roundsWon: number;
+}
 
 export class Score extends MenuScene {
   private match!: MatchConfig;
   private scores!: number[];
   private winner!: number;
+  private online = false;
+  private insectNames: string[][] = [];
+  private voices: VoiceId[] = [];
+  private emblems: TeamProfile['emblem'][] = [];
+  private scoreEntries: ScoreEntry[] = [];
+  private scoreStatus!: Phaser.GameObjects.Text;
+  private localTeam = 0;
+  private levelId?: string;
+  private schemeId?: string;
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number }): void { this.match = data.match; this.scores = data.scores; this.winner = data.winner; }
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; localTeam?: number; levelId?: string; schemeId?: string }): void {
+    this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
+    this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.scoreEntries = data.scoreEntries ?? [];
+    this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId; this.schemeId = data.schemeId;
+  }
+  create(): void { super.create(); void this.postScores(); }
   protected back(): void { this.scene.start('MainMenu'); }
   protected render(): void {
     this.background('bg-victory', 0);
     const team = this.match.teams[this.winner];
-    if (team) sfx.playVoice(team.species, 'victory');
+    if (team) sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
     this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff');
     this.text(960, 440, this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   '), 38);
-    this.button(960, 610, 400, 80, t('rematch'), () => this.scene.start('Game', { match: structuredClone(this.match) }));
-    this.button(960, 730, 400, 80, t('menu'), () => this.back());
+    this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem));
+    this.text(960, 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
+    this.scoreStatus = this.text(960, 600, t('scoreSaving'), 24, '#a7c7d8');
+    if (!this.online) this.button(960, 730, 400, 80, t('rematch'), () => this.scene.start('Game', { match: structuredClone(this.match) }));
+    this.button(960, 850, 400, 80, t('menu'), () => this.back());
+  }
+
+  private async postScores(): Promise<void> {
+    const entries = this.scoreEntries.filter((entry) => !this.online || entry.teamIndex === this.localTeam);
+    if (!entries.length) { this.scoreStatus.setText(t('scoreSaveError')); return; }
+    try {
+      await Promise.all(entries.map((entry) => onlineRequest('/api/scores', {
+        playerName: entry.playerName, result: this.winner < 0 ? 'draw' : entry.teamIndex === this.winner ? 'win' : 'loss',
+        mode: this.online ? 'online' : 'local', teamName: entry.teamName, species: entry.species,
+        insectNames: entry.insectNames, kills: entry.kills, damageDealt: entry.damageDealt, roundsWon: entry.roundsWon,
+        ...(this.levelId ? { levelId: this.levelId } : {}), ...(this.schemeId ? { schemeId: this.schemeId } : {}),
+      })));
+      if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaved'));
+    } catch {
+      if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaveError'));
+    }
+  }
+
+  private drawEmblem(x: number, y: number, emblem: TeamProfile['emblem']): void {
+    const graphics = this.add.graphics(); const color = trimHex(emblem.color);
+    graphics.lineStyle(3, 0x172125).fillStyle(color);
+    if (emblem.icon === 'leaf') graphics.fillEllipse(x, y, 34, 20).lineBetween(x - 12, y + 7, x + 12, y - 7);
+    else if (emblem.icon === 'flower') {
+      for (let index = 0; index < 5; index++) { const angle = index * Math.PI * 2 / 5; graphics.fillCircle(x + Math.cos(angle) * 9, y + Math.sin(angle) * 9, 6); }
+      graphics.fillStyle(0xf6d66b).fillCircle(x, y, 5);
+    } else if (emblem.icon === 'star') {
+      graphics.fillTriangle(x, y - 16, x - 5, y - 2, x + 5, y - 2).fillTriangle(x - 15, y - 6, x + 15, y - 6, x, y + 3).fillTriangle(x - 11, y + 12, x, y + 2, x + 10, y + 12);
+    } else if (emblem.icon === 'moon') {
+      graphics.fillCircle(x, y, 14).fillStyle(0x111c2c).fillCircle(x + 7, y - 5, 13);
+    } else if (emblem.icon === 'sun') {
+      graphics.fillCircle(x, y, 9);
+      for (let index = 0; index < 8; index++) { const angle = index * Math.PI / 4; graphics.lineBetween(x + Math.cos(angle) * 13, y + Math.sin(angle) * 13, x + Math.cos(angle) * 18, y + Math.sin(angle) * 18); }
+    } else graphics.fillEllipse(x, y + 2, 20, 24).fillEllipse(x, y - 8, 25, 10).lineBetween(x, y - 13, x + 2, y - 19);
+    this.layer.add(graphics);
   }
 }

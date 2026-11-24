@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
-import { defaultMatch, type PlanetPreset } from '../config/matchConfig';
+import { defaultMatch, state, type PlanetPreset } from '../config/matchConfig';
 import { t } from '../i18n';
 import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
+import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex } from '../profile/playerProfile';
+import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
 
 const CODE_KEY = 'killsect.online.room';
 const TOKEN_KEY = 'killsect.online.token';
@@ -37,13 +39,29 @@ export class OnlineLobby extends Phaser.Scene {
   private closed = false;
   private readonly onInput = (event: Event): void => {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
-    if (input.name === 'playerName') { this.name = input.value; sessionStorage.setItem(NAME_KEY, this.name); }
+    if (input.name === 'playerName') {
+      this.name = input.value; updateProfileField(profileState, 'profile.playerName', input.value); sessionStorage.setItem(NAME_KEY, this.name); saveProfile();
+    }
+    if (input.name?.startsWith('profile.')) {
+      updateProfileField(profileState, input.name, input.value); this.name = profileState.playerName; sessionStorage.setItem(NAME_KEY, this.name); saveProfile();
+    }
     if (input.name === 'roomName') this.roomName = input.value;
     if (input.name === 'roomCode') this.joinCode = input.value;
     if (input.name === 'visibility') this.visibility = input.value === 'private' ? 'private' : 'public';
   };
   private readonly onClick = (event: Event): void => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+    const target = event.target as HTMLElement;
+    const randomButton = target.closest<HTMLButtonElement>('[data-profile-random]');
+    if (randomButton) {
+      const index = Number(randomButton.dataset.profileRandom);
+      randomizeProfileTeam(profileState, index, state.settings.language); saveProfile();
+      profileState.teams[index]?.insectNames.forEach((name, slot) => {
+        const input = this.root.querySelector<HTMLInputElement>(`[name="profile.team.${index}.insect.${slot}"]`);
+        if (input) input.value = name;
+      });
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>('button[data-action]');
     if (button && !button.disabled) void this.action(button.dataset.action ?? '');
   };
 
@@ -51,7 +69,7 @@ export class OnlineLobby extends Phaser.Scene {
 
   create(): void {
     this.closed = false;
-    this.name = sessionStorage.getItem(NAME_KEY) ?? '';
+    this.name = profileState.playerName || sessionStorage.getItem(NAME_KEY) || '';
     this.dom = this.add.dom(960, 540).createFromHTML('<div id="online-lobby"></div>').setOrigin(0.5);
     this.root = this.dom.node as HTMLElement;
     this.root.addEventListener('input', this.onInput);
@@ -84,9 +102,11 @@ export class OnlineLobby extends Phaser.Scene {
     if (savedCode && savedToken && (!urlCode || urlCode.toUpperCase() === savedCode)) {
       try {
         const result = await onlineRequest<{ room: OnlineRoom; playerId: string }>(`/api/rooms/${savedCode}/resume`, { playerToken: savedToken });
+        if (this.closed) return;
         this.useRoom(savedCode, savedToken, result.room, result.playerId);
         return;
       } catch (error) {
+        if (this.closed) return;
         sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
         this.error = this.message(error);
         resumeFailed = true;
@@ -119,7 +139,7 @@ export class OnlineLobby extends Phaser.Scene {
     if (!name) { this.error = t('roomName'); this.render(); return; }
     await this.perform(async () => {
       const result = await onlineRequest<{ code: string; playerToken: string }>('/api/rooms', {
-        name, visibility: this.visibility, hostName: this.playerName(), schemeId: 'classic', levelId: defaultMatch.planetPreset, maxPlayers: 2,
+        name, visibility: this.visibility, hostName: this.playerName(), profile: profilePayload(profileState), schemeId: 'classic', levelId: defaultMatch.planetPreset, maxPlayers: 2,
       });
       await this.enterRoom(result.code, result.playerToken);
     });
@@ -129,22 +149,23 @@ export class OnlineLobby extends Phaser.Scene {
     const normalized = normalizeRoomCode(value);
     if (!normalized.code) { this.error = t('roomCodeInvalid'); this.render(); return; }
     await this.perform(async () => {
-      const result = await onlineRequest<{ playerToken: string }>(`/api/rooms/${normalized.code}/join`, { name: this.playerName() });
+      const result = await onlineRequest<{ playerToken: string }>(`/api/rooms/${normalized.code}/join`, { name: this.playerName(), profile: profilePayload(profileState) });
       await this.enterRoom(normalized.code!, result.playerToken);
     });
   }
 
   private async quickJoin(): Promise<void> {
     await this.perform(async () => {
-      const result = await onlineRequest<{ code: string; playerToken: string }>('/api/quick', { name: this.playerName() });
+      const result = await onlineRequest<{ code: string; playerToken: string }>('/api/quick', { name: this.playerName(), profile: profilePayload(profileState) });
       await this.enterRoom(result.code, result.playerToken);
     });
   }
 
-  private playerName(): string { return (this.name.trim() || 'Player').slice(0, 16); }
+  private playerName(): string { return (profileState.playerName.trim() || this.name.trim() || 'Player').slice(0, 16); }
 
   private async enterRoom(code: string, token: string): Promise<void> {
     const result = await onlineRequest<{ room: OnlineRoom; playerId: string }>(`/api/rooms/${code}/resume`, { playerToken: token });
+    if (this.closed) return;
     sessionStorage.setItem(CODE_KEY, code); sessionStorage.setItem(TOKEN_KEY, token);
     this.useRoom(code, token, result.room, result.playerId);
   }
@@ -156,7 +177,7 @@ export class OnlineLobby extends Phaser.Scene {
     this.error = ''; this.notice = '';
     this.stopRoomListPolling();
     this.render();
-    if (room.status === 'waiting') this.startRoomPolling(code);
+    if (room.status !== 'finished') this.startRoomPolling(code);
   }
 
   private async perform(operation: () => Promise<void>): Promise<void> {
@@ -181,8 +202,10 @@ export class OnlineLobby extends Phaser.Scene {
   private async fetchPublicRooms(): Promise<void> {
     try {
       this.publicRooms = await onlineRequest<PublicRoom[]>('/api/rooms?status=open');
+      if (this.closed) return;
       this.updatePublicRooms();
     } catch (error) {
+      if (this.closed) return;
       this.error = this.message(error);
       this.updateMessage();
     }
@@ -200,12 +223,15 @@ export class OnlineLobby extends Phaser.Scene {
     window.clearInterval(this.roomTimer);
     const poll = async (): Promise<void> => {
       try {
-        const result = await onlineRequest<{ room: OnlineRoom } & Partial<OnlineStartPayload>>(`/api/rooms/${code}/state`);
+        const result = await onlineRequest<{ room: OnlineRoom } & Partial<OnlineStartPayload>>(`/api/rooms/${code}/state`, undefined, this.playerToken);
+        if (this.closed) return;
         this.room = result.room;
+        this.isHost = result.room.hostId === this.playerId;
         if (result.room.status !== 'waiting') this.startPayload = result.roundSeed === undefined ? this.payloadFromRoom(result.room) : result as OnlineStartPayload;
         this.render();
-        if (result.room.status !== 'waiting') window.clearInterval(this.roomTimer);
+        if (result.room.status === 'finished') window.clearInterval(this.roomTimer);
       } catch (error) {
+        if (this.closed) return;
         this.error = this.message(error);
         this.updateMessage();
         if (error instanceof OnlineApiError && error.status === 404) {
@@ -216,7 +242,7 @@ export class OnlineLobby extends Phaser.Scene {
       }
     };
     void poll();
-    this.roomTimer = window.setInterval(() => { if (!this.closed && this.room?.status === 'waiting') void poll(); }, 2000);
+    this.roomTimer = window.setInterval(() => { if (!this.closed && this.room?.status !== 'finished') void poll(); }, 2000);
   }
 
   private async toggleReady(): Promise<void> {
@@ -225,6 +251,7 @@ export class OnlineLobby extends Phaser.Scene {
     if (!player) return;
     await this.perform(async () => {
       const result = await onlineRequest<{ room: OnlineRoom }>(`/api/rooms/${this.room!.code}/ready`, { playerToken: this.playerToken, ready: !player.ready });
+      if (this.closed) return;
       this.room = result.room; this.render();
     });
   }
@@ -237,6 +264,7 @@ export class OnlineLobby extends Phaser.Scene {
       const result = await onlineRequest<{ room: OnlineRoom }>(`/api/rooms/${this.room!.code}/settings`, {
         playerToken: this.playerToken, levelId, schemeId, maxPlayers: 2,
       });
+      if (this.closed) return;
       this.room = result.room; this.render();
     });
   }
@@ -245,8 +273,8 @@ export class OnlineLobby extends Phaser.Scene {
     if (!this.room || !this.isHost) return;
     await this.perform(async () => {
       const result = await onlineRequest<OnlineStartPayload & { room: OnlineRoom }>(`/api/rooms/${this.room!.code}/start`, { playerToken: this.playerToken });
+      if (this.closed) return;
       this.room = result.room; this.startPayload = result; this.render();
-      window.clearInterval(this.roomTimer);
     });
   }
 
@@ -262,12 +290,18 @@ export class OnlineLobby extends Phaser.Scene {
     if (!this.room || !this.startPayload) return;
     this.scene.start('Game', {
       online: true, roomCode: this.room.code, playerToken: this.playerToken, startPayload: this.startPayload,
+      playerId: this.playerId,
       match: {
         ...structuredClone(defaultMatch), planetSeed: this.startPayload.planetSeed,
         planetPreset: levelKey(this.startPayload.levelId),
-        teams: this.startPayload.roster.map((player, index) => ({
-          ...structuredClone(defaultMatch.teams[index] ?? defaultMatch.teams[0]), name: player.name,
-        })),
+        teams: this.startPayload.roster.map((player, index) => {
+          const profile = teamFromPayload(player.profile);
+          return {
+            ...structuredClone(defaultMatch.teams[index] ?? defaultMatch.teams[0]),
+            name: profile?.name ?? player.name, species: profile?.species ?? defaultMatch.teams[index]?.species ?? defaultMatch.teams[0].species,
+            color: profile ? trimHex(profile.color) : defaultMatch.teams[index]?.color ?? defaultMatch.teams[0].color,
+          };
+        }),
       },
     });
   }
@@ -304,12 +338,23 @@ export class OnlineLobby extends Phaser.Scene {
 
   private render(): void {
     if (!this.root) return;
+    const activeElement = document.activeElement;
+    const activeControl = activeElement instanceof HTMLInputElement || activeElement instanceof HTMLSelectElement ? activeElement : null;
+    const sameNameIndex = activeControl
+      ? Array.from(this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name]')).filter((control) => control.name === activeControl.name).indexOf(activeControl)
+      : -1;
+    const selection = activeControl instanceof HTMLInputElement ? [activeControl.selectionStart, activeControl.selectionEnd] as const : null;
+    const rootScroll = this.root.scrollTop;
+    const panel = this.root.querySelector<HTMLElement>('.online-panel');
+    const panelScroll = panel?.scrollTop ?? 0;
+    const profileExpanded = this.root.querySelector<HTMLDetailsElement>('details.profile-settings')?.open ?? false;
     const style = `<style>
       #online-lobby{width:1920px;height:1080px;box-sizing:border-box;overflow:auto;background:rgba(5,10,19,.94);color:#e5eaf2;font:26px sans-serif;display:flex;align-items:center;justify-content:center}
       .online-panel{box-sizing:border-box;width:min(1580px,96%);max-height:96%;overflow:auto;background:#111c2c;border:2px solid #52667c;border-radius:22px;padding:36px 48px;text-align:center}
       .online-panel h1{font-size:52px;color:#72e0cb;margin:0 0 18px}.online-panel h2{font-size:34px;margin:12px 0}
       .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left}.online-box{border:1px solid #52667c;border-radius:16px;padding:24px;background:#162435}
       .online-box label{display:block;font-size:21px;margin:8px 0 4px}.online-box input,.online-box select{box-sizing:border-box;width:100%;height:64px;border-radius:10px;border:2px solid #52667c;background:#080f1c;color:#fff;font-size:24px;padding:10px 14px}
+      .profile-editor>label{display:block}.profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}.profile-team{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #52667c;border-radius:12px;padding:12px}.profile-team legend{color:#72e0cb}.profile-team label{font-size:17px}.profile-team input,.profile-team select{height:52px!important;font-size:18px!important;padding:7px!important}.profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}.profile-insects strong{grid-column:1/-1}.profile-insects .online-btn{font-size:18px;min-height:56px}.profile-settings{margin-top:18px}.profile-settings summary{font-size:23px;cursor:pointer;padding:12px}
       .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}.online-btn,.room-card{border:2px solid #52667c;border-radius:14px;background:#20354b;color:#fff;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}.online-btn:hover,.room-card:hover{border-color:#72e0cb;background:#263e50}.online-btn:disabled{opacity:.55}
       .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}.room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}.room-card strong{font-size:24px}
       .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}.online-notice{color:#a7f2ce;margin:10px}.room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}.player-row{padding:10px;border-bottom:1px solid #52667c}.player-row span{margin-left:10px;color:#9be6d6}.small-note{font-size:20px;color:#bcc8d8}.online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
@@ -317,9 +362,23 @@ export class OnlineLobby extends Phaser.Scene {
     const message = this.error || this.notice;
     let content: string;
     if (this.room?.status === 'in_match') content = this.matchReadyHtml();
+    else if (this.room?.status === 'finished') content = `<section class="online-box"><h2>${escapeHtml(t('matchEnded'))}</h2><div class="online-buttons"><button class="online-btn" data-action="back">${escapeHtml(t('menu'))}</button></div></section>`;
     else if (this.room) content = this.roomHtml();
     else content = this.browseHtml();
     this.root.innerHTML = `${style}<main class="online-panel"><h1>${escapeHtml(t('onlineTitle'))}</h1>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    this.root.scrollTop = rootScroll;
+    const nextPanel = this.root.querySelector<HTMLElement>('.online-panel');
+    if (nextPanel) nextPanel.scrollTop = panelScroll;
+    const profileDetails = this.root.querySelector<HTMLDetailsElement>('details.profile-settings');
+    if (profileDetails) profileDetails.open = profileExpanded;
+    if (activeControl && sameNameIndex >= 0) {
+      const controls = Array.from(this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name]')).filter((control) => control.name === activeControl.name);
+      const restored = controls[sameNameIndex];
+      restored?.focus({ preventScroll: true });
+      if (restored instanceof HTMLInputElement && selection && selection[0] !== null && selection[1] !== null) {
+        try { restored.setSelectionRange(selection[0], selection[1]); } catch { /* Non-text inputs do not expose a selection range. */ }
+      }
+    }
     this.updatePublicRooms();
   }
 
@@ -338,13 +397,18 @@ export class OnlineLobby extends Phaser.Scene {
         <button class="online-btn" data-action="quick" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('quickJoin'))}</button>
       </div>
       <div class="online-box" style="grid-column:1 / -1"><h2>${escapeHtml(t('publicRooms'))}</h2><div id="public-list" class="room-list"></div></div>
+      <details class="online-box profile-settings" style="grid-column:1 / -1"><summary>${escapeHtml(t('profile'))}</summary>${profileEditorHtml(profileState)}</details>
     </section>`;
   }
 
   private roomHtml(): string {
     const room = this.room!;
     const player = room.players.find((item) => item.id === this.playerId);
-    const rows = room.players.map((item) => `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span></div>`).join('');
+    const rows = room.players.map((item) => {
+      const team = teamFromPayload(item.profile);
+      const names = team?.insectNames.map((name, index) => name || `${team.name} ${index + 1}`).join(', ');
+      return `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span>${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
+    }).join('');
     const settings = this.isHost ? `<div class="room-settings"><h2>${escapeHtml(t('hostSettings'))}</h2>
       <label>${escapeHtml(t('scheme'))}</label><select name="hostScheme"><option value="classic" ${room.schemeId === 'classic' ? 'selected' : ''}>${escapeHtml(t('classic'))}</option></select>
       <label>${escapeHtml(t('level'))}</label><select name="hostLevel">${LEVELS.map((level) => `<option value="${level}" ${room.levelId === level ? 'selected' : ''}>${escapeHtml(t(level))}</option>`).join('')}</select>
@@ -363,7 +427,11 @@ export class OnlineLobby extends Phaser.Scene {
   private matchReadyHtml(): string {
     const room = this.room!;
     const payload = this.startPayload ?? this.payloadFromRoom(room);
-    const teams = payload.roster.map((player, index) => `<div class="player-row">${escapeHtml(t('team'))} ${index + 1}: ${escapeHtml(player.name)}</div>`).join('');
+    const teams = payload.roster.map((player, index) => {
+      const team = teamFromPayload(player.profile);
+      const names = team?.insectNames.map((name, slot) => name || `${team.name} ${slot + 1}`).join(', ');
+      return `<div class="player-row">${escapeHtml(t('team'))} ${index + 1}: ${escapeHtml(team?.name ?? player.name)}${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
+    }).join('');
     return `<section class="online-box"><h2>${escapeHtml(t('matchReady'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
       <p>${escapeHtml(t('seed'))}: ${payload.roundSeed} · ${escapeHtml(t('planet'))}: ${escapeHtml(t(levelKey(payload.levelId)))} · ${escapeHtml(t('scheme'))}: ${escapeHtml(t('classic'))}</p>
       <div>${teams}</div><div class="online-buttons"><button class="online-btn" data-action="enter">${escapeHtml(t('enterGame'))}</button></div>

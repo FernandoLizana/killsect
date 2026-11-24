@@ -65,5 +65,5 @@ export interface ImpactContext {
   normal: Vec2;
   body: ProjectileBody;
   terrain: { carve: (pos: Vec2, r: number) => void };
-  actors: { damageInRadius: (pos: Vec2, r: number, max: number) => void };
+  actors: { damageInRadius: (pos: Vec2, r: number, max: number, ownerId?: string) => void };
 }

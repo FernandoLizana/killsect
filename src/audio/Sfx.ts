@@ -1,5 +1,6 @@
 import { state } from '../config/matchConfig';
 import type { SpeciesId } from '../game/species';
+import type { VoiceId } from '../profile/playerProfile';
 import { playVoiceClip, preloadVoiceClips, type VoiceEvent } from './voiceClips';
 
 type Sound = 'fire' | 'explosion' | 'hit' | 'death' | 'footstep' | 'jump' | 'hover' | 'click' | 'turn' | 'round' | 'win';
@@ -13,10 +14,11 @@ const voicePitch: Record<SpeciesId, number> = {
   grasshopper: 205, cricket: 230, mantis: 155, dragonfly: 270, fly: 310, mosquito: 335, earwig: 175,
 };
 
-const voiceTimbre: Record<SpeciesId, OscillatorType> = {
-  ladybug: 'triangle', ant: 'sawtooth', bee: 'square', wasp: 'sawtooth', butterfly: 'sine', moth: 'triangle',
-  beetle: 'square', cockroach: 'sawtooth', grasshopper: 'triangle', cricket: 'square', mantis: 'sawtooth',
-  dragonfly: 'sine', fly: 'square', mosquito: 'sawtooth', earwig: 'triangle',
+const profileVoices: Record<VoiceId, { pitch: number; wave: OscillatorType; filter: BiquadFilterType; cutoff: number }> = {
+  chirp: { pitch: 1.12, wave: 'triangle', filter: 'bandpass', cutoff: 2100 },
+  buzz: { pitch: 0.88, wave: 'sawtooth', filter: 'lowpass', cutoff: 1200 },
+  croak: { pitch: 0.72, wave: 'square', filter: 'lowpass', cutoff: 760 },
+  bell: { pitch: 1.28, wave: 'sine', filter: 'highpass', cutoff: 1650 },
 };
 
 class AudioEngine {
@@ -90,7 +92,7 @@ class AudioEngine {
     }
   }
 
-  playVoice(species: SpeciesId, event: VoiceEvent): void {
+  playVoice(species: SpeciesId, event: VoiceEvent, voice: VoiceId = 'chirp'): void {
     const ctx = this.context;
     const volume = state.settings.volume / 100 * state.settings.sfxVolume / 100;
     if (!ctx || ctx.state !== 'running' || volume <= 0) return;
@@ -102,10 +104,13 @@ class AudioEngine {
       this.voiceSources = []; this.voicePriority = 0;
     }
     const generation = ++this.voiceGeneration;
-    const playbackRate = 0.97 + Math.random() * 0.06;
+    const style = profileVoices[voice];
+    const playbackRate = style.pitch * (0.97 + Math.random() * 0.06);
     const clip = playVoiceClip(ctx, species, event, {
       volume: 0.55 * volume,
       playbackRate,
+      filterType: style.filter,
+      filterFrequency: style.cutoff,
       onEnded: () => this.finishVoice(generation),
     });
     if (clip) {
@@ -113,10 +118,10 @@ class AudioEngine {
       this.duckMusic((clip.buffer?.duration ?? 0.4) / playbackRate);
       return;
     }
-    this.playSynthVoice(ctx, species, event, volume, priority, generation);
+    this.playSynthVoice(ctx, species, event, volume, priority, generation, voice);
   }
 
-  private playSynthVoice(ctx: AudioContext, species: SpeciesId, event: VoiceEvent, volume: number, priority: number, generation: number): void {
+  private playSynthVoice(ctx: AudioContext, species: SpeciesId, event: VoiceEvent, volume: number, priority: number, generation: number, voice: VoiceId): void {
     const contours: Record<VoiceEvent, number[]> = {
       turn_start: [1, 1.3, 1.12], taunt: [0.82, 1.28, 0.76], hit: [1.18, 0.82], kill: [0.92, 1.3, 1.48],
       hurt: [1.2, 0.78], death: [1, 0.72, 0.52], miss: [1, 0.94, 0.8], victory: [1, 1.24, 1.52],
@@ -125,22 +130,25 @@ class AudioEngine {
     const duration = event === 'victory' ? 0.12 : 0.09;
     const spacing = duration + 0.025;
     const start = ctx.currentTime + 0.01;
+    const style = profileVoices[voice];
     let remaining = 0;
     const sources: OscillatorNode[] = [];
     notes.forEach((ratio, index) => {
       try {
         const oscillator = ctx.createOscillator(); const gain = ctx.createGain();
         const noteStart = start + index * spacing;
-        const pitch = voicePitch[species] * ratio * (0.97 + Math.random() * 0.06);
-        oscillator.type = voiceTimbre[species];
+        const pitch = voicePitch[species] * style.pitch * ratio * (0.97 + Math.random() * 0.06);
+        const filter = ctx.createBiquadFilter();
+        filter.type = style.filter; filter.frequency.value = style.cutoff;
+        oscillator.type = style.wave;
         oscillator.frequency.setValueAtTime(pitch, noteStart);
         oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, pitch * (index === 1 ? 0.82 : 1.12)), noteStart + duration);
         gain.gain.setValueAtTime(0.0001, noteStart);
         gain.gain.linearRampToValueAtTime(0.1 * volume, noteStart + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + duration);
-        oscillator.connect(gain); gain.connect(ctx.destination);
+        oscillator.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
         oscillator.onended = () => {
-          oscillator.disconnect(); gain.disconnect();
+          oscillator.disconnect(); filter.disconnect(); gain.disconnect();
           remaining--;
           if (remaining === 0) this.finishVoice(generation);
         };

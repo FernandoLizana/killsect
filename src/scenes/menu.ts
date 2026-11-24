@@ -19,6 +19,7 @@ export abstract class MenuScene extends Phaser.Scene {
     if (this.scene.key !== 'Pause') this.cameras.main.fadeIn(240, 0, 0, 0);
     const keyboard = this.input.keyboard!;
     const handleKey = (event: KeyboardEvent): void => {
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(event.target.tagName))) return;
       if (event.repeat) return;
       if (event.key === 'Escape') { this.back(); return; }
       if (event.key === 'Enter' || event.key === ' ') { this.items[this.selected]?.action(); return; }

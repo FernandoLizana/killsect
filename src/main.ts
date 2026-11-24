@@ -9,6 +9,7 @@ import { HowToPlay } from './scenes/HowToPlay';
 import { Pause } from './scenes/Pause';
 import { Score } from './scenes/Score';
 import { OnlineLobby } from './scenes/OnlineLobby';
+import { Leaderboard } from './scenes/Leaderboard';
 
 new Phaser.Game({
   type: Phaser.AUTO,
@@ -18,5 +19,5 @@ new Phaser.Game({
   backgroundColor: '#080b14',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   dom: { createContainer: true },
-  scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Game, Pause, Options, HowToPlay, Score],
+  scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, Game, Pause, Options, HowToPlay, Score],
 });

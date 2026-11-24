@@ -2,6 +2,7 @@ export interface InputState { walk: number; jump: boolean; aim: number; charge: 
 export interface TurnAction {
   turn: number;
   seq: number;
+  team: number;
   insectId: number;
   weaponId: string;
   selects?: { tick: number; weaponId: string }[];

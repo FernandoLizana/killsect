@@ -17,7 +17,7 @@ export class TerrainBitmap {
   readonly image: Phaser.GameObjects.Image;
   readonly carves: { x: number; y: number; radius: number }[] = [];
 
-  constructor(scene: Phaser.Scene, private readonly center: Vec2, seed: number, private readonly preset: PlanetPreset, scale = 1, resolution = 1) {
+  constructor(scene: Phaser.Scene, private readonly center: Vec2, private readonly seed: number, private readonly preset: PlanetPreset, scale = 1, resolution = 1) {
     this.coreRadius = baseRadius[preset] * 0.25;
     const half = baseRadius[preset] + 40;
     this.size = Math.ceil((half * 2 + 1) * resolution);
@@ -80,6 +80,23 @@ export class TerrainBitmap {
       }
     }
     if (changed) { this.carves.push({ x: pos.x, y: pos.y, radius }); this.redraw(minX, minY, maxX, maxY); }
+  }
+
+  restoreCarves(carves: { x: number; y: number; radius: number }[]): void {
+    const half = (this.size * this.cellSize - 1) / 2;
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const dx = x * this.cellSize - half; const dy = y * this.cellSize - half;
+        const distance = Math.hypot(dx, dy);
+        const surface = surfaceRadius(Math.atan2(dy, dx), this.seed, this.preset);
+        const noise = (Math.sin(dx * 0.025 + this.seed) * Math.sin(dy * 0.026 - this.seed * 0.7) + Math.sin(dx * 0.047 + dy * 0.034 + this.seed * 0.3)) / 2;
+        const cave = distance > this.coreRadius + 10 && distance < surface - 45 && noise > presets[this.preset].caves;
+        this.cells[y * this.size + x] = distance <= surface && !cave ? 1 : 0;
+      }
+    }
+    this.carves.length = 0;
+    this.redraw(0, 0, this.size - 1, this.size - 1);
+    for (const carve of carves) this.carve(carve, carve.radius);
   }
 
   private redraw(minX: number, minY: number, maxX: number, maxY: number): void {

@@ -5,7 +5,7 @@ function integer(value: unknown): boolean { return Number.isSafeInteger(value) &
 function number(value: unknown): boolean { return typeof value === 'number' && Number.isFinite(value); }
 export function action(value: unknown): TurnAction {
   const item = object(value);
-  if (!integer(item.turn) || !integer(item.seq) || !integer(item.insectId)) return fail(400, 'Invalid action identifiers');
+  if (!integer(item.turn) || !integer(item.seq) || !integer(item.team) || !integer(item.insectId)) return fail(400, 'Invalid action identifiers');
   text(item.weaponId, 'weaponId', 64); text(item.hash, 'hash', 128);
   if (!Array.isArray(item.moves) || item.moves.length > 20000) return fail(400, 'Invalid moves');
   let last = -1;

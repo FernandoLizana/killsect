@@ -6,6 +6,8 @@ export type VoiceEvent = typeof VOICE_EVENTS[number];
 type VoiceOptions = {
   volume?: number;
   playbackRate?: number;
+  filterType?: BiquadFilterType;
+  filterFrequency?: number;
   destination?: AudioNode;
   onEnded?: () => void;
 };
@@ -74,13 +76,19 @@ export function playVoiceClip(context: AudioContext, species: SpeciesId, event: 
   try {
     const source = context.createBufferSource();
     const gain = context.createGain();
+    const filter = options.filterType ? context.createBiquadFilter() : null;
     source.buffer = clip;
     source.playbackRate.value = options.playbackRate ?? 1;
     gain.gain.value = Math.max(0, options.volume ?? 1);
-    source.connect(gain);
+    if (filter) {
+      filter.type = options.filterType!;
+      filter.frequency.value = options.filterFrequency ?? 1800;
+      source.connect(filter); filter.connect(gain);
+    } else source.connect(gain);
     gain.connect(options.destination ?? context.destination);
     source.onended = () => {
       source.disconnect();
+      filter?.disconnect();
       gain.disconnect();
       try { options.onEnded?.(); } catch { /* Audio cleanup must not interrupt the scene. */ }
     };

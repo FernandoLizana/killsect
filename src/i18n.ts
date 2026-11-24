@@ -33,7 +33,20 @@ const strings = {
   waitingForPlayers: ['Esperando jugadores…', 'Waiting for players…'], cancel: ['Cancelar', 'Cancel'],
   classic: ['Clásico', 'Classic'], hostSettings: ['Ajustes del anfitrión', 'Host settings'], saveSettings: ['Guardar ajustes', 'Save settings'], maxPlayers: ['Máximo de jugadores', 'Maximum players'],
   startRequirements: ['Se necesitan dos jugadores listos para empezar.', 'Two ready players are required to start.'], matchReady: ['Partida lista', 'Match ready'], enterGame: ['Entrar', 'Enter'], waitingForDuel: ['Esperando el duelo…', 'Waiting for the duel…'], leaveOnline: ['Salir de la partida online', 'Leave online match'],
+  yourTurn: ['Tu turno', 'Your turn'], opponentTurn: ['Turno del rival…', "Opponent's turn…"], confirmLeave: ['¿Salir de la partida?', 'Leave this match?'], confirm: ['Confirmar salida', 'Confirm leave'],
+  desync: ['Desincronización', 'Desync'], opponentDisconnected: ['Rival desconectado', 'Opponent disconnected'], abandonWin: ['Ganar por abandono', 'Win by leaving'], matchEnded: ['La partida ha terminado', 'The match has ended'],
   ammo: ['Munición', 'Ammo'], delay: ['Espera', 'Delay'],
+  profile: ['Perfil de jugador', 'Player profile'], profileDone: ['Listo', 'Done'], teamName: ['Nombre del equipo', 'Team name'], profileActiveTeam: ['Equipo activo', 'Active team'],
+  profileSpecies: ['Especie', 'Species'], profileColor: ['Color de borde', 'Trim color'], profileAccessory: ['Accesorio', 'Accessory'], profileTombstone: ['Tumba', 'Tombstone'],
+  profileEmblem: ['Emblema', 'Emblem'], profileEmblemColor: ['Color del emblema', 'Emblem color'], profileVoice: ['Voz', 'Voice'], profileInsectNames: ['Nombres de insectos', 'Insect names'], profileInsect: ['Insecto', 'Insect'], randomNames: ['Nombres al azar', 'Random names'],
+  ranking: ['Ranking', 'Leaderboard'], rankingDesc: ['Consulta las mejores partidas.', 'See the top match records.'], rank: ['Pos.', 'Rank'], player: ['Jugador', 'Player'], matches: ['Partidas', 'Matches'], kills: ['Bajas', 'Kills'], damage: ['Daño', 'Damage'], favoriteSpecies: ['Especie favorita', 'Favourite species'], refresh: ['Actualizar', 'Refresh'], loading: ['Cargando…', 'Loading…'], leaderboardError: ['No se pudo cargar el ranking.', 'Could not load the leaderboard.'], leaderboardEmpty: ['Aún no hay puntuaciones.', 'No scores yet.'], scoreSaving: ['Guardando puntaje…', 'Saving score…'], scoreSaved: ['Puntaje guardado', 'Score saved'], scoreSaveError: ['No se pudo guardar el puntaje.', 'Could not save the score.'],
+  trimCyan: ['Cian', 'Cyan'], trimMagenta: ['Magenta', 'Magenta'], trimLime: ['Lima', 'Lime'], trimAmber: ['Ámbar', 'Amber'], trimViolet: ['Violeta', 'Violet'], trimCoral: ['Coral', 'Coral'], trimTurquoise: ['Turquesa', 'Turquoise'], trimBone: ['Marfil', 'Bone'],
+  accessoryAcornHelmet: ['Casco de bellota', 'Acorn helmet'], accessoryLeafBeret: ['Boina de hoja', 'Leaf beret'], accessoryDewdrop: ['Gota de rocío', 'Dewdrop'], accessoryPomPom: ['Antenas con pompón', 'Pom-pom antennae'],
+  accessoryBandana: ['Bandana', 'Bandana'], accessoryPetalCrown: ['Corona de pétalos', 'Petal crown'], accessoryPilotGoggles: ['Gafas de piloto', 'Pilot goggles'], accessoryPetalHood: ['Capucha de pétalos', 'Petal hood'],
+  accessoryMushroomHat: ['Sombrero de seta', 'Mushroom hat'], accessoryMonocle: ['Monóculo', 'Monocle'], accessoryHeadphones: ['Auriculares', 'Headphones'], accessoryChampionBand: ['Cinta de campeón', 'Champion band'],
+  tombstoneCocoon: ['Capullo', 'Cocoon'], tombstonePebble: ['Piedra lisa', 'Pebble stone'], tombstoneDryLeaf: ['Hoja seca', 'Dry leaf'], tombstoneAcorn: ['Bellota', 'Acorn'], tombstoneFlower: ['Flor marchita', 'Wilted flower'],
+  voiceChirp: ['Pío', 'Chirp'], voiceBuzz: ['Zumbido', 'Buzz'], voiceCroak: ['Croar', 'Croak'], voiceBell: ['Campanilla', 'Bell'],
+  emblemLeaf: ['Hoja', 'Leaf'], emblemFlower: ['Flor', 'Flower'], emblemStar: ['Estrella', 'Star'], emblemMoon: ['Luna', 'Moon'], emblemSun: ['Sol', 'Sun'], emblemAcorn: ['Bellota', 'Acorn'],
 } as const;
 export type TextKey = keyof typeof strings;
 export function t(key: TextKey): string { return strings[key][state.settings.language === 'es' ? 0 : 1]; }
