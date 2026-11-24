@@ -1,15 +1,16 @@
-import { saveMatch, state, type PlanetPreset, type Species } from '../config/matchConfig';
+import { saveMatch, state, type PlanetPreset } from '../config/matchConfig';
 import { t } from '../i18n';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { MenuScene } from './menu';
 import { presets } from '../terrain/presets';
+import { getSpeciesDef, SPECIES_IDS } from '../game/species';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
 export class MatchSetup extends MenuScene {
   private preview: { seed: number; preset: PlanetPreset; terrain: TerrainBitmap } | null = null;
   constructor() { super('MatchSetup'); }
   protected back(): void { saveMatch(); this.scene.start('MainMenu'); }
-  protected initialSelection(): number { return 15; }
+  protected initialSelection(): number { return 17; }
   protected render(): void {
     this.background(); this.text(960, 100, t('setup'), 64, '#72e0cb');
     this.panel(530, 445, 720, 570); this.panel(1390, 445, 840, 570); this.panel(960, 830, 1580, 150);
@@ -37,8 +38,13 @@ export class MatchSetup extends MenuScene {
       this.button(1405, y + 85, 65, 60, '−', () => { team.insects = Math.max(1, team.insects - 1); this.changed(); });
       this.text(1475, y + 85, String(team.insects), 28);
       this.button(1545, y + 85, 65, 60, '+', () => { team.insects = Math.min(4, team.insects + 1); this.changed(); });
-      this.button(1575, y, 180, 60, t(team.species), () => { team.species = next<Species>(team.species, ['beetle', 'ant', 'ladybug', 'mantis']); this.changed(); });
-      this.image(`portrait-${team.species}` as const, 1740, y, 140, 140);
+      const def = getSpeciesDef(team.species);
+      const select = (offset: number): void => { team.species = SPECIES_IDS[(SPECIES_IDS.indexOf(def.id) + offset + SPECIES_IDS.length) % SPECIES_IDS.length]; this.changed(); };
+      this.button(1555, y, 70, 70, '◀', () => select(-1));
+      const border = this.add.graphics().lineStyle(3, team.color).strokeRoundedRect(1605, y - 72, 150, 144, 12); this.layer.add(border);
+      this.image(def.portraitKey, 1680, y, 140, 134);
+      this.button(1805, y, 70, 70, '▶', () => select(1));
+      this.text(1680, y + 88, t(def.nameKey), 22);
     });
     this.button(390, 830, 260, 75, `${t('hp')}: ${state.match.hp}`, () => { state.match.hp = next(state.match.hp, [50, 100, 150]); this.changed(); });
     this.button(740, 830, 300, 75, `${t('time')}: ${state.match.turnTimeSec}s`, () => { state.match.turnTimeSec = next(state.match.turnTimeSec, [30, 45, 60]); this.changed(); });

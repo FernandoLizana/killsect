@@ -12,6 +12,17 @@ export const artFiles = {
   'portrait-ant': ['portrait-ant.webp', 'portrait-ant.png'],
   'portrait-ladybug': ['portrait-ladybug.webp', 'portrait-ladybug.png'],
   'portrait-mantis': ['portrait-mantis.webp', 'portrait-mantis.png'],
+  'portrait-bee': ['portrait-bee.webp', 'portrait-bee.png'],
+  'portrait-wasp': ['portrait-wasp.webp', 'portrait-wasp.png'],
+  'portrait-butterfly': ['portrait-butterfly.webp', 'portrait-butterfly.png'],
+  'portrait-moth': ['portrait-moth.webp', 'portrait-moth.png'],
+  'portrait-cockroach': ['portrait-cockroach.webp', 'portrait-cockroach.png'],
+  'portrait-grasshopper': ['portrait-grasshopper.webp', 'portrait-grasshopper.png'],
+  'portrait-cricket': ['portrait-cricket.webp', 'portrait-cricket.png'],
+  'portrait-dragonfly': ['portrait-dragonfly.webp', 'portrait-dragonfly.png'],
+  'portrait-fly': ['portrait-fly.webp', 'portrait-fly.png'],
+  'portrait-mosquito': ['portrait-mosquito.webp', 'portrait-mosquito.png'],
+  'portrait-earwig': ['portrait-earwig.webp', 'portrait-earwig.png'],
 } as const;
 
 export type ArtKey = keyof typeof artFiles;

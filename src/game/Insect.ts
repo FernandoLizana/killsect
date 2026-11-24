@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import type { Species } from '../config/matchConfig';
+import { getSpeciesDef } from './species';
 
 export interface InsectActor {
   id: string;
@@ -23,14 +24,17 @@ export interface InsectActor {
 }
 
 function shade(color: number, amount: number): number {
-  const red = Math.round(((color >> 16) & 0xff) * amount);
-  const green = Math.round(((color >> 8) & 0xff) * amount);
-  const blue = Math.round((color & 0xff) * amount);
+  const red = Math.min(255, Math.round(((color >> 16) & 0xff) * amount));
+  const green = Math.min(255, Math.round(((color >> 8) & 0xff) * amount));
+  const blue = Math.min(255, Math.round((color & 0xff) * amount));
   return (red << 16) | (green << 8) | blue;
 }
 
-function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, legFrame = 0, aimAngle = 0, blink = false): void {
+function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, legFrame = 0, aimAngle = 0, blink = false, idle = 0): void {
   graphics.clear();
+  const def = getSpeciesDef(species);
+  const palette = def.palette;
+  if (color !== 0xffffff) color = palette.body;
   const ink = 0x172125;
   const highlight = shade(color, 1.28);
   const shadeColor = shade(color, 0.58);
@@ -68,7 +72,7 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
     graphics.fillStyle(ink).fillCircle(-9, -27, 3.2).fillCircle(9, -27, 3.2).fillCircle(-8, -14, 3).fillCircle(8, -14, 3);
     graphics.fillStyle(color).fillCircle(0, -41, 9);
     graphics.lineStyle(3, ink).strokeCircle(0, -41, 9);
-  } else {
+  } else if (species === 'mantis') {
     graphics.fillEllipse(0, -23, 16, 38).fillStyle(shadeColor).fillEllipse(-3, -23, 6, 32);
     graphics.lineStyle(3, ink).strokeEllipse(0, -23, 16, 38);
     graphics.lineStyle(2, accent).lineBetween(0, -37, 0, -9);
@@ -79,7 +83,56 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
     graphics.lineBetween(5, -18, 15, -28).lineBetween(15, -28, 5, -34);
     graphics.lineStyle(2, accent).lineBetween(-5, -18, -15, -28).lineBetween(5, -18, 15, -28);
     graphics.lineStyle(3, ink).lineBetween(-5, -8, -15, -3).lineBetween(5, -8, 15, -3);
+  } else {
+    const winged = ['bee', 'wasp', 'butterfly', 'moth', 'dragonfly', 'fly', 'mosquito'].includes(species);
+    if (winged) {
+      const broad = species === 'butterfly' || species === 'moth';
+      const long = species === 'dragonfly';
+      const wingWidth = broad ? 25 : long ? 32 : 19;
+      const wingHeight = broad ? 31 : long ? 8 : 13;
+      graphics.fillStyle(broad ? palette.shell : 0xb9e8e5, broad ? 0.9 : 0.55);
+      graphics.fillEllipse(-16 - idle * 2, -27, wingWidth, wingHeight).fillEllipse(16 + idle * 2, -27, wingWidth, wingHeight);
+      if (long) graphics.fillEllipse(-18, -17, 30, 7).fillEllipse(18, -17, 30, 7);
+      graphics.lineStyle(2, ink, 0.75).strokeEllipse(-16 - idle * 2, -27, wingWidth, wingHeight).strokeEllipse(16 + idle * 2, -27, wingWidth, wingHeight);
+      if (species === 'moth') graphics.fillStyle(palette.trim).fillCircle(-19, -27, 4).fillCircle(19, -27, 4);
+      if (species === 'butterfly') graphics.fillStyle(palette.trim).fillCircle(-19, -25, 4).fillCircle(19, -25, 4);
+    }
+    const width = species === 'cockroach' ? 34 : species === 'moth' ? 28 : species === 'mosquito' || species === 'dragonfly' ? 10 : 22;
+    const height = species === 'dragonfly' ? 53 : species === 'earwig' || species === 'grasshopper' || species === 'mosquito' ? 39 : 30;
+    graphics.fillStyle(palette.shell).fillEllipse(0, -21, width, height);
+    graphics.lineStyle(3, ink).strokeEllipse(0, -21, width, height);
+    graphics.fillStyle(color).fillCircle(0, -41, species === 'fly' || species === 'dragonfly' ? 10 : 8);
+    graphics.lineStyle(2, ink).strokeCircle(0, -41, species === 'fly' || species === 'dragonfly' ? 10 : 8);
+    if (species === 'bee' || species === 'wasp') {
+      graphics.lineStyle(species === 'bee' ? 5 : 4, ink).lineBetween(-9, -18, 9, -18).lineBetween(-8, -11, 8, -11);
+      graphics.fillStyle(ink).fillTriangle(-3, -5, 3, -5, 0, 3);
+    }
+    if (species === 'grasshopper' || species === 'cricket') {
+      graphics.lineStyle(5, ink).lineBetween(-8, -19, -25, -11).lineBetween(-25, -11, -16, 1).lineBetween(8, -19, 25, -11).lineBetween(25, -11, 16, 1);
+    }
+    if (species === 'earwig') graphics.lineStyle(4, ink).lineBetween(-4, -4, -13 - idle * 2, 4).lineBetween(4, -4, 13 + idle * 2, 4);
+    if (species === 'mosquito') graphics.lineStyle(2, ink).lineBetween(0, -38, 2, -25);
+    if (species === 'fly') graphics.lineStyle(3, ink).lineBetween(0, -37, 0, -32);
+    if (species === 'cockroach' || species === 'cricket' || species === 'moth') graphics.lineStyle(2, ink).lineBetween(-4, -47, -17, -63).lineBetween(4, -47, 17, -63);
   }
+  if (species === 'beetle') graphics.fillStyle(palette.shell).fillTriangle(-3, -48, 3, -48, 0, -60).lineStyle(2, ink).lineBetween(-4, -46, -11, -53).lineBetween(4, -46, 11, -53);
+  // Clothing and accessories are cosmetic overlays, independent of the actor's physics.
+  graphics.fillStyle(palette.cloth).fillRect(-7, -32, 14, 9);
+  graphics.lineStyle(2, accent).lineBetween(-7, -23, 7, -23);
+  graphics.fillStyle(palette.trim);
+  if (species === 'bee') graphics.fillRect(-8, -53, 16, 4).fillCircle(0, -27, 1.5);
+  else if (species === 'ant') graphics.fillStyle(palette.cloth).fillEllipse(0, -49, 20, 7).lineStyle(2, palette.accent).lineBetween(5, -43, 9, -39);
+  else if (species === 'ladybug') graphics.fillStyle(ink).fillRect(-9, -44, 18, 5).lineStyle(2, palette.trim).lineBetween(5, -36, 14, -34);
+  else if (species === 'wasp') graphics.fillStyle(palette.accent).fillRect(-9, -49, 18, 4);
+  else if (species === 'butterfly') graphics.lineStyle(2, palette.trim).lineBetween(7, -37, 19, -32);
+  else if (species === 'moth') graphics.fillCircle(0, -25, 3);
+  else if (species === 'beetle' || species === 'cricket') graphics.lineStyle(2, palette.trim).lineBetween(-6, -32, 0, -27).lineBetween(0, -27, 6, -32);
+  else if (species === 'cockroach') graphics.fillTriangle(-2, -32, 2, -32, 0, -24);
+  else if (species === 'grasshopper') graphics.fillRect(-16, -25, 5, 5).fillRect(11, -25, 5, 5);
+  else if (species === 'mantis') graphics.fillStyle(palette.cloth).fillRect(-8, -43, 16, 4);
+  else if (species === 'dragonfly') graphics.lineStyle(2, palette.trim).strokeCircle(-5, -48, 4).strokeCircle(5, -48, 4);
+  else if (species === 'fly' || species === 'mosquito') graphics.fillRect(10, -27 + idle, 7, 9);
+  else if (species === 'earwig') graphics.fillTriangle(-5, -31, 0, -28, -5, -25).fillTriangle(5, -31, 0, -28, 5, -25);
   const eyeY = species === 'mantis' ? -46 : -41;
   if (blink) {
     graphics.lineStyle(2, ink).lineBetween(-7, eyeY, -2, eyeY).lineBetween(2, eyeY, 7, eyeY);
@@ -90,6 +143,7 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
     graphics.fillStyle(ink).fillCircle(-4 + gazeX, eyeY + gazeY, 1.7).fillCircle(4 + gazeX, eyeY + gazeY, 1.7);
     graphics.fillStyle(0xffffff, 0.8).fillCircle(-4 + gazeX - 0.5, eyeY + gazeY - 0.7, 0.7).fillCircle(4 + gazeX - 0.5, eyeY + gazeY - 0.7, 0.7);
   }
+  if (species === 'ladybug') graphics.fillStyle(ink).fillRect(-9, -44, 18, 5);
 }
 
 export function createInsect(scene: Phaser.Scene, options: {
@@ -125,9 +179,10 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   }
   const blinkOffset = Number(actor.id) * 317;
   const blink = (time + blinkOffset) % 4300 < 115;
-  drawSpecies(actor.body, team.species, team.color, team.color, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink);
+  const idle = actor.deadAt === null && actor.grounded && !walking ? Math.sin(time * 0.004 + getSpeciesDef(team.species).id.length) : 0;
+  drawSpecies(actor.body, team.species, team.color, team.color, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink, idle);
   actor.body.y = 25 + (walking ? Math.sin(time * 0.02) * 2 : 0);
-  actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : 0;
+  actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : idle * 0.025;
   let scaleX = 1;
   let scaleY = 1;
   if (actor.deadAt === null && actor.grounded && !walking) {

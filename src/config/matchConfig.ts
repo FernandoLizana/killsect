@@ -1,5 +1,6 @@
+import { SPECIES_IDS, type SpeciesId } from '../game/species';
 export type PlanetPreset = 'small' | 'medium' | 'large';
-export type Species = 'beetle' | 'ant' | 'ladybug' | 'mantis';
+export type Species = SpeciesId;
 export interface MatchConfig {
   planetSeed: number;
   planetPreset: PlanetPreset;
@@ -53,7 +54,7 @@ export function loadMatch(): MatchConfig {
         name: typeof team.name === 'string' && team.name.trim() && team.name.length <= 24 ? team.name : fallback.name,
         color: typeof team.color === 'number' && Number.isInteger(team.color) && team.color >= 0 && team.color <= 0xffffff ? team.color : fallback.color,
         insects: typeof team.insects === 'number' && Number.isInteger(team.insects) && team.insects >= 1 && team.insects <= 4 ? team.insects : fallback.insects,
-        species: choice(team.species, ['beetle', 'ant', 'ladybug', 'mantis'] as const, fallback.species),
+        species: choice(team.species, SPECIES_IDS, fallback.species),
       };
     }),
     hp: choice(data.hp, [50, 100, 150] as const, defaultMatch.hp),
