@@ -1,0 +1,260 @@
+{
+ "frames": {
+  "floating_moss_rock": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 73,
+    "h": 85
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 73,
+    "h": 85
+   },
+   "sourceSize": {
+    "w": 73,
+    "h": 85
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "mushroom_big": {
+   "frame": {
+    "x": 75,
+    "y": 0,
+    "w": 69,
+    "h": 81
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 69,
+    "h": 81
+   },
+   "sourceSize": {
+    "w": 69,
+    "h": 81
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9814814814814815
+   }
+  },
+  "fern_curl": {
+   "frame": {
+    "x": 146,
+    "y": 0,
+    "w": 50,
+    "h": 74
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 50,
+    "h": 74
+   },
+   "sourceSize": {
+    "w": 50,
+    "h": 74
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9797297297297297
+   }
+  },
+  "clover": {
+   "frame": {
+    "x": 198,
+    "y": 0,
+    "w": 58,
+    "h": 70
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 58,
+    "h": 70
+   },
+   "sourceSize": {
+    "w": 58,
+    "h": 70
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9785714285714285
+   }
+  },
+  "mushroom_trio": {
+   "frame": {
+    "x": 258,
+    "y": 0,
+    "w": 54,
+    "h": 67
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 54,
+    "h": 67
+   },
+   "sourceSize": {
+    "w": 54,
+    "h": 67
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9776119402985075
+   }
+  },
+  "acorn": {
+   "frame": {
+    "x": 314,
+    "y": 0,
+    "w": 52,
+    "h": 67
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 52,
+    "h": 67
+   },
+   "sourceSize": {
+    "w": 52,
+    "h": 67
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9776119402985075
+   }
+  },
+  "dew_leaf": {
+   "frame": {
+    "x": 368,
+    "y": 0,
+    "w": 54,
+    "h": 65
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 54,
+    "h": 65
+   },
+   "sourceSize": {
+    "w": 54,
+    "h": 65
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "mossy_twig": {
+   "frame": {
+    "x": 424,
+    "y": 0,
+    "w": 79,
+    "h": 64
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 79,
+    "h": 64
+   },
+   "sourceSize": {
+    "w": 79,
+    "h": 64
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9765625
+   }
+  },
+  "buttercup": {
+   "frame": {
+    "x": 0,
+    "y": 87,
+    "w": 53,
+    "h": 63
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 53,
+    "h": 63
+   },
+   "sourceSize": {
+    "w": 53,
+    "h": 63
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9761904761904762
+   }
+  },
+  "moss_boulder": {
+   "frame": {
+    "x": 55,
+    "y": 87,
+    "w": 68,
+    "h": 62
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 68,
+    "h": 62
+   },
+   "sourceSize": {
+    "w": 68,
+    "h": 62
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9758064516129032
+   }
+  }
+ },
+ "meta": {
+  "app": "killsect-hd2d2",
+  "image": "props.png",
+  "normalMap": "props_n.png",
+  "size": {
+   "w": 512,
+   "h": 256
+  },
+  "scale": "1",
+  "pixelScale": 2,
+  "floating": [
+   "dew_leaf",
+   "floating_moss_rock"
+  ],
+  "emissive": "props_e.png"
+ }
+}

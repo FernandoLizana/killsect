@@ -1,10 +1,13 @@
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
 import { applySchemeToMatch, loadScheme, sanitizeScheme, type SchemeDef } from './scheme';
+import { getLevelDef, isLevelId } from '../levels/registry';
 export type PlanetPreset = 'small' | 'medium' | 'large';
 export type Species = SpeciesId;
 export interface MatchConfig {
   planetSeed: number;
   planetPreset: PlanetPreset;
+  levelId: string;
+  playlist: boolean;
   teams: { name: string; color: number; insects: number; species: Species }[];
   hp: 50 | 100 | 150 | 200;
   turnTimeSec: 20 | 30 | 45 | 60 | 90;
@@ -16,7 +19,7 @@ export interface MatchConfig {
 export interface Settings { volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean }
 
 export const defaultMatch: MatchConfig = {
-  planetSeed: 173, planetPreset: 'medium',
+  planetSeed: 173, planetPreset: 'medium', levelId: 'medium', playlist: false,
   teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
   hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft', scheme: loadScheme(),
 };
@@ -47,9 +50,11 @@ export function loadSettings(): Settings {
 export function loadMatch(scheme = loadScheme()): MatchConfig {
   const data = record(read('killsect.match'));
   const teams = Array.isArray(data.teams) ? data.teams : [];
+  const legacyPreset = choice(data.planetPreset, ['small', 'medium', 'large'] as const, defaultMatch.planetPreset);
+  const levelId = typeof data.levelId === 'string' && isLevelId(data.levelId) ? data.levelId : legacyPreset;
   return {
     planetSeed: typeof data.planetSeed === 'number' && Number.isSafeInteger(data.planetSeed) ? data.planetSeed : defaultMatch.planetSeed,
-    planetPreset: choice(data.planetPreset, ['small', 'medium', 'large'] as const, defaultMatch.planetPreset),
+    planetPreset: getLevelDef(levelId).planets[0]?.preset ?? legacyPreset, levelId, playlist: data.playlist === true,
     teams: defaultMatch.teams.map((fallback, i) => {
       const team = record(teams[i]);
       return {

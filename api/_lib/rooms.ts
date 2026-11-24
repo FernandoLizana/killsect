@@ -7,6 +7,7 @@ export interface Player { id: string; name: string; ready: boolean; isHost: bool
 export interface Room {
   code: string; name: string; visibility: RoomVisibility; status: RoomStatus; hostId: string;
   maxPlayers: number; schemeId: string; scheme: unknown | null; levelId: string; planetSeed: number;
+  playlist?: boolean;
   roundSeed: number | null; config: unknown | null; players: Player[]; createdAt: number; updatedAt: number;
   winnerTeam?: number; finishedReason?: string;
 }
@@ -77,7 +78,7 @@ export async function create(redis: Redis, data: Record<string, unknown>): Promi
   for (let attempt = 0; attempt < 10; attempt++) {
     const now = Date.now(); const roomCode = code();
     const room: Room = { code: roomCode, name, visibility: data.visibility, status: 'waiting', hostId: id, maxPlayers: limit,
-      schemeId, scheme: data.scheme ?? null, levelId, planetSeed: crypto.getRandomValues(new Uint32Array(1))[0], roundSeed: null,
+      schemeId, scheme: data.scheme ?? null, levelId, playlist: data.playlist === true, planetSeed: crypto.getRandomValues(new Uint32Array(1))[0], roundSeed: null,
       config: null, players: [{ id, name: hostName, ready: false, isHost: true, lastSeen: now, ...(data.profile === undefined ? {} : { profile: data.profile }) }], createdAt: now, updatedAt: now };
     if (await redis.set(`room:${roomCode}`, { room, tokens: { [playerToken]: id } }, { nx: true, ex: ttl })) {
       if (room.visibility === 'public') await redis.zadd('rooms:public', { score: now, member: roomCode });

@@ -1,0 +1,259 @@
+{
+ "frames": {
+  "horsetail": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 75
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 75
+   },
+   "sourceSize": {
+    "w": 24,
+    "h": 75
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.98
+   }
+  },
+  "cattail": {
+   "frame": {
+    "x": 26,
+    "y": 0,
+    "w": 52,
+    "h": 73
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 52,
+    "h": 73
+   },
+   "sourceSize": {
+    "w": 52,
+    "h": 73
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9794520547945206
+   }
+  },
+  "waterfall_rock": {
+   "frame": {
+    "x": 80,
+    "y": 0,
+    "w": 72,
+    "h": 61
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 72,
+    "h": 61
+   },
+   "sourceSize": {
+    "w": 72,
+    "h": 61
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9754098360655737
+   }
+  },
+  "stacked_stones": {
+   "frame": {
+    "x": 154,
+    "y": 0,
+    "w": 58,
+    "h": 55
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 58,
+    "h": 55
+   },
+   "sourceSize": {
+    "w": 58,
+    "h": 55
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9727272727272728
+   }
+  },
+  "dew_moss": {
+   "frame": {
+    "x": 214,
+    "y": 0,
+    "w": 70,
+    "h": 51
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 70,
+    "h": 51
+   },
+   "sourceSize": {
+    "w": 70,
+    "h": 51
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9705882352941176
+   }
+  },
+  "leaf": {
+   "frame": {
+    "x": 286,
+    "y": 0,
+    "w": 64,
+    "h": 48
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 64,
+    "h": 48
+   },
+   "sourceSize": {
+    "w": 64,
+    "h": 48
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "snail_shell": {
+   "frame": {
+    "x": 352,
+    "y": 0,
+    "w": 58,
+    "h": 47
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 58,
+    "h": 47
+   },
+   "sourceSize": {
+    "w": 58,
+    "h": 47
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9680851063829787
+   }
+  },
+  "pebble": {
+   "frame": {
+    "x": 412,
+    "y": 0,
+    "w": 56,
+    "h": 46
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 56,
+    "h": 46
+   },
+   "sourceSize": {
+    "w": 56,
+    "h": 46
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.967391304347826
+   }
+  },
+  "lilypad_flower": {
+   "frame": {
+    "x": 0,
+    "y": 77,
+    "w": 71,
+    "h": 45
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 71,
+    "h": 45
+   },
+   "sourceSize": {
+    "w": 71,
+    "h": 45
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9666666666666667
+   }
+  },
+  "bottle_cap": {
+   "frame": {
+    "x": 73,
+    "y": 77,
+    "w": 67,
+    "h": 44
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 67,
+    "h": 44
+   },
+   "sourceSize": {
+    "w": 67,
+    "h": 44
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9659090909090909
+   }
+  }
+ },
+ "meta": {
+  "app": "killsect-hd2d2",
+  "image": "props.png",
+  "normalMap": "props_n.png",
+  "size": {
+   "w": 512,
+   "h": 128
+  },
+  "scale": "1",
+  "pixelScale": 2,
+  "floating": [
+   "leaf"
+  ],
+  "emissive": "props_e.png"
+ }
+}

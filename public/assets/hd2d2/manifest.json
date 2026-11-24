@@ -1,0 +1,166 @@
+{
+ "version": "hd2d2-1.0",
+ "pixelArt": true,
+ "filter": "NEAREST",
+ "normalConvention": "OpenGL (G = up), Phaser Light2D ready; transparent = (128,128,255,0)",
+ "sprites": {
+  "dir": "sprites/",
+  "species": [
+   "ladybug",
+   "ant",
+   "bee",
+   "wasp",
+   "butterfly",
+   "moth",
+   "beetle",
+   "cockroach",
+   "grasshopper",
+   "cricket",
+   "mantis",
+   "dragonfly",
+   "fly",
+   "mosquito",
+   "earwig"
+  ],
+  "atlas": "<sp>.png + <sp>.json (Phaser JSON hash) + <sp>_n.png normal + <sp>_e.png emissive",
+  "frameSize": 64,
+  "origin": [
+   0.5,
+   0.984375
+  ],
+  "anims": "sprites/anims.json",
+  "palette": "sprites/palette.png",
+  "animations": [
+   "idle(4)",
+   "walk(6)",
+   "aim(2)",
+   "fire(3)",
+   "jump(3)",
+   "fall(1)",
+   "hurt(2)",
+   "death(4)",
+   "victory(4)",
+   "taunt(2)"
+  ],
+  "facing": "right"
+ },
+ "scenes": {
+  "moss": {
+   "file": "scenes/moss/scene.json",
+   "name": "Moss Moon \u2014 golden dusk forest",
+   "replacesArt": "bg-moss-moon"
+  },
+  "creek": {
+   "file": "scenes/creek/scene.json",
+   "name": "Pebble Creek \u2014 bright noon stream",
+   "replacesArt": "bg-pebble"
+  },
+  "dust": {
+   "file": "scenes/dust/scene.json",
+   "name": "Dust Giant \u2014 desert sunset",
+   "replacesArt": "bg-dust-giant"
+  },
+  "frost": {
+   "file": "scenes/frost/scene.json",
+   "name": "Frost Rock \u2014 aurora night",
+   "replacesArt": "bg-frost-rock"
+  }
+ },
+ "common": {
+  "godray": {
+   "file": "godray.png",
+   "blend": "ADD",
+   "use": "godRay",
+   "note": "soft beam; tint/rotate per preset; NOT pixel art (smooth filter ok)"
+  },
+  "fog": {
+   "file": "fog.png",
+   "blend": "NORMAL",
+   "use": "tileSprite",
+   "tileX": true,
+   "note": "tint with preset fog colour"
+  },
+  "glow": {
+   "file": "glow.png",
+   "blend": "ADD",
+   "use": "halo",
+   "note": "light halo / Low-quality bloom substitute"
+  },
+  "heat_noise": {
+   "file": "heat_noise.png",
+   "use": "displacement",
+   "note": "camera postFX.addDisplacement texture (dust heat shimmer, High only)"
+  },
+  "spark": {
+   "file": "spark.png",
+   "frameWidth": 9,
+   "frameHeight": 9,
+   "frames": 8,
+   "frameRate": 16,
+   "repeat": -1,
+   "blend": "ADD",
+   "use": "particle"
+  },
+  "smoke_puff": {
+   "file": "smoke_puff.png",
+   "frameWidth": 32,
+   "frameHeight": 32,
+   "frames": 8,
+   "frameRate": 12,
+   "repeat": 0,
+   "blend": "NORMAL",
+   "use": "particle"
+  },
+  "dust_puff": {
+   "file": "dust_puff.png",
+   "frameWidth": 24,
+   "frameHeight": 12,
+   "frames": 6,
+   "frameRate": 14,
+   "repeat": 0,
+   "blend": "NORMAL",
+   "use": "particle"
+  },
+  "ember": {
+   "file": "ember.png",
+   "frameWidth": 4,
+   "frameHeight": 4,
+   "frames": 4,
+   "frameRate": 10,
+   "repeat": -1,
+   "blend": "ADD",
+   "use": "particle"
+  }
+ },
+ "levelMap": {
+  "bg-pebble": "creek",
+  "bg-moss-moon": "moss",
+  "bg-dust-giant": "dust",
+  "bg-frost-rock": "frost",
+  "preset:small": "creek",
+  "preset:medium": "moss",
+  "preset:large": "dust"
+ },
+ "perf": {
+  "high": {
+   "maxLights": 8,
+   "maxParticles": 140,
+   "postFX": [
+    "colorMatrix",
+    "bloom",
+    "vignette",
+    "displacement(dust only)"
+   ],
+   "targetFps": 60
+  },
+  "low": {
+   "maxLights": 0,
+   "maxParticles": 40,
+   "postFX": [
+    "vignette"
+   ],
+   "note": "no Light2D, no bloom, no overlays except waterfalls, fog 1 band, godRays off"
+  }
+ },
+ "credits": "CREDITS.md"
+}

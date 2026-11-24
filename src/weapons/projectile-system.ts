@@ -53,12 +53,14 @@ export class ProjectileSystem {
       const distance = Math.hypot(body.pos.x - previous.x, body.pos.y - previous.y);
       const samples = Math.max(1, Math.ceil(distance / Math.max(1, body.radius / 2)));
       let collision: Vec2 | null = null;
+      let hazardNormal: Vec2 | null = null;
       for (let i = 1; i <= samples; i++) {
         const sample = {
           x: previous.x + (body.pos.x - previous.x) * i / samples,
           y: previous.y + (body.pos.y - previous.y) * i / samples,
         };
-        if (this.context.solids.isSolid(sample) || (weapon.id !== 'larva' && body.armed && this.context.actorHitTest(sample, body.radius))) {
+        hazardNormal = this.context.hazardAt?.(sample, body.radius) ?? null;
+        if (hazardNormal || this.context.solids.isSolid(sample) || (weapon.id !== 'larva' && body.armed && this.context.actorHitTest(sample, body.radius))) {
           collision = sample;
           break;
         }
@@ -67,11 +69,15 @@ export class ProjectileSystem {
       if (collision || expired) {
         if (collision) body.pos = collision;
         const ctx: ImpactContext = {
-          position: { ...body.pos }, normal: this.context.solids.normalAt(body.pos), body,
+          position: { ...body.pos }, normal: hazardNormal ?? this.context.solids.normalAt(body.pos), body,
           terrain: { carve: (pos, r) => { this.terrain.carve(pos, r); this.showBlast(pos, r); } },
           actors: this.actors,
         };
-        if (!expired && collision && weapon.kind === 'thrown') {
+        if (hazardNormal) {
+          this.showBlast(body.pos, Math.max(28, body.radius * 2));
+          def.onImpact.apply(ctx);
+          body.alive = false;
+        } else if (!expired && collision && weapon.kind === 'thrown') {
           const normal = ctx.normal;
           bounce(body.vel, normal, body.data.bounce === 'high' ? 0.65 : weapon.restitution ?? 0.35, weapon.friction ?? 0.8);
           body.pos = { x: previous.x + normal.x, y: previous.y + normal.y };

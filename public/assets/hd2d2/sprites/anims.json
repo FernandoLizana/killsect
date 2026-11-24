@@ -1,0 +1,1404 @@
+{
+ "frameSize": 64,
+ "origin": {
+  "x": 0.5,
+  "y": 0.984375
+ },
+ "species": {
+  "ladybug": {
+   "ladybug-idle": {
+    "frames": [
+     "ladybug_idle_0",
+     "ladybug_idle_1",
+     "ladybug_idle_2",
+     "ladybug_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "ladybug-walk": {
+    "frames": [
+     "ladybug_walk_0",
+     "ladybug_walk_1",
+     "ladybug_walk_2",
+     "ladybug_walk_3",
+     "ladybug_walk_4",
+     "ladybug_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "ladybug-aim": {
+    "frames": [
+     "ladybug_aim_0",
+     "ladybug_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "ladybug-fire": {
+    "frames": [
+     "ladybug_fire_0",
+     "ladybug_fire_1",
+     "ladybug_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "ladybug-jump": {
+    "frames": [
+     "ladybug_jump_0",
+     "ladybug_jump_1",
+     "ladybug_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "ladybug-fall": {
+    "frames": [
+     "ladybug_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "ladybug-hurt": {
+    "frames": [
+     "ladybug_hurt_0",
+     "ladybug_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "ladybug-death": {
+    "frames": [
+     "ladybug_death_0",
+     "ladybug_death_1",
+     "ladybug_death_2",
+     "ladybug_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "ladybug-victory": {
+    "frames": [
+     "ladybug_victory_0",
+     "ladybug_victory_1",
+     "ladybug_victory_2",
+     "ladybug_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "ladybug-taunt": {
+    "frames": [
+     "ladybug_taunt_0",
+     "ladybug_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "ant": {
+   "ant-idle": {
+    "frames": [
+     "ant_idle_0",
+     "ant_idle_1",
+     "ant_idle_2",
+     "ant_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "ant-walk": {
+    "frames": [
+     "ant_walk_0",
+     "ant_walk_1",
+     "ant_walk_2",
+     "ant_walk_3",
+     "ant_walk_4",
+     "ant_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "ant-aim": {
+    "frames": [
+     "ant_aim_0",
+     "ant_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "ant-fire": {
+    "frames": [
+     "ant_fire_0",
+     "ant_fire_1",
+     "ant_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "ant-jump": {
+    "frames": [
+     "ant_jump_0",
+     "ant_jump_1",
+     "ant_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "ant-fall": {
+    "frames": [
+     "ant_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "ant-hurt": {
+    "frames": [
+     "ant_hurt_0",
+     "ant_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "ant-death": {
+    "frames": [
+     "ant_death_0",
+     "ant_death_1",
+     "ant_death_2",
+     "ant_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "ant-victory": {
+    "frames": [
+     "ant_victory_0",
+     "ant_victory_1",
+     "ant_victory_2",
+     "ant_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "ant-taunt": {
+    "frames": [
+     "ant_taunt_0",
+     "ant_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "bee": {
+   "bee-idle": {
+    "frames": [
+     "bee_idle_0",
+     "bee_idle_1",
+     "bee_idle_2",
+     "bee_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "bee-walk": {
+    "frames": [
+     "bee_walk_0",
+     "bee_walk_1",
+     "bee_walk_2",
+     "bee_walk_3",
+     "bee_walk_4",
+     "bee_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "bee-aim": {
+    "frames": [
+     "bee_aim_0",
+     "bee_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "bee-fire": {
+    "frames": [
+     "bee_fire_0",
+     "bee_fire_1",
+     "bee_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "bee-jump": {
+    "frames": [
+     "bee_jump_0",
+     "bee_jump_1",
+     "bee_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "bee-fall": {
+    "frames": [
+     "bee_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "bee-hurt": {
+    "frames": [
+     "bee_hurt_0",
+     "bee_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "bee-death": {
+    "frames": [
+     "bee_death_0",
+     "bee_death_1",
+     "bee_death_2",
+     "bee_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "bee-victory": {
+    "frames": [
+     "bee_victory_0",
+     "bee_victory_1",
+     "bee_victory_2",
+     "bee_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "bee-taunt": {
+    "frames": [
+     "bee_taunt_0",
+     "bee_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "wasp": {
+   "wasp-idle": {
+    "frames": [
+     "wasp_idle_0",
+     "wasp_idle_1",
+     "wasp_idle_2",
+     "wasp_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "wasp-walk": {
+    "frames": [
+     "wasp_walk_0",
+     "wasp_walk_1",
+     "wasp_walk_2",
+     "wasp_walk_3",
+     "wasp_walk_4",
+     "wasp_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "wasp-aim": {
+    "frames": [
+     "wasp_aim_0",
+     "wasp_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "wasp-fire": {
+    "frames": [
+     "wasp_fire_0",
+     "wasp_fire_1",
+     "wasp_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "wasp-jump": {
+    "frames": [
+     "wasp_jump_0",
+     "wasp_jump_1",
+     "wasp_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "wasp-fall": {
+    "frames": [
+     "wasp_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "wasp-hurt": {
+    "frames": [
+     "wasp_hurt_0",
+     "wasp_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "wasp-death": {
+    "frames": [
+     "wasp_death_0",
+     "wasp_death_1",
+     "wasp_death_2",
+     "wasp_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "wasp-victory": {
+    "frames": [
+     "wasp_victory_0",
+     "wasp_victory_1",
+     "wasp_victory_2",
+     "wasp_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "wasp-taunt": {
+    "frames": [
+     "wasp_taunt_0",
+     "wasp_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "butterfly": {
+   "butterfly-idle": {
+    "frames": [
+     "butterfly_idle_0",
+     "butterfly_idle_1",
+     "butterfly_idle_2",
+     "butterfly_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "butterfly-walk": {
+    "frames": [
+     "butterfly_walk_0",
+     "butterfly_walk_1",
+     "butterfly_walk_2",
+     "butterfly_walk_3",
+     "butterfly_walk_4",
+     "butterfly_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "butterfly-aim": {
+    "frames": [
+     "butterfly_aim_0",
+     "butterfly_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "butterfly-fire": {
+    "frames": [
+     "butterfly_fire_0",
+     "butterfly_fire_1",
+     "butterfly_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "butterfly-jump": {
+    "frames": [
+     "butterfly_jump_0",
+     "butterfly_jump_1",
+     "butterfly_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "butterfly-fall": {
+    "frames": [
+     "butterfly_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "butterfly-hurt": {
+    "frames": [
+     "butterfly_hurt_0",
+     "butterfly_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "butterfly-death": {
+    "frames": [
+     "butterfly_death_0",
+     "butterfly_death_1",
+     "butterfly_death_2",
+     "butterfly_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "butterfly-victory": {
+    "frames": [
+     "butterfly_victory_0",
+     "butterfly_victory_1",
+     "butterfly_victory_2",
+     "butterfly_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "butterfly-taunt": {
+    "frames": [
+     "butterfly_taunt_0",
+     "butterfly_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "moth": {
+   "moth-idle": {
+    "frames": [
+     "moth_idle_0",
+     "moth_idle_1",
+     "moth_idle_2",
+     "moth_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "moth-walk": {
+    "frames": [
+     "moth_walk_0",
+     "moth_walk_1",
+     "moth_walk_2",
+     "moth_walk_3",
+     "moth_walk_4",
+     "moth_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "moth-aim": {
+    "frames": [
+     "moth_aim_0",
+     "moth_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "moth-fire": {
+    "frames": [
+     "moth_fire_0",
+     "moth_fire_1",
+     "moth_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "moth-jump": {
+    "frames": [
+     "moth_jump_0",
+     "moth_jump_1",
+     "moth_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "moth-fall": {
+    "frames": [
+     "moth_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "moth-hurt": {
+    "frames": [
+     "moth_hurt_0",
+     "moth_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "moth-death": {
+    "frames": [
+     "moth_death_0",
+     "moth_death_1",
+     "moth_death_2",
+     "moth_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "moth-victory": {
+    "frames": [
+     "moth_victory_0",
+     "moth_victory_1",
+     "moth_victory_2",
+     "moth_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "moth-taunt": {
+    "frames": [
+     "moth_taunt_0",
+     "moth_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "beetle": {
+   "beetle-idle": {
+    "frames": [
+     "beetle_idle_0",
+     "beetle_idle_1",
+     "beetle_idle_2",
+     "beetle_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "beetle-walk": {
+    "frames": [
+     "beetle_walk_0",
+     "beetle_walk_1",
+     "beetle_walk_2",
+     "beetle_walk_3",
+     "beetle_walk_4",
+     "beetle_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "beetle-aim": {
+    "frames": [
+     "beetle_aim_0",
+     "beetle_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "beetle-fire": {
+    "frames": [
+     "beetle_fire_0",
+     "beetle_fire_1",
+     "beetle_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "beetle-jump": {
+    "frames": [
+     "beetle_jump_0",
+     "beetle_jump_1",
+     "beetle_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "beetle-fall": {
+    "frames": [
+     "beetle_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "beetle-hurt": {
+    "frames": [
+     "beetle_hurt_0",
+     "beetle_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "beetle-death": {
+    "frames": [
+     "beetle_death_0",
+     "beetle_death_1",
+     "beetle_death_2",
+     "beetle_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "beetle-victory": {
+    "frames": [
+     "beetle_victory_0",
+     "beetle_victory_1",
+     "beetle_victory_2",
+     "beetle_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "beetle-taunt": {
+    "frames": [
+     "beetle_taunt_0",
+     "beetle_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "cockroach": {
+   "cockroach-idle": {
+    "frames": [
+     "cockroach_idle_0",
+     "cockroach_idle_1",
+     "cockroach_idle_2",
+     "cockroach_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "cockroach-walk": {
+    "frames": [
+     "cockroach_walk_0",
+     "cockroach_walk_1",
+     "cockroach_walk_2",
+     "cockroach_walk_3",
+     "cockroach_walk_4",
+     "cockroach_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "cockroach-aim": {
+    "frames": [
+     "cockroach_aim_0",
+     "cockroach_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "cockroach-fire": {
+    "frames": [
+     "cockroach_fire_0",
+     "cockroach_fire_1",
+     "cockroach_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "cockroach-jump": {
+    "frames": [
+     "cockroach_jump_0",
+     "cockroach_jump_1",
+     "cockroach_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "cockroach-fall": {
+    "frames": [
+     "cockroach_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "cockroach-hurt": {
+    "frames": [
+     "cockroach_hurt_0",
+     "cockroach_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "cockroach-death": {
+    "frames": [
+     "cockroach_death_0",
+     "cockroach_death_1",
+     "cockroach_death_2",
+     "cockroach_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "cockroach-victory": {
+    "frames": [
+     "cockroach_victory_0",
+     "cockroach_victory_1",
+     "cockroach_victory_2",
+     "cockroach_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "cockroach-taunt": {
+    "frames": [
+     "cockroach_taunt_0",
+     "cockroach_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "grasshopper": {
+   "grasshopper-idle": {
+    "frames": [
+     "grasshopper_idle_0",
+     "grasshopper_idle_1",
+     "grasshopper_idle_2",
+     "grasshopper_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "grasshopper-walk": {
+    "frames": [
+     "grasshopper_walk_0",
+     "grasshopper_walk_1",
+     "grasshopper_walk_2",
+     "grasshopper_walk_3",
+     "grasshopper_walk_4",
+     "grasshopper_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "grasshopper-aim": {
+    "frames": [
+     "grasshopper_aim_0",
+     "grasshopper_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "grasshopper-fire": {
+    "frames": [
+     "grasshopper_fire_0",
+     "grasshopper_fire_1",
+     "grasshopper_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "grasshopper-jump": {
+    "frames": [
+     "grasshopper_jump_0",
+     "grasshopper_jump_1",
+     "grasshopper_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "grasshopper-fall": {
+    "frames": [
+     "grasshopper_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "grasshopper-hurt": {
+    "frames": [
+     "grasshopper_hurt_0",
+     "grasshopper_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "grasshopper-death": {
+    "frames": [
+     "grasshopper_death_0",
+     "grasshopper_death_1",
+     "grasshopper_death_2",
+     "grasshopper_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "grasshopper-victory": {
+    "frames": [
+     "grasshopper_victory_0",
+     "grasshopper_victory_1",
+     "grasshopper_victory_2",
+     "grasshopper_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "grasshopper-taunt": {
+    "frames": [
+     "grasshopper_taunt_0",
+     "grasshopper_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "cricket": {
+   "cricket-idle": {
+    "frames": [
+     "cricket_idle_0",
+     "cricket_idle_1",
+     "cricket_idle_2",
+     "cricket_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "cricket-walk": {
+    "frames": [
+     "cricket_walk_0",
+     "cricket_walk_1",
+     "cricket_walk_2",
+     "cricket_walk_3",
+     "cricket_walk_4",
+     "cricket_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "cricket-aim": {
+    "frames": [
+     "cricket_aim_0",
+     "cricket_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "cricket-fire": {
+    "frames": [
+     "cricket_fire_0",
+     "cricket_fire_1",
+     "cricket_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "cricket-jump": {
+    "frames": [
+     "cricket_jump_0",
+     "cricket_jump_1",
+     "cricket_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "cricket-fall": {
+    "frames": [
+     "cricket_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "cricket-hurt": {
+    "frames": [
+     "cricket_hurt_0",
+     "cricket_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "cricket-death": {
+    "frames": [
+     "cricket_death_0",
+     "cricket_death_1",
+     "cricket_death_2",
+     "cricket_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "cricket-victory": {
+    "frames": [
+     "cricket_victory_0",
+     "cricket_victory_1",
+     "cricket_victory_2",
+     "cricket_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "cricket-taunt": {
+    "frames": [
+     "cricket_taunt_0",
+     "cricket_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "mantis": {
+   "mantis-idle": {
+    "frames": [
+     "mantis_idle_0",
+     "mantis_idle_1",
+     "mantis_idle_2",
+     "mantis_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "mantis-walk": {
+    "frames": [
+     "mantis_walk_0",
+     "mantis_walk_1",
+     "mantis_walk_2",
+     "mantis_walk_3",
+     "mantis_walk_4",
+     "mantis_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "mantis-aim": {
+    "frames": [
+     "mantis_aim_0",
+     "mantis_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "mantis-fire": {
+    "frames": [
+     "mantis_fire_0",
+     "mantis_fire_1",
+     "mantis_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "mantis-jump": {
+    "frames": [
+     "mantis_jump_0",
+     "mantis_jump_1",
+     "mantis_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "mantis-fall": {
+    "frames": [
+     "mantis_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "mantis-hurt": {
+    "frames": [
+     "mantis_hurt_0",
+     "mantis_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "mantis-death": {
+    "frames": [
+     "mantis_death_0",
+     "mantis_death_1",
+     "mantis_death_2",
+     "mantis_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "mantis-victory": {
+    "frames": [
+     "mantis_victory_0",
+     "mantis_victory_1",
+     "mantis_victory_2",
+     "mantis_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "mantis-taunt": {
+    "frames": [
+     "mantis_taunt_0",
+     "mantis_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "dragonfly": {
+   "dragonfly-idle": {
+    "frames": [
+     "dragonfly_idle_0",
+     "dragonfly_idle_1",
+     "dragonfly_idle_2",
+     "dragonfly_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "dragonfly-walk": {
+    "frames": [
+     "dragonfly_walk_0",
+     "dragonfly_walk_1",
+     "dragonfly_walk_2",
+     "dragonfly_walk_3",
+     "dragonfly_walk_4",
+     "dragonfly_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "dragonfly-aim": {
+    "frames": [
+     "dragonfly_aim_0",
+     "dragonfly_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "dragonfly-fire": {
+    "frames": [
+     "dragonfly_fire_0",
+     "dragonfly_fire_1",
+     "dragonfly_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "dragonfly-jump": {
+    "frames": [
+     "dragonfly_jump_0",
+     "dragonfly_jump_1",
+     "dragonfly_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "dragonfly-fall": {
+    "frames": [
+     "dragonfly_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "dragonfly-hurt": {
+    "frames": [
+     "dragonfly_hurt_0",
+     "dragonfly_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "dragonfly-death": {
+    "frames": [
+     "dragonfly_death_0",
+     "dragonfly_death_1",
+     "dragonfly_death_2",
+     "dragonfly_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "dragonfly-victory": {
+    "frames": [
+     "dragonfly_victory_0",
+     "dragonfly_victory_1",
+     "dragonfly_victory_2",
+     "dragonfly_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "dragonfly-taunt": {
+    "frames": [
+     "dragonfly_taunt_0",
+     "dragonfly_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "fly": {
+   "fly-idle": {
+    "frames": [
+     "fly_idle_0",
+     "fly_idle_1",
+     "fly_idle_2",
+     "fly_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "fly-walk": {
+    "frames": [
+     "fly_walk_0",
+     "fly_walk_1",
+     "fly_walk_2",
+     "fly_walk_3",
+     "fly_walk_4",
+     "fly_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "fly-aim": {
+    "frames": [
+     "fly_aim_0",
+     "fly_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "fly-fire": {
+    "frames": [
+     "fly_fire_0",
+     "fly_fire_1",
+     "fly_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "fly-jump": {
+    "frames": [
+     "fly_jump_0",
+     "fly_jump_1",
+     "fly_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "fly-fall": {
+    "frames": [
+     "fly_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "fly-hurt": {
+    "frames": [
+     "fly_hurt_0",
+     "fly_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "fly-death": {
+    "frames": [
+     "fly_death_0",
+     "fly_death_1",
+     "fly_death_2",
+     "fly_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "fly-victory": {
+    "frames": [
+     "fly_victory_0",
+     "fly_victory_1",
+     "fly_victory_2",
+     "fly_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "fly-taunt": {
+    "frames": [
+     "fly_taunt_0",
+     "fly_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "mosquito": {
+   "mosquito-idle": {
+    "frames": [
+     "mosquito_idle_0",
+     "mosquito_idle_1",
+     "mosquito_idle_2",
+     "mosquito_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "mosquito-walk": {
+    "frames": [
+     "mosquito_walk_0",
+     "mosquito_walk_1",
+     "mosquito_walk_2",
+     "mosquito_walk_3",
+     "mosquito_walk_4",
+     "mosquito_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "mosquito-aim": {
+    "frames": [
+     "mosquito_aim_0",
+     "mosquito_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "mosquito-fire": {
+    "frames": [
+     "mosquito_fire_0",
+     "mosquito_fire_1",
+     "mosquito_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "mosquito-jump": {
+    "frames": [
+     "mosquito_jump_0",
+     "mosquito_jump_1",
+     "mosquito_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "mosquito-fall": {
+    "frames": [
+     "mosquito_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "mosquito-hurt": {
+    "frames": [
+     "mosquito_hurt_0",
+     "mosquito_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "mosquito-death": {
+    "frames": [
+     "mosquito_death_0",
+     "mosquito_death_1",
+     "mosquito_death_2",
+     "mosquito_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "mosquito-victory": {
+    "frames": [
+     "mosquito_victory_0",
+     "mosquito_victory_1",
+     "mosquito_victory_2",
+     "mosquito_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "mosquito-taunt": {
+    "frames": [
+     "mosquito_taunt_0",
+     "mosquito_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  },
+  "earwig": {
+   "earwig-idle": {
+    "frames": [
+     "earwig_idle_0",
+     "earwig_idle_1",
+     "earwig_idle_2",
+     "earwig_idle_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "earwig-walk": {
+    "frames": [
+     "earwig_walk_0",
+     "earwig_walk_1",
+     "earwig_walk_2",
+     "earwig_walk_3",
+     "earwig_walk_4",
+     "earwig_walk_5"
+    ],
+    "frameRate": 10,
+    "repeat": -1
+   },
+   "earwig-aim": {
+    "frames": [
+     "earwig_aim_0",
+     "earwig_aim_1"
+    ],
+    "frameRate": 8,
+    "repeat": 0
+   },
+   "earwig-fire": {
+    "frames": [
+     "earwig_fire_0",
+     "earwig_fire_1",
+     "earwig_fire_2"
+    ],
+    "frameRate": 12,
+    "repeat": 0
+   },
+   "earwig-jump": {
+    "frames": [
+     "earwig_jump_0",
+     "earwig_jump_1",
+     "earwig_jump_2"
+    ],
+    "frameRate": 10,
+    "repeat": 0
+   },
+   "earwig-fall": {
+    "frames": [
+     "earwig_fall_0"
+    ],
+    "frameRate": 1,
+    "repeat": -1
+   },
+   "earwig-hurt": {
+    "frames": [
+     "earwig_hurt_0",
+     "earwig_hurt_1"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "earwig-death": {
+    "frames": [
+     "earwig_death_0",
+     "earwig_death_1",
+     "earwig_death_2",
+     "earwig_death_3"
+    ],
+    "frameRate": 6,
+    "repeat": 0
+   },
+   "earwig-victory": {
+    "frames": [
+     "earwig_victory_0",
+     "earwig_victory_1",
+     "earwig_victory_2",
+     "earwig_victory_3"
+    ],
+    "frameRate": 6,
+    "repeat": -1
+   },
+   "earwig-taunt": {
+    "frames": [
+     "earwig_taunt_0",
+     "earwig_taunt_1"
+    ],
+    "frameRate": 4,
+    "repeat": -1
+   }
+  }
+ }
+}

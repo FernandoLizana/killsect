@@ -1,45 +1,71 @@
-import { saveMatch, state, type PlanetPreset } from '../config/matchConfig';
+import { saveMatch, state } from '../config/matchConfig';
 import { applySchemeToMatch, saveScheme } from '../config/scheme';
 import { cycleSchemeField, schemeEditorHtml, selectSchemePreset } from '../config/schemeEditor';
-import { t } from '../i18n';
+import { t, type TextKey } from '../i18n';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { MenuScene } from './menu';
 import { presets } from '../terrain/presets';
+import { baseRadius } from '../planet';
+import { FEATURED_LEVEL_IDS, getLevelDef, levelDefs } from '../levels/registry';
+import type { LevelDef } from '../levels/LevelDef';
+import { matchRandom } from '../game/Random';
 import { getSpeciesDef, SPECIES_IDS } from '../game/species';
 import { profileState, saveProfile, trimHex } from '../profile/playerProfile';
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
+
 export class MatchSetup extends MenuScene {
-  private preview: { seed: number; preset: PlanetPreset; terrain: TerrainBitmap } | null = null;
+  private preview: { seed: number; levelId: string; terrain: TerrainBitmap[] } | null = null;
   private showingProfile = false;
   private showingOptions = false;
+  private carouselDragX: number | null = null;
   constructor() { super('MatchSetup'); }
-  create(): void { this.syncProfileToMatch(); super.create(); }
+  create(): void {
+    this.syncProfileToMatch();
+    const pointerDown = (pointer: Phaser.Input.Pointer): void => {
+      if (pointer.x >= 250 && pointer.x <= 810 && pointer.y >= 260 && pointer.y <= 475) this.carouselDragX = pointer.x;
+    };
+    const pointerUp = (pointer: Phaser.Input.Pointer): void => {
+      if (this.carouselDragX === null) return;
+      const delta = pointer.x - this.carouselDragX; this.carouselDragX = null;
+      if (Math.abs(delta) > 40) this.changeLevel(delta < 0 ? 1 : -1);
+    };
+    this.input.on('pointerdown', pointerDown); this.input.on('pointerup', pointerUp);
+    this.events.once('shutdown', () => { this.input.off('pointerdown', pointerDown); this.input.off('pointerup', pointerUp); });
+    super.create();
+  }
   protected back(): void {
     if (this.showingProfile) { this.showingProfile = false; this.refresh(); return; }
     if (this.showingOptions) { this.showingOptions = false; this.refresh(); return; }
     saveProfile(); saveMatch(); this.scene.start('MainMenu');
   }
-  protected initialSelection(): number { return 17; }
+  protected initialSelection(): number { return 18; }
   protected render(): void {
     this.background(); this.text(960, 100, t('setup'), 64, '#72e0cb');
     if (this.showingProfile) { this.renderProfileEditor(); return; }
     if (this.showingOptions) { this.renderSchemeEditor(); return; }
     this.panel(530, 445, 720, 570); this.panel(1390, 445, 840, 570); this.panel(960, 830, 1580, 150);
     this.text(530, 210, t('planet'), 40); this.text(1390, 210, t('teams'), 40);
-    if (!this.preview || !this.preview.terrain.image.active || this.preview.seed !== state.match.planetSeed || this.preview.preset !== state.match.planetPreset) {
-      this.preview?.terrain.image.destroy();
-      this.preview = {
-        seed: state.match.planetSeed, preset: state.match.planetPreset,
-        terrain: new TerrainBitmap(this, { x: 530, y: 375 }, state.match.planetSeed, state.match.planetPreset, 0.3, 0.25),
-      };
+    const level = getLevelDef(state.match.levelId);
+    if (!this.preview || !this.preview.terrain.every((terrain) => terrain.image.active) || this.preview.seed !== state.match.planetSeed || this.preview.levelId !== level.id) {
+      this.preview?.terrain.forEach((terrain) => { if (terrain.image.active) terrain.image.destroy(); });
+      this.preview = { seed: state.match.planetSeed, levelId: level.id, terrain: this.createPreview(level) };
     }
-    this.layer.add(this.preview.terrain.image);
-    this.text(530, 530, `${t('seed')}: ${state.match.planetSeed}`, 23);
-    this.button(390, 610, 230, 65, t('random'), () => { state.match.planetSeed = Math.floor(Math.random() * 1000000); this.changed(); });
-    this.button(670, 610, 280, 65, presets[state.match.planetPreset].name, () => { state.match.planetPreset = next<PlanetPreset>(state.match.planetPreset, ['small', 'medium', 'large']); this.changed(); });
-    this.text(530, 685, `g: ${presets[state.match.planetPreset].gravityStrength}`, 22);
+    const previewBackdrop = this.add.graphics();
+    previewBackdrop.fillStyle(0x080f1c).fillRoundedRect(280, 270, 500, 205, 14);
+    previewBackdrop.lineStyle(2, 0x34485c).strokeRoundedRect(280, 270, 500, 205, 14);
+    this.layer.add(previewBackdrop);
+    this.preview.terrain.forEach((terrain) => this.layer.add(terrain.image));
+    this.button(200, 372, 78, 76, '◀', () => this.changeLevel(-1));
+    this.button(860, 372, 78, 76, '▶', () => this.changeLevel(1));
+    this.text(530, 250, t(level.nameKey as TextKey), 36, '#72e0cb');
+    this.text(530, 512, t(level.descriptionKey as TextKey), 20);
+    const gravity = Math.round(level.planets.reduce((sum, planet) => sum + (planet.gravityStrength ?? presets[planet.preset].gravityStrength), 0) / level.planets.length);
+    this.text(530, 550, `${t('levelPlanetCount')}: ${level.planets.length}  ·  ${t('gravityHint')}: ${gravity}`, 21);
+    this.text(530, 585, `${t('seed')}: ${state.match.planetSeed}  ·  ${levelDefs.findIndex((entry) => entry.id === level.id) + 1}/${levelDefs.length}`, 20);
+    this.button(390, 655, 230, 65, t('random'), () => this.randomLevel());
+    this.button(670, 655, 280, 65, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); });
     state.match.teams.forEach((team, i) => {
       const y = 350 + i * 210; this.text(1320, y - 75, `${t('team')} ${i + 1}`, 27);
       const swatch = this.add.graphics(); swatch.fillStyle(team.color).fillCircle(1100, y, 22); this.layer.add(swatch);
@@ -64,6 +90,34 @@ export class MatchSetup extends MenuScene {
     this.button(650, 1000, 320, 75, t('profile'), () => { this.showingProfile = true; this.refresh(); });
     this.button(1130, 1000, 370, 75, t('schemeEditor'), () => { this.showingOptions = true; this.refresh(); });
     this.button(1660, 1000, 350, 90, t('start'), () => { saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match: structuredClone(state.match), scheme: structuredClone(state.scheme) }); });
+  }
+  private createPreview(level: LevelDef): TerrainBitmap[] {
+    const extents = level.planets.map((planet) => {
+      const radius = baseRadius[planet.preset] * (planet.radiusScale ?? 1) + 35;
+      return { left: planet.offset.x - radius, right: planet.offset.x + radius, top: planet.offset.y - radius, bottom: planet.offset.y + radius };
+    });
+    const left = Math.min(...extents.map((extent) => extent.left)); const right = Math.max(...extents.map((extent) => extent.right));
+    const top = Math.min(...extents.map((extent) => extent.top)); const bottom = Math.max(...extents.map((extent) => extent.bottom));
+    const scale = Math.min(0.3, 440 / (right - left), 175 / (bottom - top));
+    const centerX = (left + right) / 2; const centerY = (top + bottom) / 2;
+    return level.planets.map((planet) => new TerrainBitmap(this,
+      { x: 530 + (planet.offset.x - centerX) * scale, y: 372 + (planet.offset.y - centerY) * scale },
+      state.match.planetSeed + planet.seedOffset, planet.preset, scale, 0.3,
+      { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, radiusScale: planet.radiusScale }));
+  }
+  private changeLevel(direction: number): void {
+    const index = levelDefs.findIndex((level) => level.id === state.match.levelId);
+    const nextIndex = (index + direction + levelDefs.length) % levelDefs.length;
+    const level = levelDefs[nextIndex]!;
+    state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
+    this.changed();
+  }
+  private randomLevel(): void {
+    const seed = Math.floor(Math.random() * 0x7fffffff);
+    const selected = FEATURED_LEVEL_IDS[Math.floor(matchRandom(seed, 0, 31)() * FEATURED_LEVEL_IDS.length)] ?? FEATURED_LEVEL_IDS[0];
+    const level = getLevelDef(selected);
+    state.match.planetSeed = seed; state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
+    this.changed();
   }
   private renderProfileEditor(): void {
     this.panel(960, 555, 1660, 950);
@@ -136,5 +190,5 @@ export class MatchSetup extends MenuScene {
       team.name = profile.name; team.species = profile.species; team.color = trimHex(profile.color);
     });
   }
-  private changed(): void { this.preview?.terrain.image.removeFromDisplayList(); applySchemeToMatch(state.match, state.scheme); saveScheme(state.scheme); saveMatch(); this.refresh(); }
+  private changed(): void { this.preview = null; applySchemeToMatch(state.match, state.scheme); saveScheme(state.scheme); saveMatch(); this.refresh(); }
 }

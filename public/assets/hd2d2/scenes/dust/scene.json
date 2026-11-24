@@ -1,0 +1,419 @@
+{
+ "id": "dust",
+ "name": "Dust Giant \u2014 desert sunset",
+ "planetPreset": "large",
+ "replacesArt": "bg-dust-giant",
+ "layers": [
+  {
+   "key": "hd2d2-dust-sky",
+   "file": "sky.png",
+   "w": 640,
+   "h": 360,
+   "pixelScale": 3,
+   "tileX": true,
+   "parallax": 0.0,
+   "anchorBottom": null,
+   "depth": -100,
+   "tint": "ffffff",
+   "lit": false,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-dust-far",
+   "file": "far.png",
+   "w": 640,
+   "h": 360,
+   "pixelScale": 3,
+   "tileX": true,
+   "parallax": 0.04,
+   "anchorBottom": 0.8,
+   "depth": -90,
+   "tint": "d8a8b8",
+   "lit": false,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-dust-mid1",
+   "file": "mid1.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "mid1_n.png",
+   "parallax": 0.1,
+   "anchorBottom": 0.97,
+   "depth": -80,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-dust-mid2",
+   "file": "mid2.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "mid2_n.png",
+   "parallax": 0.18,
+   "anchorBottom": 1.13,
+   "depth": -70,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-dust-near",
+   "file": "near.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "near_n.png",
+   "parallax": 0.3,
+   "anchorBottom": 1.3,
+   "depth": -60,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-dust-front",
+   "file": "front.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "front_n.png",
+   "parallax": 0.55,
+   "anchorBottom": 1.0,
+   "depth": 1000,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0,
+   "note": "foreground occluder, draw ABOVE the world (depth 1000), scrollFactor > 1 feel; fade to alpha 0.35 when an insect is behind it"
+  }
+ ],
+ "props": {
+  "atlas": "props.png",
+  "json": "props.json",
+  "normal": "props_n.png",
+  "emissive": null,
+  "pixelScale": 2,
+  "note": "decorate the planet surface: 6-12 props, deterministic placement from the planet seed (visual only)"
+ },
+ "terrain": {
+  "inner": {
+   "file": "terrain_inner.png",
+   "normal": "terrain_inner_n.png",
+   "w": 256,
+   "h": 256,
+   "tile": true
+  },
+  "crust": {
+   "file": "terrain_crust.png",
+   "normal": "terrain_crust_n.png",
+   "tileX": true,
+   "w": 256,
+   "h": 74,
+   "surfaceRow": 9,
+   "solidFrom": 11,
+   "solidTo": 71
+  }
+ },
+ "lighting": {
+  "ambient": "0x6a4c5e",
+  "sun": {
+   "color": "0xff9a50",
+   "intensity": 1.45,
+   "radius": 3000,
+   "screen": {
+    "x": 0.417,
+    "y": 0.806
+   },
+   "heightFactor": 0.55,
+   "note": "place the sun light in world space at the sky sun/moon direction, far from the planet so it acts as a directional key light"
+  },
+  "fill": {
+   "color": "0x7a70ff",
+   "intensity": 0.4,
+   "note": "opposite side to the sun, large radius"
+  },
+  "points": [],
+  "maxLights": {
+   "high": 8,
+   "low": 0
+  }
+ },
+ "fog": {
+  "color": "0xe8a070",
+  "alphaHigh": 0.2,
+  "alphaLow": 0.1,
+  "bands": [
+   {
+    "y": 0.66,
+    "h": 0.14,
+    "speed": 14,
+    "parallax": 0.08
+   },
+   {
+    "y": 0.84,
+    "h": 0.12,
+    "speed": 22,
+    "parallax": 0.2
+   }
+  ],
+  "texture": "common/fog.png"
+ },
+ "godRays": {
+  "color": "0xffb070",
+  "alpha": 0.14,
+  "count": 4,
+  "angleDeg": 62,
+  "spread": 0.25,
+  "sway": 1.0,
+  "texture": "common/godray.png",
+  "origin": {
+   "x": 0.417,
+   "y": 0.806
+  },
+  "blend": "ADD",
+  "high": true,
+  "low": false
+ },
+ "bloom": {
+  "color": "0xffd0a0",
+  "strength": 1.0,
+  "blur": 1.2,
+  "steps": 4,
+  "high": true,
+  "low": false
+ },
+ "grade": {
+  "saturate": 0.1,
+  "contrast": 0.08,
+  "brightness": 0.0,
+  "shadowTint": "0x3a2440",
+  "highlightTint": "0xffcc90",
+  "tintMix": 0.12,
+  "vignette": 0.32
+ },
+ "heat": {
+  "texture": "heat_noise",
+  "amount": 0.0035,
+  "scrollSpeed": 0.03,
+  "onlyHigh": true,
+  "yFrom": 0.6
+ },
+ "particles": [
+  {
+   "fx": "sand_streak",
+   "countHigh": 30,
+   "countLow": 10,
+   "spawn": "side",
+   "speedX": [
+    120,
+    220
+   ],
+   "speedY": [
+    -6,
+    6
+   ],
+   "life": [
+    1500,
+    3000
+   ],
+   "scale": 2,
+   "alpha": [
+    0.3,
+    0.8
+   ]
+  },
+  {
+   "fx": "sand_glint",
+   "countHigh": 10,
+   "countLow": 4,
+   "spawn": "screen",
+   "life": [
+    500,
+    900
+   ],
+   "scale": 2
+  }
+ ],
+ "critters": [
+  {
+   "fx": "tumbleweed_roll",
+   "layer": "near",
+   "count": 1,
+   "y": 0.95,
+   "speed": 40,
+   "hop": true
+  },
+  {
+   "fx": "pillbug",
+   "layer": "near",
+   "count": 1,
+   "y": 0.97,
+   "speed": 8
+  }
+ ],
+ "floaters": [
+  {
+   "fx": "floating_rock_bob",
+   "layer": "mid1",
+   "count": 3,
+   "yRange": [
+    0.3,
+    0.46
+   ]
+  }
+ ],
+ "sprites": [
+  {
+   "fx": "dust_devil",
+   "layer": "mid2",
+   "count": 1,
+   "y": 0.8,
+   "driftSpeed": 10
+  }
+ ],
+ "overlays": [],
+ "skyOverlays": [],
+ "clouds": [
+  {
+   "fx": "cloud0",
+   "y": 0.1,
+   "speed": 4,
+   "parallax": 0.02,
+   "alpha": 0.85
+  },
+  {
+   "fx": "cloud1",
+   "y": 0.19,
+   "speed": 7,
+   "parallax": 0.02,
+   "alpha": 0.85
+  },
+  {
+   "fx": "cloud2",
+   "y": 0.28,
+   "speed": 10,
+   "parallax": 0.02,
+   "alpha": 0.85
+  }
+ ],
+ "emissivePulses": [],
+ "fx": {
+  "dry_grass_sway": {
+   "file": "fx/dry_grass_sway.png",
+   "frameWidth": 128,
+   "frameHeight": 32,
+   "frames": 8,
+   "frameRate": 7,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "tileSprite",
+   "tileX": true,
+   "anchor": "bottom"
+  },
+  "dust_devil": {
+   "file": "fx/dust_devil.png",
+   "frameWidth": 32,
+   "frameHeight": 64,
+   "frames": 8,
+   "frameRate": 12,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "sprite"
+  },
+  "tumbleweed_roll": {
+   "file": "fx/tumbleweed_roll.png",
+   "frameWidth": 82,
+   "frameHeight": 82,
+   "frames": 8,
+   "frameRate": 12,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "critter",
+   "speedPxPerSec": 40,
+   "note": "roll along ground with small hops"
+  },
+  "pillbug": {
+   "file": "fx/pillbug.png",
+   "frameWidth": 30,
+   "frameHeight": 15,
+   "frames": 8,
+   "frameRate": 8,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "critter",
+   "speedPxPerSec": 8
+  },
+  "floating_rock_bob": {
+   "file": "fx/floating_rock_bob.png",
+   "frameWidth": 73,
+   "frameHeight": 98,
+   "frames": 8,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "sprite"
+  },
+  "sand_glint": {
+   "file": "fx/sand_glint.png",
+   "frameWidth": 5,
+   "frameHeight": 5,
+   "frames": 8,
+   "frameRate": 10,
+   "repeat": -1,
+   "blend": "ADD",
+   "use": "particle"
+  },
+  "sand_streak": {
+   "file": "fx/sand_streak.png",
+   "frameWidth": 24,
+   "frameHeight": 5,
+   "frames": 8,
+   "frameRate": 16,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "particle",
+   "note": "wind-blown sand"
+  },
+  "cloud0": {
+   "file": "fx/cloud0.png",
+   "frameWidth": 112,
+   "frameHeight": 34,
+   "frames": 1,
+   "frameRate": 1,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "cloud"
+  },
+  "cloud1": {
+   "file": "fx/cloud1.png",
+   "frameWidth": 84,
+   "frameHeight": 28,
+   "frames": 1,
+   "frameRate": 1,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "cloud"
+  },
+  "cloud2": {
+   "file": "fx/cloud2.png",
+   "frameWidth": 136,
+   "frameHeight": 40,
+   "frames": 1,
+   "frameRate": 1,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "cloud"
+  }
+ },
+ "quality": {
+  "high": "all layers lit with normals, points+sun+fill lights, all particles (countHigh), fog bands, god rays, bloom, colour grade, overlays, critters, heat (dust)",
+  "low": "layers unlit (tint by ambient*1.25), no Light2D, countLow particles, first fog band only, no god rays, no bloom, colour grade via cheap tint, waterfalls only, max 1 critter"
+ }
+}

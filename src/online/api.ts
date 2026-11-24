@@ -18,6 +18,7 @@ export interface OnlineRoom {
   schemeId: string;
   scheme: unknown | null;
   levelId: string;
+  playlist?: boolean;
   planetSeed: number;
   roundSeed: number | null;
   players: OnlinePlayer[];
@@ -32,6 +33,7 @@ export interface PublicRoom {
   playerCount: number;
   maxPlayers: number;
   levelId: string;
+  playlist?: boolean;
   schemeId: string;
   status: string;
 }
@@ -40,6 +42,7 @@ export interface OnlineStartPayload {
   roundSeed: number;
   planetSeed: number;
   levelId: string;
+  playlist?: boolean;
   schemeId: string;
   scheme: unknown | null;
   roster: OnlinePlayer[];

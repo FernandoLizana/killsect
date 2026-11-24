@@ -58,6 +58,7 @@ export interface StepContext {
   gravityAt: (pos: Vec2) => Vec2;
   solids: { isSolid: (pos: Vec2) => boolean; normalAt: (pos: Vec2) => Vec2 };
   actorHitTest: (pos: Vec2, projectileRadius: number) => boolean;
+  hazardAt?: (pos: Vec2, radius: number) => Vec2 | null;
 }
 
 export interface ImpactContext {

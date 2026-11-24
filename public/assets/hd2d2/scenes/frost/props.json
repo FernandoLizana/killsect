@@ -1,0 +1,261 @@
+{
+ "frames": {
+  "floating_ice_rock": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 66,
+    "h": 80
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 66,
+    "h": 80
+   },
+   "sourceSize": {
+    "w": 66,
+    "h": 80
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "frost_seedhead": {
+   "frame": {
+    "x": 68,
+    "y": 0,
+    "w": 58,
+    "h": 79
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 58,
+    "h": 79
+   },
+   "sourceSize": {
+    "w": 58,
+    "h": 79
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9810126582278481
+   }
+  },
+  "ice_crystals": {
+   "frame": {
+    "x": 128,
+    "y": 0,
+    "w": 65,
+    "h": 73
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 65,
+    "h": 73
+   },
+   "sourceSize": {
+    "w": 65,
+    "h": 73
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9794520547945206
+   }
+  },
+  "frozen_leaf": {
+   "frame": {
+    "x": 195,
+    "y": 0,
+    "w": 70,
+    "h": 73
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 70,
+    "h": 73
+   },
+   "sourceSize": {
+    "w": 70,
+    "h": 73
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "pine_sprig": {
+   "frame": {
+    "x": 267,
+    "y": 0,
+    "w": 64,
+    "h": 72
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 64,
+    "h": 72
+   },
+   "sourceSize": {
+    "w": 64,
+    "h": 72
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9791666666666666
+   }
+  },
+  "frozen_berries": {
+   "frame": {
+    "x": 333,
+    "y": 0,
+    "w": 64,
+    "h": 69
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 64,
+    "h": 69
+   },
+   "sourceSize": {
+    "w": 64,
+    "h": 69
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9782608695652174
+   }
+  },
+  "frozen_drop": {
+   "frame": {
+    "x": 399,
+    "y": 0,
+    "w": 33,
+    "h": 68
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 33,
+    "h": 68
+   },
+   "sourceSize": {
+    "w": 33,
+    "h": 68
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "seed_lantern": {
+   "frame": {
+    "x": 434,
+    "y": 0,
+    "w": 63,
+    "h": 66
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 63,
+    "h": 66
+   },
+   "sourceSize": {
+    "w": 63,
+    "h": 66
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9772727272727273
+   }
+  },
+  "snowdrift": {
+   "frame": {
+    "x": 0,
+    "y": 82,
+    "w": 87,
+    "h": 58
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 87,
+    "h": 58
+   },
+   "sourceSize": {
+    "w": 87,
+    "h": 58
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9741379310344828
+   }
+  },
+  "snow_pebble": {
+   "frame": {
+    "x": 89,
+    "y": 82,
+    "w": 65,
+    "h": 57
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 65,
+    "h": 57
+   },
+   "sourceSize": {
+    "w": 65,
+    "h": 57
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9736842105263158
+   }
+  }
+ },
+ "meta": {
+  "app": "killsect-hd2d2",
+  "image": "props.png",
+  "normalMap": "props_n.png",
+  "size": {
+   "w": 512,
+   "h": 256
+  },
+  "scale": "1",
+  "pixelScale": 2,
+  "floating": [
+   "floating_ice_rock",
+   "frozen_drop",
+   "frozen_leaf"
+  ],
+  "emissive": "props_e.png"
+ }
+}

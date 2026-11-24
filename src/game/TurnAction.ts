@@ -13,8 +13,8 @@ export interface TurnAction {
 }
 
 export interface StateSnapshot {
-  actors: { id: string; position: { x: number; y: number }; velocity: { x: number; y: number }; hp: number }[];
-  carves: { x: number; y: number; radius: number }[];
+  actors: { id: string; position: { x: number; y: number }; velocity: { x: number; y: number }; hp: number; planetIndex: number }[];
+  carves: { planetIndex: number; x: number; y: number; radius: number }[];
   activeInsectId: number;
   startingTeam: number;
   turn: number;

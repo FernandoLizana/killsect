@@ -21,7 +21,7 @@ export class SimParticles {
     for (let i = 0; i < this.pool.length; i++) {
       const p = this.pool[i];
       if (!p) continue;
-      const g = p.kind === 'fire' ? gravity(p) : { x: 0, y: 0 };
+      const g = gravity(p);
       const drag = p.kind === 'gas' ? 1.5 : 0;
       p.vx += (g.x * 0.4 + (wind.x - p.vx) * drag + (p.kind === 'fire' ? wind.x * 0.5 : 0)) * dt;
       p.vy += (g.y * 0.4 + (wind.y - p.vy) * drag + (p.kind === 'fire' ? wind.y * 0.5 : 0)) * dt;

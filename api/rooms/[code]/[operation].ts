@@ -51,7 +51,7 @@ export default async function operation(req: Request, res: Response): Promise<vo
         if (stored.room.status === 'in_match') {
           const room = stored.room;
           return {
-            room, actions, ...(snapshot ? { snapshot } : {}), roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId,
+            room, actions, ...(snapshot ? { snapshot } : {}), roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId, playlist: room.playlist ?? false,
             schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
           };
         }
@@ -104,6 +104,7 @@ export default async function operation(req: Request, res: Response): Promise<vo
         host(stored, data.playerToken); waiting(room);
         room.schemeId = optionalText(data.schemeId, 'schemeId', 64, room.schemeId);
         room.levelId = optionalText(data.levelId, 'levelId', 64, room.levelId);
+        if (typeof data.playlist === 'boolean') room.playlist = data.playlist;
         if (data.scheme !== undefined) room.scheme = data.scheme;
         if (data.kickPlayerId !== undefined) {
           const kicked = text(data.kickPlayerId, 'kickPlayerId', 64);
@@ -135,7 +136,7 @@ export default async function operation(req: Request, res: Response): Promise<vo
       }
       await save(redis, stored);
       if (op === 'start') return {
-        room, roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId,
+        room, roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId, playlist: room.playlist ?? false,
         schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
       };
       return { room };

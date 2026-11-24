@@ -1,0 +1,551 @@
+{
+ "id": "frost",
+ "name": "Frost Rock \u2014 aurora night",
+ "planetPreset": "frost",
+ "replacesArt": "bg-frost-rock",
+ "layers": [
+  {
+   "key": "hd2d2-frost-sky",
+   "file": "sky.png",
+   "w": 640,
+   "h": 360,
+   "pixelScale": 3,
+   "tileX": true,
+   "parallax": 0.0,
+   "anchorBottom": null,
+   "depth": -100,
+   "tint": "ffffff",
+   "lit": false,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-frost-far",
+   "file": "far.png",
+   "w": 640,
+   "h": 360,
+   "pixelScale": 3,
+   "tileX": true,
+   "parallax": 0.04,
+   "anchorBottom": 0.8,
+   "depth": -90,
+   "tint": "a8b8e0",
+   "lit": false,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-frost-mid1",
+   "file": "mid1.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "mid1_n.png",
+   "emissive": "mid1_e.png",
+   "emissivePx": 10255,
+   "parallax": 0.1,
+   "anchorBottom": 0.97,
+   "depth": -80,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-frost-mid2",
+   "file": "mid2.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "mid2_n.png",
+   "emissive": "mid2_e.png",
+   "emissivePx": 679,
+   "parallax": 0.18,
+   "anchorBottom": 1.13,
+   "depth": -70,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-frost-near",
+   "file": "near.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "near_n.png",
+   "parallax": 0.3,
+   "anchorBottom": 1.3,
+   "depth": -60,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0
+  },
+  {
+   "key": "hd2d2-frost-front",
+   "file": "front.png",
+   "w": 960,
+   "h": 540,
+   "pixelScale": 2,
+   "tileX": true,
+   "normal": "front_n.png",
+   "parallax": 0.55,
+   "anchorBottom": 1.0,
+   "depth": 1000,
+   "tint": "ffffff",
+   "lit": true,
+   "alpha": 1.0,
+   "note": "foreground occluder, draw ABOVE the world (depth 1000), scrollFactor > 1 feel; fade to alpha 0.35 when an insect is behind it"
+  }
+ ],
+ "props": {
+  "atlas": "props.png",
+  "json": "props.json",
+  "normal": "props_n.png",
+  "emissive": "props_e.png",
+  "pixelScale": 2,
+  "note": "decorate the planet surface: 6-12 props, deterministic placement from the planet seed (visual only)"
+ },
+ "terrain": {
+  "inner": {
+   "file": "terrain_inner.png",
+   "normal": "terrain_inner_n.png",
+   "w": 256,
+   "h": 256,
+   "tile": true
+  },
+  "crust": {
+   "file": "terrain_crust.png",
+   "normal": "terrain_crust_n.png",
+   "tileX": true,
+   "w": 256,
+   "h": 57,
+   "surfaceRow": 2,
+   "solidFrom": 5,
+   "solidTo": 40
+  }
+ },
+ "lighting": {
+  "ambient": "0x3c4a7a",
+  "sun": {
+   "color": "0xc8dcff",
+   "intensity": 1.05,
+   "radius": 2800,
+   "screen": {
+    "x": 0.892,
+    "y": 0.347
+   },
+   "heightFactor": 0.9,
+   "note": "place the sun light in world space at the sky sun/moon direction, far from the planet so it acts as a directional key light"
+  },
+  "fill": {
+   "color": "0x7cffd0",
+   "intensity": 0.3,
+   "note": "opposite side to the sun, large radius"
+  },
+  "points": [
+   {
+    "layer": "mid1",
+    "x": 672,
+    "y": 372,
+    "color": "0x7ae8ff",
+    "radius": 180,
+    "intensity": 0.9,
+    "pulseMs": 2600
+   },
+   {
+    "layer": "mid1",
+    "x": 185,
+    "y": 309,
+    "color": "0x7ae8ff",
+    "radius": 180,
+    "intensity": 0.9,
+    "pulseMs": 2600
+   },
+   {
+    "layer": "mid1",
+    "x": 836,
+    "y": 302,
+    "color": "0x7ae8ff",
+    "radius": 180,
+    "intensity": 0.9,
+    "pulseMs": 2600
+   },
+   {
+    "layer": "mid2",
+    "x": 736,
+    "y": 359,
+    "color": "0xffb050",
+    "radius": 220,
+    "intensity": 1.2,
+    "flicker": true,
+    "fx": "lantern_flicker"
+   }
+  ],
+  "maxLights": {
+   "high": 8,
+   "low": 0
+  }
+ },
+ "fog": {
+  "color": "0x8ca2d4",
+  "alphaHigh": 0.18,
+  "alphaLow": 0.1,
+  "bands": [
+   {
+    "y": 0.72,
+    "h": 0.14,
+    "speed": 5,
+    "parallax": 0.12
+   },
+   {
+    "y": 0.88,
+    "h": 0.12,
+    "speed": -8,
+    "parallax": 0.25
+   }
+  ],
+  "texture": "common/fog.png"
+ },
+ "godRays": {
+  "color": "0xb8d0ff",
+  "alpha": 0.1,
+  "count": 3,
+  "angleDeg": -30,
+  "spread": 0.25,
+  "sway": 1.0,
+  "texture": "common/godray.png",
+  "origin": {
+   "x": 0.892,
+   "y": 0.347
+  },
+  "blend": "ADD",
+  "high": true,
+  "low": false
+ },
+ "bloom": {
+  "color": "0xd0e8ff",
+  "strength": 1.25,
+  "blur": 1.3,
+  "steps": 4,
+  "high": true,
+  "low": false
+ },
+ "grade": {
+  "saturate": -0.04,
+  "contrast": 0.07,
+  "brightness": -0.02,
+  "shadowTint": "0x141c44",
+  "highlightTint": "0xd8ecff",
+  "tintMix": 0.12,
+  "vignette": 0.34
+ },
+ "heat": null,
+ "particles": [
+  {
+   "fx": "snowflake0",
+   "countHigh": 14,
+   "countLow": 5,
+   "spawn": "top",
+   "speedY": [
+    16,
+    30
+   ],
+   "windX": [
+    -8,
+    8
+   ],
+   "life": [
+    10000,
+    16000
+   ],
+   "scale": 2
+  },
+  {
+   "fx": "snowflake1",
+   "countHigh": 10,
+   "countLow": 4,
+   "spawn": "top",
+   "speedY": [
+    14,
+    26
+   ],
+   "windX": [
+    -8,
+    8
+   ],
+   "life": [
+    10000,
+    16000
+   ],
+   "scale": 2
+  },
+  {
+   "fx": "snowflake2",
+   "countHigh": 12,
+   "countLow": 4,
+   "spawn": "top",
+   "speedY": [
+    20,
+    36
+   ],
+   "windX": [
+    -8,
+    8
+   ],
+   "life": [
+    8000,
+    12000
+   ],
+   "scale": 2
+  },
+  {
+   "fx": "snowflake3",
+   "countHigh": 20,
+   "countLow": 6,
+   "spawn": "top",
+   "speedY": [
+    24,
+    44
+   ],
+   "windX": [
+    -10,
+    10
+   ],
+   "life": [
+    7000,
+    10000
+   ],
+   "scale": 2
+  },
+  {
+   "fx": "ice_glint",
+   "countHigh": 10,
+   "countLow": 4,
+   "spawn": "screen",
+   "layer": "mid1..near",
+   "life": [
+    500,
+    900
+   ],
+   "scale": 2
+  }
+ ],
+ "critters": [
+  {
+   "fx": "snow_flea",
+   "layer": "near",
+   "count": 2,
+   "y": 0.95,
+   "hopEveryMs": [
+    1500,
+    4000
+   ]
+  }
+ ],
+ "floaters": [
+  {
+   "fx": "floating_rock_bob",
+   "layer": "mid1",
+   "count": 2,
+   "yRange": [
+    0.3,
+    0.44
+   ]
+  }
+ ],
+ "sprites": [],
+ "overlays": [],
+ "skyOverlays": [
+  {
+   "fx": "aurora",
+   "y": 0.02,
+   "alphaHigh": 0.7,
+   "alphaLow": 0.45,
+   "pixelScale": 3,
+   "parallax": 0.01
+  }
+ ],
+ "clouds": [
+  {
+   "fx": "cloud0",
+   "y": 0.1,
+   "speed": 4,
+   "parallax": 0.02,
+   "alpha": 0.85
+  },
+  {
+   "fx": "cloud1",
+   "y": 0.19,
+   "speed": 7,
+   "parallax": 0.02,
+   "alpha": 0.85
+  },
+  {
+   "fx": "cloud2",
+   "y": 0.28,
+   "speed": 10,
+   "parallax": 0.02,
+   "alpha": 0.85
+  }
+ ],
+ "emissivePulses": [
+  {
+   "layer": "mid1",
+   "map": "mid1_e.png",
+   "min": 0.6,
+   "max": 1.0,
+   "periodMs": 3200
+  },
+  {
+   "layer": "mid2",
+   "map": "mid2_e.png",
+   "min": 0.7,
+   "max": 1.0,
+   "periodMs": 180,
+   "flicker": true
+  }
+ ],
+ "fx": {
+  "snowflake0": {
+   "file": "fx/snowflake0.png",
+   "frameWidth": 7,
+   "frameHeight": 7,
+   "frames": 6,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "particle"
+  },
+  "snowflake1": {
+   "file": "fx/snowflake1.png",
+   "frameWidth": 7,
+   "frameHeight": 7,
+   "frames": 6,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "particle"
+  },
+  "snowflake2": {
+   "file": "fx/snowflake2.png",
+   "frameWidth": 7,
+   "frameHeight": 7,
+   "frames": 6,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "particle"
+  },
+  "snowflake3": {
+   "file": "fx/snowflake3.png",
+   "frameWidth": 7,
+   "frameHeight": 7,
+   "frames": 6,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "particle"
+  },
+  "ice_glint": {
+   "file": "fx/ice_glint.png",
+   "frameWidth": 9,
+   "frameHeight": 9,
+   "frames": 8,
+   "frameRate": 12,
+   "repeat": -1,
+   "blend": "ADD",
+   "use": "particle"
+  },
+  "frost_grass_sway": {
+   "file": "fx/frost_grass_sway.png",
+   "frameWidth": 128,
+   "frameHeight": 32,
+   "frames": 8,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "tileSprite",
+   "tileX": true,
+   "anchor": "bottom"
+  },
+  "aurora": {
+   "file": "fx/aurora.png",
+   "frameWidth": 256,
+   "frameHeight": 96,
+   "frames": 8,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "ADD",
+   "use": "tileSprite",
+   "tileX": true,
+   "note": "over sky at pixelScale 3; alpha .7 High, frame 0 static on Low"
+  },
+  "snow_flea": {
+   "file": "fx/snow_flea.png",
+   "frameWidth": 14,
+   "frameHeight": 14,
+   "frames": 8,
+   "frameRate": 10,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "critter",
+   "speedPxPerSec": 0
+  },
+  "floating_rock_bob": {
+   "file": "fx/floating_rock_bob.png",
+   "frameWidth": 66,
+   "frameHeight": 96,
+   "frames": 8,
+   "frameRate": 6,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "sprite"
+  },
+  "lantern_flicker": {
+   "file": "fx/lantern_flicker.png",
+   "frameWidth": 11,
+   "frameHeight": 11,
+   "frames": 8,
+   "frameRate": 10,
+   "repeat": -1,
+   "blend": "ADD",
+   "use": "sprite",
+   "note": "place on the mid2 seed lantern"
+  },
+  "cloud0": {
+   "file": "fx/cloud0.png",
+   "frameWidth": 112,
+   "frameHeight": 36,
+   "frames": 1,
+   "frameRate": 1,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "cloud"
+  },
+  "cloud1": {
+   "file": "fx/cloud1.png",
+   "frameWidth": 88,
+   "frameHeight": 30,
+   "frames": 1,
+   "frameRate": 1,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "cloud"
+  },
+  "cloud2": {
+   "file": "fx/cloud2.png",
+   "frameWidth": 140,
+   "frameHeight": 44,
+   "frames": 1,
+   "frameRate": 1,
+   "repeat": -1,
+   "blend": "NORMAL",
+   "use": "cloud"
+  }
+ },
+ "quality": {
+  "high": "all layers lit with normals, points+sun+fill lights, all particles (countHigh), fog bands, god rays, bloom, colour grade, overlays, critters, heat (dust)",
+  "low": "layers unlit (tint by ambient*1.25), no Light2D, countLow particles, first fog band only, no god rays, no bloom, colour grade via cheap tint, waterfalls only, max 1 critter"
+ }
+}

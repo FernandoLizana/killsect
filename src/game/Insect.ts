@@ -14,6 +14,7 @@ export interface InsectActor {
   position: Phaser.Math.Vector2;
   velocity: Phaser.Math.Vector2;
   grounded: boolean;
+  planetIndex: number;
   localUp: Phaser.Math.Vector2;
   insect: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Graphics;
@@ -214,7 +215,7 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
 
 export function createInsect(scene: Phaser.Scene, options: {
   id: string; team: number; hp: number; species: Species; color: number; displayName: string; accessory: AccessoryId; tombstone: TombstoneId;
-  position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2;
+  position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2; planetIndex?: number;
 }): InsectActor {
   const body = scene.add.graphics();
   drawSpecies(body, options.species, options.color, options.color, options.accessory);
@@ -230,7 +231,7 @@ export function createInsect(scene: Phaser.Scene, options: {
   }).setOrigin(0.5);
   return {
     id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,
-    position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true,
+    position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true, planetIndex: options.planetIndex ?? 0,
     localUp: options.localUp, insect, body, flash, marker, label, labelText: '', labelColor: '',
     landedAt: -1000, tookOffAt: -1000, deadAt: null,
   };

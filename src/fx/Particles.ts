@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import type { TerrainBitmap } from '../terrain/TerrainBitmap';
+import type { TerrainWorld } from '../terrain/TerrainWorld';
 import type { Vec2 } from '../weapons/types';
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; max: number; color: number; size: number; kind: 'spark' | 'smoke' | 'debris' | 'dust' }
@@ -34,7 +34,7 @@ export class Particles {
     }
   }
 
-  draw(graphics: Phaser.GameObjects.Graphics, delta: number, gravityAt: (pos: Vec2) => Vec2, terrain: TerrainBitmap): void {
+  draw(graphics: Phaser.GameObjects.Graphics, delta: number, gravityAt: (pos: Vec2) => Vec2, terrain: TerrainWorld): void {
     if (this.muzzleFlash) {
       this.muzzleFlash.life -= delta;
       if (this.muzzleFlash.life > 0) {

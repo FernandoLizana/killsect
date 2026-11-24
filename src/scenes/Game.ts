@@ -3,8 +3,11 @@ import { state, type MatchConfig, type PlanetPreset } from '../config/matchConfi
 import { applySchemeToMatch, sanitizeScheme } from '../config/scheme';
 import { artKey, type ArtKey } from '../assets/art';
 import { t } from '../i18n';
-import { baseRadius } from '../planet';
+import { baseRadius, surfaceRadius } from '../planet';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
+import { TerrainWorld, type TerrainCarve } from '../terrain/TerrainWorld';
+import { getLevelDef, playlistLevelId } from '../levels/registry';
+import type { LevelDef } from '../levels/LevelDef';
 import { ProjectileSystem, type ProjectileSnapshot } from '../weapons/projectile-system';
 import { WeaponRegistry } from '../weapons/registry';
 import type { Vec2, WeaponDef } from '../weapons/types';
@@ -16,7 +19,7 @@ import { createInsect, createTombstone, drawInsectView, type InsectActor } from 
 import { findSurface, stepInsect } from '../game/InsectPhysics';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
 import { MatchFlow, type FlowEvent } from '../game/MatchFlow';
-import { CameraRig } from '../game/CameraRig';
+import { CameraRig, type CameraFrame } from '../game/CameraRig';
 import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
 import { Particles } from '../fx/Particles';
@@ -44,10 +47,10 @@ type StarLayer = { graphics: Phaser.GameObjects.Graphics; stars: Star[] };
 type Replay = { actions: TurnAction[]; failed: boolean; ticks: number };
 type OnlineSnapshot = {
   seq: number; hash: string;
-  actors: { id: string; position: Vec2; velocity: Vec2; hp: number; aimAngle: number; grounded: boolean; localUp: Vec2; deadAt: number | null }[];
+  actors: { id: string; position: Vec2; velocity: Vec2; hp: number; aimAngle: number; grounded: boolean; planetIndex: number; localUp: Vec2; deadAt: number | null }[];
   turnManager: TurnManagerSnapshot;
   flow: { round: number; scores: number[]; matchMs: number; roundMs: number; turnMs: number; shotMs: number; settledMs: number; endWaitMs: number; killRepeatAvailable: boolean; killRepeatSpent: boolean; repeatShotActive: boolean };
-  carves: { x: number; y: number; radius: number }[];
+  carves: TerrainCarve[];
   statuses: Record<string, Status>;
   inventory: Record<string, { ammo: number | 'infinite'; delay: number }>[];
   wind: Vec2; simParticles: (SimParticle | null)[]; worldObjects: WorldObjectsSnapshot; projectiles: ProjectileSnapshot;
@@ -66,7 +69,11 @@ type TeamMatchStats = { kills: number; damageDealt: number };
 
 export class Game extends Phaser.Scene {
   private match!: MatchConfig;
-  private terrain!: TerrainBitmap;
+  private level!: LevelDef;
+  private roundSeedBase = 0;
+  private playlistOffset = 0;
+  private playlistAnchorId = '';
+  private terrain!: TerrainWorld;
   private hint!: Phaser.GameObjects.Text;
   private inputSource!: InputProvider;
   private liveInput!: InputProvider;
@@ -179,21 +186,31 @@ export class Game extends Phaser.Scene {
   private onlineServerEnded = false;
   private pendingOnlineTerminal: FlowEvent | null = null;
   private onlineRecoveryNeedsNextAction = false;
-  private gravityAt = (pos: Vec2): Phaser.Math.Vector2 => new Phaser.Math.Vector2(CENTER.x - pos.x, CENTER.y - pos.y).normalize().scale(presets[this.match.planetPreset].gravityStrength);
+  private gravityAt = (pos: Vec2): Vec2 => this.terrain.gravityAt(pos);
+  private get roundSeed(): number { return this.roundSeedBase + (this.round - 1) * 7919; }
 
   constructor() {
     super('Game');
   }
 
-  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[] }): void {
+  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; playlistOffset?: number; playlistAnchorId?: string; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[] }): void {
     this.onlineGeneration++;
     this.match = structuredClone(data.match ?? state.match);
     this.match.scheme = sanitizeScheme(data.scheme ?? this.match.scheme ?? state.scheme);
     applySchemeToMatch(this.match, this.match.scheme);
     this.online = data.online === true; this.onlineRoomCode = data.roomCode ?? ''; this.onlineStart = data.startPayload ?? null;
+    this.match.playlist = this.onlineStart?.playlist ?? this.match.playlist;
+    this.round = data.round ?? 1; this.playlistOffset = data.playlistOffset ?? 0;
+    this.roundSeedBase = this.onlineStart?.roundSeed ?? this.match.planetSeed;
+    this.playlistAnchorId = data.playlistAnchorId ?? this.onlineStart?.levelId ?? this.match.levelId;
+    this.match.levelId = this.match.playlist
+      ? playlistLevelId(this.roundSeedBase, this.round + this.playlistOffset, this.playlistAnchorId)
+      : this.onlineStart?.levelId ?? this.match.levelId;
+    this.level = getLevelDef(this.match.levelId);
+    this.match.planetPreset = this.level.planets[0]?.preset ?? this.match.planetPreset;
     this.onlinePlayerId = data.playerId ?? ''; this.onlinePlayerToken = data.playerToken ?? (this.online ? sessionStorage.getItem('killsect.online.token') ?? '' : '');
     this.onlineTeam = this.onlineStart?.roster.find((player) => player.id === this.onlinePlayerId)?.team ?? this.onlineStart?.roster.findIndex((player) => player.id === this.onlinePlayerId) ?? 0;
-    this.scores = data.scores ?? [0, 0]; this.round = data.round ?? 1; this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false;
+    this.scores = data.scores ?? [0, 0]; this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false;
     this.worldHalf = data.worldHalf ?? WORLD_HALF; this.suddenDeathStarted = data.suddenDeathStarted ?? false;
     this.carriedInventory = data.inventory ? structuredClone(data.inventory) : null;
     this.matchStats = data.stats ?? this.match.teams.map(() => ({ kills: 0, damageDealt: 0 }));
@@ -228,12 +245,18 @@ export class Game extends Phaser.Scene {
     sfx.setMusic('game'); this.footstepAt = 0;
     this.worldLayer = this.add.layer();
     this.uiLayer = this.add.layer();
+    const nebula = this.add.graphics();
+    const nebulaColor = this.level.id === 'hollow-world' || this.level.id === 'asteroid-belt' || this.level.id === 'archipelago' ? 0x182c48 :
+      this.level.id === 'gravity-well' ? 0x32183e : this.match.planetPreset === 'large' ? 0x332333 : 0x162d31;
+    nebula.fillGradientStyle(0x080d1a, nebulaColor, nebulaColor, 0x080d1a, 1);
+    nebula.fillRect(CENTER.x - 3000, CENTER.y - 3000, 6000, 6000);
+    this.worldLayer.add(nebula);
     const levelArt: Record<PlanetPreset, ArtKey> = { small: 'bg-pebble', medium: 'bg-moss-moon', large: 'bg-dust-giant' };
-    const backgroundKey = artKey(this, levelArt[this.match.planetPreset]);
+    const backgroundKey = artKey(this, this.level.backgroundArtKey ?? levelArt[this.match.planetPreset]);
     if (backgroundKey) {
       const source = this.textures.get(backgroundKey).getSourceImage();
       const scale = Math.max(3800 / source.width, 2400 / source.height);
-      const background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale);
+      const background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale).setAlpha(0.9);
       this.worldLayer.add(background);
     }
     const random = new Phaser.Math.RandomDataGenerator(['stars']);
@@ -251,15 +274,24 @@ export class Game extends Phaser.Scene {
       this.starLayers.push({ graphics, stars });
     }
 
-    const atmosphere = this.add.graphics();
-    const atmosphereColor = this.match.planetPreset === 'medium' ? 0x82e0a1 : this.match.planetPreset === 'large' ? 0xe7ad65 : 0xb9a99a;
-    const radius = baseRadius[this.match.planetPreset];
-    atmosphere.lineStyle(36, atmosphereColor, 0.045).strokeCircle(CENTER.x, CENTER.y, radius + 24);
-    atmosphere.lineStyle(20, atmosphereColor, 0.08).strokeCircle(CENTER.x, CENTER.y, radius + 12);
-    atmosphere.lineStyle(8, atmosphereColor, 0.14).strokeCircle(CENTER.x, CENTER.y, radius + 4);
-    this.worldLayer.add(atmosphere);
-    this.terrain = new TerrainBitmap(this, CENTER, this.match.planetSeed + (this.round - 1) * 7919, this.match.planetPreset);
-    this.worldLayer.add(this.terrain.image);
+    const gravityWells = (this.level.hazards ?? []).flatMap((hazard) => hazard.type === 'gravity-well' ? [{
+      center: { x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y }, radius: hazard.radius,
+      gravityStrength: hazard.gravityStrength, softening: hazard.softening,
+    }] : []);
+    this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
+      { x: CENTER.x + definition.offset.x, y: CENTER.y + definition.offset.y }, this.roundSeed + definition.seedOffset, definition.preset, 1, 1,
+      { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, radiusScale: definition.radiusScale })), gravityWells);
+    this.terrain.planets.forEach((planet) => {
+      const atmosphere = this.add.graphics();
+      const atmosphereColor = planet.preset === 'medium' ? 0x82e0a1 : planet.preset === 'large' ? 0xe7ad65 : 0xb9a99a;
+      atmosphere.lineStyle(36, atmosphereColor, 0.045).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 24);
+      atmosphere.lineStyle(20, atmosphereColor, 0.08).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 12);
+      atmosphere.lineStyle(8, atmosphereColor, 0.14).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 4);
+      this.worldLayer.add(atmosphere);
+      this.worldLayer.add(planet.image);
+    });
+    this.spawnSchemeWorld(this.roundSeed);
+    const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
     const remaining = this.match.teams.map((team) => team.insects);
@@ -269,28 +301,47 @@ export class Game extends Phaser.Scene {
         if (remaining[teamIndex] > 0) { spawnTeams.push(teamIndex); remaining[teamIndex]--; }
       });
     }
-    const roundSeed = this.match.planetSeed + (this.round - 1) * 7919;
-    const randomAngle = matchRandom(roundSeed, 0, 0)() * Math.PI * 2;
+    const spawnRandom = matchRandom(this.roundSeed, 0, 29);
     const teamSpawnCounts = this.match.teams.map(() => 0);
     spawnTeams.forEach((teamIndex, index) => {
       const team = this.match.teams[teamIndex];
       const profile = this.profileForTeam(teamIndex);
       const teamSlot = teamSpawnCounts[teamIndex]++;
-      const angle = randomAngle + 2 * Math.PI * index / count;
-      const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
-      const start = CENTER.clone().add(up.clone().scale(baseRadius[this.match.planetPreset] + 40));
-      const surfacePosition = findSurface(start, up, 0, 85, this.terrain);
-      const position = surfacePosition ? surfacePosition.clone() : start;
-      const localUp = this.terrain.normalAt(position);
+      const planets = this.terrain.planets;
+      const preferredPlanet = this.level.spawnRules.spreadTeams && planets.length > 1 ? index % planets.length : 0;
+      let spawn: { position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2; planetIndex: number } | null = null;
+      for (let planetOffset = 0; planetOffset < planets.length && !spawn; planetOffset++) {
+        const planetIndex = (preferredPlanet + planetOffset) % planets.length;
+        const planet = planets[planetIndex];
+        if (!planet) continue;
+        for (let attempt = 0; attempt < 48 && !spawn; attempt++) {
+          const angle = spawnRandom() * Math.PI * 2;
+          const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+          const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 48));
+          const surface = findSurface(start, up, 0, 100, planet);
+          if (!surface) continue;
+          const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+          if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
+          const localUp = planet.normalAt(surface);
+          const position = surface.clone().add(localUp.clone().scale(2));
+          const tooCloseToActor = this.actors.some((actor) => Phaser.Math.Distance.Between(actor.position.x, actor.position.y, position.x, position.y) < this.level.spawnRules.minSeparation);
+          const tooCloseToObject = this.objects.bodies.some((body) => Phaser.Math.Distance.Between(body.pos.x, body.pos.y, position.x, position.y) < 70);
+          if (tooCloseToActor || tooCloseToObject || !this.isHazardSpawnSafe(position)) continue;
+          spawn = { position, localUp, planetIndex };
+        }
+      }
+      const planet = planets[preferredPlanet] ?? planets[0];
+      const fallbackUp = new Phaser.Math.Vector2(0, -1);
+      const position = spawn?.position ?? new Phaser.Math.Vector2(planet?.center.x ?? CENTER.x, (planet?.center.y ?? CENTER.y) - (planet?.gravityRadius ?? baseRadius[this.match.planetPreset]) - 30);
+      const localUp = spawn?.localUp ?? fallbackUp;
       const actor = createInsect(this, {
         id: String(index), team: teamIndex, hp: this.match.hp, species: team.species, color: team.color,
         displayName: profile.insectNames[teamSlot] || `${team.name.slice(0, 14)} ${teamSlot + 1}`,
-        accessory: profile.accessory, tombstone: profile.tombstone, position, localUp,
+        accessory: profile.accessory, tombstone: profile.tombstone, position, localUp, planetIndex: spawn?.planetIndex ?? this.terrain.planetIndexAt(position),
       });
       this.worldLayer.add(actor.insect); this.worldLayer.add(actor.marker); this.worldLayer.add(actor.label);
       this.actors.push(actor);
     });
-    this.spawnSchemeWorld(roundSeed);
     this.turns = new TurnManager(this.actors, (this.round - 1) % 2);
     this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs, this.roundMs);
     this.hud = new Hud(this, this.uiLayer);
@@ -329,11 +380,12 @@ export class Game extends Phaser.Scene {
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
     this.particles = new Particles();
-    this.cameraRig = new CameraRig(this.cameras.main, this.match.planetPreset, this.game.renderer.type === Phaser.WEBGL);
+    this.cameraRig = new CameraRig(this.cameras.main, cameraFrame, this.game.renderer.type === Phaser.WEBGL);
     this.projectiles = new ProjectileSystem({
       gravityAt: this.gravityAt,
       solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
       actorHitTest: (pos, radius) => this.actorHitTest(pos, radius),
+      hazardAt: (pos, radius) => this.gravityWellNormalAt(pos, radius),
     }, (pos) => Math.abs(pos.x - CENTER.x) <= this.worldHalf && Math.abs(pos.y - CENTER.y) <= this.worldHalf,
     (pos, radius) => {
       this.cameraRig.impact(pos, radius, this.time.now, this.actors[this.turns.active]?.position ?? pos);
@@ -350,7 +402,10 @@ export class Game extends Phaser.Scene {
     this.uiLayer.add(this.hint);
     this.hint.setVisible(state.settings.showHints);
     this.hint.setPosition(35, 90);
-    this.cameras.main.setBounds(CENTER.x - WORLD_HALF, CENTER.y - WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2).ignore(this.uiLayer);
+    const cameraMarginX = WIDTH / this.cameraRig.fitZoom / 2;
+    const cameraMarginY = HEIGHT / this.cameraRig.fitZoom / 2;
+    this.cameras.main.setBounds(CENTER.x - this.worldHalf - cameraMarginX, CENTER.y - this.worldHalf - cameraMarginY,
+      (this.worldHalf + cameraMarginX) * 2, (this.worldHalf + cameraMarginY) * 2).ignore(this.uiLayer);
     const uiCamera = this.cameras.add(0, 0, WIDTH, HEIGHT);
     uiCamera.ignore(this.worldLayer);
     const zoomKey = (event: KeyboardEvent): void => this.cameraRig.key(event.key);
@@ -368,7 +423,8 @@ export class Game extends Phaser.Scene {
     keyboard.on('keydown-ESC', pause);
     const replay = (): void => {
       if (this.online || !this.actions.length || this.replay) return;
-      this.scene.restart({ match: this.match, replay: { actions: structuredClone(this.actions), failed: false, ticks: 0 } });
+      this.scene.restart({ match: this.match, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
+        replay: { actions: structuredClone(this.actions), failed: false, ticks: 0 } });
     };
     if (import.meta.env.DEV) keyboard.on('keydown-R', replay);
     this.events.on('resume', resume);
@@ -391,14 +447,18 @@ export class Game extends Phaser.Scene {
       this.objects.bodies.every((body) => Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) >= gap);
     const surfacePoint = (gap: number): Vec2 | null => {
       for (let attempt = 0; attempt < 32; attempt++) {
+        const planet = this.terrain.planets[Math.floor(random() * this.terrain.planets.length)];
+        if (!planet) continue;
         const angle = random() * Math.PI * 2;
         const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
-        const start = CENTER.clone().add(up.clone().scale(baseRadius[this.match.planetPreset] + 35));
-        const surface = findSurface(start, up, 100, 140, this.terrain);
+        const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 35));
+        const surface = findSurface(start, up, 0, 100, planet);
         if (!surface) continue;
-        const normal = this.terrain.normalAt(surface);
+        const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+        if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
+        const normal = planet.normalAt(surface);
         const pos = { x: surface.x + normal.x * 10, y: surface.y + normal.y * 10 };
-        if (!available(pos, gap)) continue;
+        if (!available(pos, gap) || !this.isHazardSpawnSafe(pos)) continue;
         return pos;
       }
       return null;
@@ -440,6 +500,52 @@ export class Game extends Phaser.Scene {
       const pos = surfacePoint(48);
       if (pos) this.objects.spawn('antlion_pit', pos, '', -1, { static: true, dummy: index >= scheme.antlionPits, delayMs: delay() });
     }
+  }
+
+  private isHazardSpawnSafe(pos: Vec2): boolean {
+    for (const hazard of this.level.hazards ?? []) {
+      if (hazard.type === 'gravity-well') {
+        const center = { x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y };
+        if (Phaser.Math.Distance.Between(pos.x, pos.y, center.x, center.y) < hazard.killRadius + 40) return false;
+      } else if (Phaser.Math.Distance.Between(pos.x, pos.y, CENTER.x, CENTER.y) > hazard.radius - 50) return false;
+    }
+    return true;
+  }
+
+  private gravityWellNormalAt(pos: Vec2, radius: number): Vec2 | null {
+    for (const hazard of this.level.hazards ?? []) {
+      if (hazard.type !== 'gravity-well') continue;
+      const dx = pos.x - CENTER.x - hazard.offset.x;
+      const dy = pos.y - CENTER.y - hazard.offset.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > hazard.killRadius + radius) continue;
+      return distance > 0 ? { x: dx / distance, y: dy / distance } : { x: 0, y: -1 };
+    }
+    return null;
+  }
+
+  private outsideBoundaryRing(pos: Vec2): boolean {
+    return (this.level.hazards ?? []).some((hazard) => hazard.type === 'boundary-ring' &&
+      Phaser.Math.Distance.Between(pos.x, pos.y, CENTER.x, CENTER.y) > hazard.radius);
+  }
+
+  private getCameraFrame(): CameraFrame {
+    let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
+    for (const planet of this.terrain.planets) {
+      const radius = planet.gravityRadius + 26 * presets[planet.preset].noise * planet.radiusScale;
+      left = Math.min(left, planet.center.x - radius); right = Math.max(right, planet.center.x + radius);
+      top = Math.min(top, planet.center.y - radius); bottom = Math.max(bottom, planet.center.y + radius);
+    }
+    for (const hazard of this.level.hazards ?? []) {
+      const x = CENTER.x + (hazard.type === 'gravity-well' ? hazard.offset.x : 0);
+      const y = CENTER.y + (hazard.type === 'gravity-well' ? hazard.offset.y : 0);
+      left = Math.min(left, x - hazard.radius); right = Math.max(right, x + hazard.radius);
+      top = Math.min(top, y - hazard.radius); bottom = Math.max(bottom, y + hazard.radius);
+    }
+    if (!Number.isFinite(left)) { left = CENTER.x - WORLD_HALF; right = CENTER.x + WORLD_HALF; top = CENTER.y - WORLD_HALF; bottom = CENTER.y + WORLD_HALF; }
+    const padding = this.level.cameraFrame.padding;
+    this.worldHalf = Math.max(this.worldHalf, Math.max(CENTER.x - left, right - CENTER.x, CENTER.y - top, bottom - CENTER.y) + padding + 120);
+    return { center: { x: (left + right) / 2, y: (top + bottom) / 2 }, bounds: { left, top, width: right - left, height: bottom - top }, padding };
   }
 
   private triggerSuddenDeath(): void {
@@ -638,8 +744,8 @@ export class Game extends Phaser.Scene {
   private createOnlineSnapshot(action: TurnAction): OnlineSnapshot {
     return structuredClone({
       seq: action.seq, hash: action.hash,
-      actors: this.actors.map(({ id, position, velocity, hp, aimAngle, grounded, localUp, deadAt }) => ({
-        id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, aimAngle, grounded,
+      actors: this.actors.map(({ id, position, velocity, hp, aimAngle, grounded, planetIndex, localUp, deadAt }) => ({
+        id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, aimAngle, grounded, planetIndex,
         localUp: { x: localUp.x, y: localUp.y }, deadAt,
       })),
       turnManager: this.turns.snapshot(),
@@ -684,6 +790,7 @@ export class Game extends Phaser.Scene {
       if (!actor) continue;
       actor.position.set(saved.position.x, saved.position.y); actor.velocity.set(saved.velocity.x, saved.velocity.y);
       actor.hp = saved.hp; actor.aimAngle = saved.aimAngle; actor.grounded = saved.grounded;
+      actor.planetIndex = saved.planetIndex ?? 0;
       actor.localUp.set(saved.localUp.x, saved.localUp.y); actor.deadAt = saved.deadAt;
       actor.marker.setVisible(actor.hp > 0);
       if (actor.hp > 0 && !actor.label.active) {
@@ -709,7 +816,7 @@ export class Game extends Phaser.Scene {
     this.sprayMs = snapshot.sprayMs; this.emitted = snapshot.emitted; this.simTicks = snapshot.simTicks; this.tick = snapshot.tick;
     this.hitStop = snapshot.hitStop; this.charging = snapshot.charging; this.chargeMs = snapshot.chargeMs;
     this.fireHeld = snapshot.fireHeld; this.jumpHeld = snapshot.jumpHeld; this.shotCount = snapshot.shotCount; this.action = structuredClone(snapshot.currentAction);
-    this.weapon = this.weapons.get(this.action.weaponId)!; this.turnRandom = matchRandom(this.match.planetSeed + (this.round - 1) * 7919, this.action.seq, 1); this.turnRandom();
+    this.weapon = this.weapons.get(this.action.weaponId)!; this.turnRandom = matchRandom(this.roundSeed, this.action.seq, 1); this.turnRandom();
     this.onlineLastSeq = Math.max(this.onlineLastSeq, snapshot.seq); this.onlineSnapshotAppliedSeq = snapshot.seq;
     this.onlineRecoverySeq = null; this.onlineRecoveryDeadline = 0; this.onlineDesyncText.setText(''); this.onlineRecoveryNeedsNextAction = false;
     this.onlineRemoteWaitSince = this.actors[this.turns.active]?.team === this.onlineTeam ? 0 : Date.now();
@@ -731,7 +838,7 @@ export class Game extends Phaser.Scene {
     void onlineRequest(`/api/rooms/${this.onlineRoomCode}/claim`, { playerToken: this.onlinePlayerToken }).catch(() => undefined);
     const scores = [...this.flow.scores]; scores[this.onlineTeam] = (scores[this.onlineTeam] ?? 0) + 1;
     this.clearOnlineSession();
-    this.scene.start('Score', { match: this.match, scores, winner: this.onlineTeam, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), localTeam: this.onlineTeam, levelId: this.match.planetPreset, schemeId: this.onlineStart?.schemeId });
+    this.scene.start('Score', { match: this.match, scores, winner: this.onlineTeam, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
   }
 
   private finishOnlineResult(winner: number, forfeit: boolean): void {
@@ -740,7 +847,7 @@ export class Game extends Phaser.Scene {
     const scores = [...this.flow.scores];
     if (forfeit && winner >= 0) scores[winner] = (scores[winner] ?? 0) + 1;
     this.clearOnlineSession();
-    this.scene.start('Score', { match: this.match, scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), localTeam: this.onlineTeam, levelId: this.match.planetPreset, schemeId: this.onlineStart?.schemeId });
+    this.scene.start('Score', { match: this.match, scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
   }
 
   private fixedUpdate(_time: number): void {
@@ -933,7 +1040,8 @@ export class Game extends Phaser.Scene {
           this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
           this.applyFallDamage(actor, landingSpeed);
         }
-        if (Math.abs(actor.position.x - CENTER.x) > this.worldHalf || Math.abs(actor.position.y - CENTER.y) > this.worldHalf) this.kill(actor);
+        if (this.gravityWellNormalAt(actor.position, 0) || this.outsideBoundaryRing(actor.position) ||
+            Math.abs(actor.position.x - CENTER.x) > this.worldHalf || Math.abs(actor.position.y - CENTER.y) > this.worldHalf) this.kill(actor);
       }
       this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind);
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
@@ -986,7 +1094,7 @@ export class Game extends Phaser.Scene {
     this.weapon = this.weapons.get(this.defaultWeaponId())!;
     if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') this.shrinkAtmosphere();
     this.scorches = this.scorches.filter((scorch) => scorch.team !== this.actors[this.turns.active].team);
-    this.turnRandom = matchRandom(this.match.planetSeed + (this.round - 1) * 7919, this.actions.length, 1);
+    this.turnRandom = matchRandom(this.roundSeed, this.actions.length, 1);
     const angle = this.turnRandom() * Math.PI * 2;
     const strength = this.match.wind === 'off' ? 0 : this.match.wind === 'strong' ? 120 : 60;
     this.wind = { x: Math.cos(angle) * strength, y: Math.sin(angle) * strength };
@@ -1032,9 +1140,9 @@ export class Game extends Phaser.Scene {
   private finishAction(): void {
     for (const stock of Object.values(this.inventory[this.actors[this.action.insectId].team])) stock.delay = Math.max(0, stock.delay - 1);
     this.action.hash = stateHash({
-      actors: this.actors.map(({ id, position, velocity, hp }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp })),
+      actors: this.actors.map(({ id, position, velocity, hp, planetIndex }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, planetIndex })),
       carves: this.terrain.carves, activeInsectId: this.turns.active, startingTeam: (this.round - 1) % 2,
-      turn: this.action.turn, weaponId: this.weapon.id, reserved: { scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
+    turn: this.action.turn, weaponId: this.weapon.id, reserved: { levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
     });
     this.actions.push(this.action);
     if (this.online) {
@@ -1074,7 +1182,7 @@ export class Game extends Phaser.Scene {
     const round = this.flow.round;
     const outcome = this.flow.completeRound(winner);
     if (this.replay && outcome.type === 'round') {
-      this.scene.restart({ match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats, replay: this.replay,
+      this.scene.restart({ match: this.match, scores: this.flow.scores, round: this.flow.round, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats, replay: this.replay,
         ...(this.match.scheme.ammoBetweenRounds === 'accumulate' ? { inventory: this.inventory } : {}) });
       return;
     }
@@ -1088,10 +1196,10 @@ export class Game extends Phaser.Scene {
       void this.persistOnlineFinish(winner);
       this.onlineResultHandled = true;
       this.clearOnlineSession();
-      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), localTeam: this.onlineTeam, levelId: this.match.planetPreset, schemeId: this.onlineStart?.schemeId });
+      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
       return;
     }
-    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), levelId: this.match.planetPreset, schemeId: this.match.scheme.id });
+    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
   }
 
   private profileForTeam(index: number): TeamProfile {
@@ -1365,7 +1473,7 @@ export class Game extends Phaser.Scene {
       this.time.delayedCall(1800, () => {
         if (outcome.type === 'match') this.endMatch(outcome.winner, true);
         else this.scene.restart({
-          match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats,
+          match: this.match, scores: this.flow.scores, round: this.flow.round, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats,
           ...(this.match.scheme.ammoBetweenRounds === 'accumulate' ? { inventory: this.inventory } : {}),
           ...(this.online ? { online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, playerId: this.onlinePlayerId, startPayload: this.onlineStart, pendingOnlineActions: this.pendingOnlineActions, pendingOnlineSnapshots: this.pendingOnlineSnapshots } : {}),
         });
@@ -1396,6 +1504,17 @@ export class Game extends Phaser.Scene {
   private drawWeapons(delta: number, active: Actor): void {
     const g = this.weaponGraphics;
     g.clear();
+    for (const hazard of this.level.hazards ?? []) {
+      if (hazard.type === 'gravity-well') {
+        const x = CENTER.x + hazard.offset.x; const y = CENTER.y + hazard.offset.y;
+        g.fillStyle(0x281638, 0.78).fillCircle(x, y, hazard.radius);
+        g.lineStyle(4, 0xc07bff, 0.88).strokeCircle(x, y, hazard.radius + 3);
+        g.lineStyle(2, 0x7d4ca8, 0.65).strokeCircle(x, y, hazard.radius + 14);
+      } else {
+        g.lineStyle(6, 0xff627e, 0.58).strokeCircle(CENTER.x, CENTER.y, hazard.radius);
+        g.lineStyle(2, 0xffb3bc, 0.44).strokeCircle(CENTER.x, CENTER.y, hazard.radius - 9);
+      }
+    }
     if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') {
       g.lineStyle(8, 0xff796a, 0.55).strokeRect(CENTER.x - this.worldHalf, CENTER.y - this.worldHalf, this.worldHalf * 2, this.worldHalf * 2);
     }

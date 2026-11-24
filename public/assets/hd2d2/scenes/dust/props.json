@@ -1,0 +1,259 @@
+{
+ "frames": {
+  "floating_sand_rock": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 73,
+    "h": 82
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 73,
+    "h": 82
+   },
+   "sourceSize": {
+    "w": 73,
+    "h": 82
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "dead_twig": {
+   "frame": {
+    "x": 75,
+    "y": 0,
+    "w": 70,
+    "h": 77
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 70,
+    "h": 77
+   },
+   "sourceSize": {
+    "w": 70,
+    "h": 77
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9805194805194806
+   }
+  },
+  "rusty_nail": {
+   "frame": {
+    "x": 147,
+    "y": 0,
+    "w": 36,
+    "h": 76
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 36,
+    "h": 76
+   },
+   "sourceSize": {
+    "w": 36,
+    "h": 76
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9802631578947368
+   }
+  },
+  "cactus_flower": {
+   "frame": {
+    "x": 185,
+    "y": 0,
+    "w": 69,
+    "h": 72
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 69,
+    "h": 72
+   },
+   "sourceSize": {
+    "w": 69,
+    "h": 72
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9791666666666666
+   }
+  },
+  "sandstone_stack": {
+   "frame": {
+    "x": 256,
+    "y": 0,
+    "w": 81,
+    "h": 71
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 81,
+    "h": 71
+   },
+   "sourceSize": {
+    "w": 81,
+    "h": 71
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9788732394366197
+   }
+  },
+  "tumbleweed": {
+   "frame": {
+    "x": 339,
+    "y": 0,
+    "w": 70,
+    "h": 69
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 70,
+    "h": 69
+   },
+   "sourceSize": {
+    "w": 70,
+    "h": 69
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.5
+   }
+  },
+  "dry_grass": {
+   "frame": {
+    "x": 411,
+    "y": 0,
+    "w": 63,
+    "h": 68
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 63,
+    "h": 68
+   },
+   "sourceSize": {
+    "w": 63,
+    "h": 68
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9779411764705882
+   }
+  },
+  "skull": {
+   "frame": {
+    "x": 0,
+    "y": 84,
+    "w": 63,
+    "h": 63
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 63,
+    "h": 63
+   },
+   "sourceSize": {
+    "w": 63,
+    "h": 63
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9761904761904762
+   }
+  },
+  "cracked_dish": {
+   "frame": {
+    "x": 65,
+    "y": 84,
+    "w": 75,
+    "h": 59
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 75,
+    "h": 59
+   },
+   "sourceSize": {
+    "w": 75,
+    "h": 59
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9745762711864406
+   }
+  },
+  "fossil_shell": {
+   "frame": {
+    "x": 142,
+    "y": 84,
+    "w": 64,
+    "h": 57
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 64,
+    "h": 57
+   },
+   "sourceSize": {
+    "w": 64,
+    "h": 57
+   },
+   "pivot": {
+    "x": 0.5,
+    "y": 0.9736842105263158
+   }
+  }
+ },
+ "meta": {
+  "app": "killsect-hd2d2",
+  "image": "props.png",
+  "normalMap": "props_n.png",
+  "size": {
+   "w": 512,
+   "h": 256
+  },
+  "scale": "1",
+  "pixelScale": 2,
+  "floating": [
+   "floating_sand_rock",
+   "tumbleweed"
+  ]
+ }
+}

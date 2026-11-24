@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
-import { t } from '../i18n';
+import { t, type TextKey } from '../i18n';
 import type { MatchConfig } from '../config/matchConfig';
+import { getLevelDef } from '../levels/registry';
 import { sfx } from '../audio/Sfx';
 import { trimHex, type TeamProfile, type VoiceId } from '../profile/playerProfile';
 import { onlineRequest } from '../online/api';
@@ -30,11 +31,14 @@ export class Score extends MenuScene {
   private localTeam = 0;
   private levelId?: string;
   private schemeId?: string;
+  private playlistOffset = 0;
+  private playlistAnchorId = '';
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; localTeam?: number; levelId?: string; schemeId?: string }): void {
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
     this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.scoreEntries = data.scoreEntries ?? [];
-    this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId; this.schemeId = data.schemeId;
+    this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId ?? data.match.levelId; this.schemeId = data.schemeId;
+    this.playlistOffset = data.playlistOffset ?? 0; this.playlistAnchorId = data.playlistAnchorId ?? data.match.levelId;
   }
   create(): void { super.create(); void this.postScores(); }
   protected back(): void { this.scene.start('MainMenu'); }
@@ -46,8 +50,11 @@ export class Score extends MenuScene {
     this.text(960, 440, this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   '), 38);
     this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem));
     this.text(960, 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
-    this.scoreStatus = this.text(960, 600, t('scoreSaving'), 24, '#a7c7d8');
-    if (!this.online) this.button(960, 730, 400, 80, t('rematch'), () => this.scene.start('Game', { match: structuredClone(this.match) }));
+    this.text(960, 575, t(getLevelDef(this.levelId).nameKey as TextKey), 30, '#72e0cb');
+    this.scoreStatus = this.text(960, 625, t('scoreSaving'), 24, '#a7c7d8');
+    if (!this.online) this.button(960, 750, 400, 80, t('rematch'), () => this.scene.start('Game', {
+      match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
+    }));
     this.button(960, 850, 400, 80, t('menu'), () => this.back());
   }
 

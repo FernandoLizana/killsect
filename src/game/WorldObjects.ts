@@ -29,6 +29,14 @@ export class WorldObjects {
 
   step(dt: number, elapsed: number, turn: number, gravity: (pos: Vec2) => Vec2, solid: (pos: Vec2) => boolean, normal: (pos: Vec2) => Vec2, targets: Vec2[], explode: (body: WorldObject) => void): void {
     for (const body of this.bodies) {
+      if (body.data.static) {
+        const up = normal(body.pos);
+        let supported = false;
+        for (let distance = 0; distance <= 18; distance += 2) {
+          if (solid({ x: body.pos.x - up.x * distance, y: body.pos.y - up.y * distance })) { supported = true; break; }
+        }
+        if (!supported) body.data.static = false;
+      }
       if (!body.data.static) {
         const g = gravity(body.pos);
         body.vel.x += g.x * dt; body.vel.y += g.y * dt;
