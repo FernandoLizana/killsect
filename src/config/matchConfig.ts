@@ -1,22 +1,24 @@
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
+import { applySchemeToMatch, loadScheme, sanitizeScheme, type SchemeDef } from './scheme';
 export type PlanetPreset = 'small' | 'medium' | 'large';
 export type Species = SpeciesId;
 export interface MatchConfig {
   planetSeed: number;
   planetPreset: PlanetPreset;
   teams: { name: string; color: number; insects: number; species: Species }[];
-  hp: 50 | 100 | 150;
-  turnTimeSec: 30 | 45 | 60;
+  hp: 50 | 100 | 150 | 200;
+  turnTimeSec: 20 | 30 | 45 | 60 | 90;
   winsRequired: 1 | 2 | 3;
-  matchTimeSec: 90 | 150 | 0;
+  matchTimeSec: 90 | 150 | 300 | 0;
   wind?: 'off' | 'soft' | 'strong';
+  scheme: SchemeDef;
 }
 export interface Settings { volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean }
 
 export const defaultMatch: MatchConfig = {
   planetSeed: 173, planetPreset: 'medium',
   teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
-  hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft',
+  hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft', scheme: loadScheme(),
 };
 export const defaultSettings: Settings = { volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true };
 
@@ -42,7 +44,7 @@ export function loadSettings(): Settings {
     showHints: typeof data.showHints === 'boolean' ? data.showHints : defaultSettings.showHints,
   };
 }
-export function loadMatch(): MatchConfig {
+export function loadMatch(scheme = loadScheme()): MatchConfig {
   const data = record(read('killsect.match'));
   const teams = Array.isArray(data.teams) ? data.teams : [];
   return {
@@ -57,13 +59,15 @@ export function loadMatch(): MatchConfig {
         species: choice(team.species, SPECIES_IDS, fallback.species),
       };
     }),
-    hp: choice(data.hp, [50, 100, 150] as const, defaultMatch.hp),
-    turnTimeSec: choice(data.turnTimeSec, [30, 45, 60] as const, defaultMatch.turnTimeSec),
+    hp: choice(data.hp, [50, 100, 150, 200] as const, defaultMatch.hp),
+    turnTimeSec: choice(data.turnTimeSec, [20, 30, 45, 60, 90] as const, defaultMatch.turnTimeSec),
     winsRequired: choice(data.winsRequired, [1, 2, 3] as const, defaultMatch.winsRequired),
-    matchTimeSec: choice(data.matchTimeSec, [90, 150, 0] as const, defaultMatch.matchTimeSec),
-    wind: choice(data.wind, ['off', 'soft', 'strong'] as const, 'soft'),
+    matchTimeSec: choice(data.matchTimeSec, [90, 150, 300, 0] as const, defaultMatch.matchTimeSec),
+    wind: choice(data.wind, ['off', 'soft', 'strong'] as const, scheme.wind), scheme: sanitizeScheme(scheme),
   };
 }
-export const state = { settings: loadSettings(), match: loadMatch() };
+export const state = { settings: loadSettings(), scheme: loadScheme(), match: loadMatch(loadScheme()) };
+state.match.scheme = state.scheme;
+applySchemeToMatch(state.match, state.scheme);
 export function saveSettings(): void { write('killsect.settings', state.settings); }
-export function saveMatch(): void { write('killsect.match', state.match); }
+export function saveMatch(): void { state.match.scheme = state.scheme; applySchemeToMatch(state.match, state.scheme); write('killsect.match', state.match); }

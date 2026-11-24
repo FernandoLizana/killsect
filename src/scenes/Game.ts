@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { state, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
+import { applySchemeToMatch, sanitizeScheme } from '../config/scheme';
 import { artKey, type ArtKey } from '../assets/art';
 import { t } from '../i18n';
 import { baseRadius } from '../planet';
@@ -45,7 +46,7 @@ type OnlineSnapshot = {
   seq: number; hash: string;
   actors: { id: string; position: Vec2; velocity: Vec2; hp: number; aimAngle: number; grounded: boolean; localUp: Vec2; deadAt: number | null }[];
   turnManager: TurnManagerSnapshot;
-  flow: { round: number; scores: number[]; matchMs: number; turnMs: number; shotMs: number; settledMs: number; endWaitMs: number };
+  flow: { round: number; scores: number[]; matchMs: number; roundMs: number; turnMs: number; shotMs: number; settledMs: number; endWaitMs: number; killRepeatAvailable: boolean; killRepeatSpent: boolean; repeatShotActive: boolean };
   carves: { x: number; y: number; radius: number }[];
   statuses: Record<string, Status>;
   inventory: Record<string, { ammo: number | 'infinite'; delay: number }>[];
@@ -58,6 +59,7 @@ type OnlineSnapshot = {
   matchStats?: TeamMatchStats[];
   damageSources?: Record<string, number>;
   statusSources?: Record<string, number>;
+  suddenDeathStarted: boolean; worldHalf: number;
 };
 type PendingSnapshot = { seq: number; hash: string; state: OnlineSnapshot };
 type TeamMatchStats = { kills: number; damageDealt: number };
@@ -79,6 +81,7 @@ export class Game extends Phaser.Scene {
   private fuseMs = 3000;
   private bounceMode: 'low' | 'high' = 'low';
   private pendingSkip = false;
+  private carriedInventory: Record<string, { ammo: number | 'infinite'; delay: number }>[] | null = null;
   private turnRandom: () => number = () => 0;
   private shotCount = 0;
   private scorches: { pos: Vec2; team: number }[] = [];
@@ -126,6 +129,11 @@ export class Game extends Phaser.Scene {
   private round = 1;
   private matchMs = 0;
   private ending = false;
+  private suddenDeathStarted = false;
+  private worldHalf = WORLD_HALF;
+  private handoffBanner!: Phaser.GameObjects.Text;
+  private atmosphereGraphics!: Phaser.GameObjects.Graphics;
+  private roundMs = 0;
   private worldLayer!: Phaser.GameObjects.Layer;
   private uiLayer!: Phaser.GameObjects.Layer;
   private hitStop = 0;
@@ -177,13 +185,17 @@ export class Game extends Phaser.Scene {
     super('Game');
   }
 
-  init(data: { match?: MatchConfig; scores?: number[]; round?: number; matchMs?: number; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[] }): void {
+  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[] }): void {
     this.onlineGeneration++;
-    this.match = data.match ?? state.match;
+    this.match = structuredClone(data.match ?? state.match);
+    this.match.scheme = sanitizeScheme(data.scheme ?? this.match.scheme ?? state.scheme);
+    applySchemeToMatch(this.match, this.match.scheme);
     this.online = data.online === true; this.onlineRoomCode = data.roomCode ?? ''; this.onlineStart = data.startPayload ?? null;
     this.onlinePlayerId = data.playerId ?? ''; this.onlinePlayerToken = data.playerToken ?? (this.online ? sessionStorage.getItem('killsect.online.token') ?? '' : '');
     this.onlineTeam = this.onlineStart?.roster.find((player) => player.id === this.onlinePlayerId)?.team ?? this.onlineStart?.roster.findIndex((player) => player.id === this.onlinePlayerId) ?? 0;
-    this.scores = data.scores ?? [0, 0]; this.round = data.round ?? 1; this.matchMs = data.matchMs ?? 0; this.ending = false;
+    this.scores = data.scores ?? [0, 0]; this.round = data.round ?? 1; this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false;
+    this.worldHalf = data.worldHalf ?? WORLD_HALF; this.suddenDeathStarted = data.suddenDeathStarted ?? false;
+    this.carriedInventory = data.inventory ? structuredClone(data.inventory) : null;
     this.matchStats = data.stats ?? this.match.teams.map(() => ({ kills: 0, damageDealt: 0 }));
     this.damageSources = {}; this.statusSources = {};
     this.jumpHeld = false;
@@ -278,16 +290,26 @@ export class Game extends Phaser.Scene {
       this.worldLayer.add(actor.insect); this.worldLayer.add(actor.marker); this.worldLayer.add(actor.label);
       this.actors.push(actor);
     });
+    this.spawnSchemeWorld(roundSeed);
     this.turns = new TurnManager(this.actors, (this.round - 1) % 2);
-    this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs);
+    this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs, this.roundMs);
     this.hud = new Hud(this, this.uiLayer);
+    this.handoffBanner = this.add.text(WIDTH / 2, 135, '', { fontFamily: 'sans-serif', fontSize: '38px', color: '#ffffff', backgroundColor: '#182b3d', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
+    this.uiLayer.add(this.handoffBanner);
+    this.atmosphereGraphics = this.add.graphics(); this.uiLayer.add(this.atmosphereGraphics);
     const keys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as KeyBindings;
     this.liveInput = new InputSource(keys, () => !this.uiPointer && this.input.activePointer.leftButtonDown());
     this.inputSource = this.liveInput;
     this.weapons = this.registry.get('weapons') as WeaponRegistry;
-    this.inventory = this.match.teams.map(() => Object.fromEntries(this.weapons.all().map((weapon) => [weapon.id, { ammo: weapon.ammo, delay: weapon.delayTurns }])));
-    this.weapon = this.weapons.get('bazooka')!;
-    this.weaponMenu = new WeaponMenu(this, this.uiLayer, this.weapons.all(), (id) => { if (!this.isReplayInput() && this.canControlActive()) this.pendingWeapon = id; }, (value) => {
+    this.inventory = this.match.teams.map((_team, teamIndex) => Object.fromEntries(this.weapons.all().map((weapon) => {
+      const rule = this.match.scheme.weapons[weapon.id as keyof typeof this.match.scheme.weapons];
+      const saved = this.carriedInventory?.[teamIndex]?.[weapon.id];
+      return [weapon.id, { ammo: this.match.scheme.ammoBetweenRounds === 'accumulate' && saved ? saved.ammo : rule?.ammo ?? weapon.ammo,
+        delay: rule?.delay ?? weapon.delayTurns }];
+    })));
+    this.carriedInventory = null;
+    this.weapon = this.weapons.get(this.defaultWeaponId())!;
+    this.weaponMenu = new WeaponMenu(this, this.uiLayer, this.availableWeapons(), (id) => { if (!this.isReplayInput() && this.canControlActive()) this.pendingWeapon = id; }, (value) => {
       if (this.isReplayInput() || !this.canControlActive()) return;
       if (typeof value === 'number') this.fuseMs = value * 1000; else this.bounceMode = value;
     }, () => { if (!this.isReplayInput() && this.canControlActive()) this.pendingSkip = true; });
@@ -312,13 +334,13 @@ export class Game extends Phaser.Scene {
       gravityAt: this.gravityAt,
       solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
       actorHitTest: (pos, radius) => this.actorHitTest(pos, radius),
-    }, (pos) => Math.abs(pos.x - CENTER.x) <= WORLD_HALF && Math.abs(pos.y - CENTER.y) <= WORLD_HALF,
+    }, (pos) => Math.abs(pos.x - CENTER.x) <= this.worldHalf && Math.abs(pos.y - CENTER.y) <= this.worldHalf,
     (pos, radius) => {
       this.cameraRig.impact(pos, radius, this.time.now, this.actors[this.turns.active]?.position ?? pos);
       this.particles.impact(pos, radius);
       this.particles.emit(pos, 36, 260, 'explosion', presets[this.match.planetPreset].palette);
       sfx.play('explosion', radius);
-    }, this.terrain,
+    }, { carve: (pos, radius) => this.carveTerrain(pos, radius) },
     { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom());
     this.hint = this.add.text(35, 35, t('gameHint'), {
       fontFamily: 'sans-serif',
@@ -359,6 +381,86 @@ export class Game extends Phaser.Scene {
       this.onlinePollTimer = window.setInterval(() => { if (generation === this.onlineGeneration) void this.pollOnline(); }, 1000);
       void this.pollOnline();
     }
+  }
+
+  private spawnSchemeWorld(roundSeed: number): void {
+    const scheme = this.match.scheme;
+    const random = matchRandom(roundSeed, 0, 17);
+    const available = (pos: Vec2, gap: number): boolean =>
+      this.actors.every((actor) => Math.hypot(actor.position.x - pos.x, actor.position.y - pos.y) >= gap) &&
+      this.objects.bodies.every((body) => Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) >= gap);
+    const surfacePoint = (gap: number): Vec2 | null => {
+      for (let attempt = 0; attempt < 32; attempt++) {
+        const angle = random() * Math.PI * 2;
+        const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+        const start = CENTER.clone().add(up.clone().scale(baseRadius[this.match.planetPreset] + 35));
+        const surface = findSurface(start, up, 100, 140, this.terrain);
+        if (!surface) continue;
+        const normal = this.terrain.normalAt(surface);
+        const pos = { x: surface.x + normal.x * 10, y: surface.y + normal.y * 10 };
+        if (!available(pos, gap)) continue;
+        return pos;
+      }
+      return null;
+    };
+    const delay = (): number => scheme.pitDelay === 'random' ? Math.floor(random() * 3) * 1000 : scheme.pitDelay * 1000;
+    const choose = <T>(items: { item: T; weight: number }[]): T | null => {
+      const eligible = items.filter((entry) => entry.weight > 0);
+      const total = eligible.reduce((sum, entry) => sum + entry.weight, 0);
+      if (!total) return null;
+      let value = random() * total;
+      for (const entry of eligible) { value -= entry.weight; if (value < 0) return entry.item; }
+      return eligible.at(-1)?.item ?? null;
+    };
+    const cratePayload = (): { crateType: 'weapon' | 'utility' | 'health'; cratePayload: string | null; crateAmount: number } => {
+      const category = choose([
+        { item: 'weapon' as const, weight: scheme.crateWeights.weapon },
+        { item: 'utility' as const, weight: scheme.crateWeights.utility },
+        { item: 'health' as const, weight: scheme.crateWeights.health },
+      ]) ?? 'health';
+      if (category === 'health') return { crateType: category, cratePayload: null, crateAmount: scheme.crateHealth };
+      const utilityIds = new Set(['skip', 'wings', 'antlion_pit', 'blast_cocoon']);
+      const eligible = Object.entries(scheme.weapons).filter(([id, weapon]) => weapon.enabled && weapon.crateWeight > 0 && (category === 'utility' ? utilityIds.has(id) : !utilityIds.has(id)));
+      const payload = choose(eligible.map(([id, weapon]) => ({ item: id, weight: weapon.crateWeight }))) ?? eligible[0]?.[0] ?? null;
+      if (!payload) return { crateType: 'health', cratePayload: null, crateAmount: scheme.crateHealth };
+      const ammo = scheme.weapons[payload as keyof typeof scheme.weapons].ammo;
+      return { crateType: category, cratePayload: payload, crateAmount: ammo === 'infinite' ? 3 : Math.max(1, ammo) };
+    };
+    const crateCount = { none: 0, few: 2, normal: 4, many: 6 }[scheme.crates];
+    for (let index = 0; index < crateCount; index++) {
+      const pos = surfacePoint(64);
+      if (pos) this.objects.spawn('crate', pos, '', -1, { static: true, ...cratePayload() });
+    }
+    for (let index = 0; index < scheme.mushrooms; index++) {
+      const pos = surfacePoint(54);
+      if (pos) this.objects.spawn('mushroom', pos, '', -1, { static: true });
+    }
+    const pitCount = scheme.antlionPits + (scheme.dummyPits ? Math.ceil(scheme.antlionPits / 2) : 0);
+    for (let index = 0; index < pitCount; index++) {
+      const pos = surfacePoint(48);
+      if (pos) this.objects.spawn('antlion_pit', pos, '', -1, { static: true, dummy: index >= scheme.antlionPits, delayMs: delay() });
+    }
+  }
+
+  private triggerSuddenDeath(): void {
+    this.suddenDeathStarted = true;
+    this.hint.setText(t('suddenDeathStarted')).setVisible(true);
+    this.time.delayedCall(1800, () => { if (this.hint.active) this.hint.setText(t('gameHint')).setVisible(state.settings.showHints); });
+    if (this.match.scheme.suddenDeath === 'atmosphere') this.shrinkAtmosphere();
+    else if (this.match.scheme.suddenDeath === 'oneHp') {
+      for (const actor of this.actors) if (actor.hp > 0) actor.hp = 1;
+    } else if (this.match.scheme.suddenDeath === 'plague') {
+      for (const actor of this.actors) if (actor.hp > 0) this.statuses[actor.id] = { ...(this.statuses[actor.id] ?? {}), poison: { hp: 4, turns: 3 } };
+    }
+  }
+
+  private shrinkAtmosphere(): void { this.worldHalf = Math.max(360, this.worldHalf - 80); }
+
+  private announceTurn(name: string): void {
+    const seconds = this.match.scheme.hotSeatHandoffSec;
+    if (this.online || seconds === 0) { this.pendingTurnBanner = name; return; }
+    this.handoffBanner.setText(`${t('nextPlayer')}: ${name}`).setVisible(true);
+    this.time.delayedCall(seconds * 1000, () => { if (this.handoffBanner.active) this.handoffBanner.setVisible(false); });
   }
 
   update(_time: number, delta: number): void {
@@ -541,13 +643,14 @@ export class Game extends Phaser.Scene {
         localUp: { x: localUp.x, y: localUp.y }, deadAt,
       })),
       turnManager: this.turns.snapshot(),
-      flow: { round: this.flow.round, scores: this.flow.scores, matchMs: this.flow.matchMs, turnMs: this.flow.turnMs, shotMs: this.flow.shotMs, settledMs: this.flow.settledMs, endWaitMs: this.flow.endWaitMs },
+      flow: { round: this.flow.round, scores: this.flow.scores, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, turnMs: this.flow.turnMs, shotMs: this.flow.shotMs, settledMs: this.flow.settledMs, endWaitMs: this.flow.endWaitMs, killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive },
       carves: this.terrain.carves, statuses: this.statuses, inventory: this.inventory, wind: this.wind,
       simParticles: this.simParticles.pool, worldObjects: this.objects.snapshot(), projectiles: this.projectiles.snapshot(),
       sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, scorches: this.scorches, wingEnergy: this.wingEnergy,
       wingActive: this.wingActive, sprayMs: this.sprayMs, emitted: this.emitted, simTicks: this.simTicks, tick: this.tick,
       hitStop: this.hitStop, charging: this.charging, chargeMs: this.chargeMs, fireHeld: this.fireHeld, jumpHeld: this.jumpHeld, shotCount: this.shotCount,
       currentAction: this.action, matchStats: this.matchStats, damageSources: this.damageSources, statusSources: this.statusSources,
+      suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf,
     });
   }
 
@@ -589,10 +692,12 @@ export class Game extends Phaser.Scene {
       } else if (actor.hp <= 0 && actor.label.active) actor.label.destroy();
     }
     this.turns.restore(snapshot.turnManager);
-    this.round = snapshot.flow.round; this.scores = [...snapshot.flow.scores]; this.matchMs = snapshot.flow.matchMs;
-    this.flow.round = snapshot.flow.round; this.flow.scores = this.scores; this.flow.matchMs = snapshot.flow.matchMs;
+    this.round = snapshot.flow.round; this.scores = [...snapshot.flow.scores]; this.matchMs = snapshot.flow.matchMs; this.roundMs = snapshot.flow.roundMs;
+    this.flow.round = snapshot.flow.round; this.flow.scores = this.scores; this.flow.matchMs = snapshot.flow.matchMs; this.flow.roundMs = snapshot.flow.roundMs;
     this.flow.turnMs = snapshot.flow.turnMs; this.flow.shotMs = snapshot.flow.shotMs;
     this.flow.settledMs = snapshot.flow.settledMs; this.flow.endWaitMs = snapshot.flow.endWaitMs;
+    this.flow.killRepeatAvailable = snapshot.flow.killRepeatAvailable; this.flow.killRepeatSpent = snapshot.flow.killRepeatSpent; this.flow.repeatShotActive = snapshot.flow.repeatShotActive;
+    this.suddenDeathStarted = snapshot.suddenDeathStarted; this.worldHalf = snapshot.worldHalf;
     this.inventory = structuredClone(snapshot.inventory); this.statuses = structuredClone(snapshot.statuses);
     if (snapshot.matchStats) this.matchStats = structuredClone(snapshot.matchStats);
     if (snapshot.damageSources) this.damageSources = { ...snapshot.damageSources };
@@ -645,7 +750,9 @@ export class Game extends Phaser.Scene {
     this.simTicks++;
     if (this.ending) return;
     if (this.hitStop > 0) { this.hitStop -= elapsed; return; }
+    const previousRoundMs = this.flow.roundMs;
     this.flow.advance(elapsed);
+    if (!this.suddenDeathStarted && this.match.scheme.roundTimeSec > 0 && this.match.scheme.suddenDeath !== 'off' && previousRoundMs < this.match.scheme.roundTimeSec * 1000 && this.flow.roundMs >= this.match.scheme.roundTimeSec * 1000) this.triggerSuddenDeath();
     const replayAction = this.currentReplayAction();
     const replaySelects = replayAction?.selects?.filter((item) => item.tick === this.tick) ?? [];
     const selection = replayAction ? replaySelects.at(-1)?.weaponId : this.pendingWeapon;
@@ -653,12 +760,12 @@ export class Game extends Phaser.Scene {
     if (selection && this.flow.shotMs < 0 && !this.charging && this.sprayMs < 0 && this.shotCount === 0) {
       const weapon = this.weapons.get(selection);
       const stock = this.inventory[active.team][selection];
-      if (weapon && stock && stock.ammo !== 0 && stock.delay === 0 && weapon.id !== this.weapon.id) {
+      if (weapon && this.availableWeapons().some((entry) => entry.id === selection) && stock && stock.ammo !== 0 && stock.delay === 0 && weapon.id !== this.weapon.id) {
         this.weapon = weapon; this.action.weaponId = weapon.id;
         (this.action.selects ??= []).push({ tick: this.tick, weaponId: weapon.id });
       }
     }
-    if (this.flow.turnMs >= this.match.turnTimeSec * 1000 || active.hp <= 0) this.charging = false;
+    if (!this.turnTimeAvailable() || active.hp <= 0) this.charging = false;
     const sampled = this.inputSource.read();
     if (!replayAction) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
     if (!replayAction && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
@@ -674,7 +781,8 @@ export class Game extends Phaser.Scene {
     if (sampled.cancelCharge) { this.charging = false; this.fireHeld = true; }
     active.aimAngle = sampled.pointAngle ?? (this.weapon.aimMode === 'point' ? Phaser.Math.Angle.Wrap(active.aimAngle + sampled.aim * elapsed * 0.002) : Phaser.Math.Clamp(active.aimAngle + sampled.aim * elapsed * 0.002, -Math.PI / 2, Math.PI / 2));
     const fire = sampled.charge;
-    if (this.weapon.aimMode === 'arc' && active.hp > 0 && fire && !this.fireHeld && this.flow.shotMs < 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && this.projectiles.bodies.length === 0) {
+    const canFireWeapon = this.inventory[active.team][this.weapon.id]?.ammo !== 0 && this.inventory[active.team][this.weapon.id]?.delay === 0;
+    if (this.weapon.aimMode === 'arc' && canFireWeapon && active.hp > 0 && fire && !this.fireHeld && this.flow.shotMs < 0 && this.turnTimeAvailable() && this.projectiles.bodies.length === 0) {
       this.charging = true;
       this.chargeMs = 0;
     }
@@ -684,7 +792,8 @@ export class Game extends Phaser.Scene {
       const power = Phaser.Math.Linear(this.weapon.minPower, this.weapon.maxPower, this.chargeMs / this.weapon.chargeTimeMs);
       const recordedShot = replayAction?.shots?.find((shot) => shot.tick === this.tick) ?? replayAction?.fire;
       const params = this.weapon.fuse ? (recordedShot?.params ?? { fuseMs: this.weapon.fuse.selectable ? this.fuseMs : this.weapon.fuse.minMs, bounce: this.bounceMode }) : undefined;
-      this.action.fire = { tick: this.tick, angle: active.aimAngle, power, ...(params ? { params } : {}) };
+      const shot = { tick: this.tick, angle: active.aimAngle, power, ...(params ? { params } : {}) };
+      this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
       const muzzle = active.position.clone().add(active.localUp.clone().scale(30)).add(direction.clone().scale(24));
       this.projectiles.spawn(this.weapon, active.id, muzzle, direction.scale(power), params);
       const stock = this.inventory[active.team][this.weapon.id];
@@ -693,7 +802,7 @@ export class Game extends Phaser.Scene {
       this.particles.emit(muzzle, 8, 100, 'muzzle', presets[this.match.planetPreset].palette);
       this.charging = false; this.flow.recordShot();
     }
-    if (this.weapon.aimMode === 'point' && (this.weapon.kind === 'hitscan' || this.weapon.kind === 'melee') && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.flow.turnMs < this.match.turnTimeSec * 1000) {
+    if (canFireWeapon && this.weapon.aimMode === 'point' && (this.weapon.kind === 'hitscan' || this.weapon.kind === 'melee') && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       const direction = active.localUp.clone().rotate(active.aimAngle);
       const center = active.position.clone().add(active.localUp.clone().scale(20));
       const recordedShot = replayAction?.shots?.find((item) => item.tick === this.tick);
@@ -704,28 +813,32 @@ export class Game extends Phaser.Scene {
         const hit = hitscan(center, direction, 900, (pos) => this.terrain.isSolid(pos), (pos) => this.terrain.normalAt(pos), this.actors.filter((actor) => actor !== active).map((actor) => ({ id: actor.id, alive: actor.hp > 0, pos: actor.position.clone().add(actor.localUp.clone().scale(20)) })));
         if (hit) {
           this.scorches.push({ pos: hit.pos, team: active.team });
-          this.terrain.carve(hit.pos, 12);
+          this.carveTerrain(hit.pos, 12);
           const target = this.actors.find((actor) => actor.id === hit.targetId);
           if (target) this.directHit(target, 25, direction, 220);
         }
       } else {
         for (const actor of this.actors) if (actor !== active && actor.hp > 0 && meleeContains(center, direction, actor.position.clone().add(actor.localUp.clone().scale(20)), 26, 14)) this.directHit(actor, 30, direction, 920);
-        for (const body of this.objects.bodies) if (meleeContains(center, direction, body.pos, 26, 8)) { body.vel.x = direction.x * 920; body.vel.y = direction.y * 920; }
+        for (const body of this.objects.bodies) if (meleeContains(center, direction, body.pos, 26, 8)) {
+          body.vel.x = direction.x * 920; body.vel.y = direction.y * 920;
+          if (body.kind === 'mushroom') this.triggerMushrooms(body.pos, 14);
+        }
       }
       this.shotCount++;
       const stock = this.inventory[active.team][this.weapon.id];
       if (stock.ammo !== 'infinite') stock.ammo--;
-      if (this.shotCount >= (this.weapon.shotsPerTurn ?? 1)) this.flow.recordShot();
+      if (stock.ammo === 0 || this.shotCount >= (this.flow.repeatShotActive ? 1 : this.weapon.shotsPerTurn ?? 1)) this.flow.recordShot();
     }
-    if (this.weapon.kind === 'spray' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.flow.turnMs < this.match.turnTimeSec * 1000) {
+    if (canFireWeapon && this.weapon.kind === 'spray' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       this.sprayMs = 0; this.emitted = 0;
-      this.action.fire = { tick: this.tick, angle: active.aimAngle, power: 0 };
+      const shot = { tick: this.tick, angle: active.aimAngle, power: 0 };
+      this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
       const stock = this.inventory[active.team][this.weapon.id];
       if (stock.ammo !== 'infinite') stock.ammo--;
     }
     if (this.sprayMs >= 0) {
       const cap = this.weapon.id === 'insecticide' ? 1500 : 2000;
-      if (fire && active.hp > 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && this.sprayMs < cap) {
+      if (fire && active.hp > 0 && this.turnTimeAvailable() && this.sprayMs < cap) {
         this.sprayMs = Math.min(cap, this.sprayMs + elapsed);
         const total = this.weapon.id === 'insecticide' ? 40 : 50;
         while (this.emitted < Math.floor(total * this.sprayMs / cap)) {
@@ -741,12 +854,14 @@ export class Game extends Phaser.Scene {
         }
       } else { this.sprayMs = -1; this.flow.recordShot(); }
     }
-    if (this.weapon.kind === 'placed' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.flow.turnMs < this.match.turnTimeSec * 1000) {
+    if (canFireWeapon && this.weapon.kind === 'placed' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       const point = this.weapon.id === 'blast_cocoon' ? active.position.clone().add(active.localUp.clone().scale(2)) : sampled.point;
       const valid = point && (this.weapon.id === 'blast_cocoon' || (Math.hypot(point.x - active.position.x, point.y - active.position.y) <= 40 && this.terrain.isSolid(point)));
       const pos = valid && point ? (this.weapon.id === 'antlion_pit' ? { x: point.x + active.localUp.x * 2, y: point.y + active.localUp.y * 2 } : point) : null;
-      if (pos && this.objects.spawn(this.weapon.id as 'blast_cocoon' | 'antlion_pit', pos, active.id, this.actions.length)) {
-        this.action.fire = { tick: this.tick, angle: active.aimAngle, power: 0, params: { x: pos.x, y: pos.y } };
+      const pitDelayMs = this.weapon.id !== 'antlion_pit' ? 1000 : this.match.scheme.pitDelay === 'random' ? Math.floor(this.turnRandom() * 3) * 1000 : this.match.scheme.pitDelay * 1000;
+      if (pos && this.objects.spawn(this.weapon.id as 'blast_cocoon' | 'antlion_pit', pos, active.id, this.actions.length, this.weapon.id === 'antlion_pit' ? { delayMs: pitDelayMs } : {})) {
+        const shot = { tick: this.tick, angle: active.aimAngle, power: 0, params: { x: pos.x, y: pos.y } };
+        this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
         const stock = this.inventory[active.team][this.weapon.id];
         if (stock.ammo !== 'infinite') stock.ammo--;
         this.flow.recordShot();
@@ -755,9 +870,9 @@ export class Game extends Phaser.Scene {
         this.time.delayedCall(1500, () => { this.hint.setText(t('gameHint')).setVisible(state.settings.showHints); });
       }
     }
-    if (this.shotCount > 0 && this.flow.shotMs < 0 && (this.flow.turnMs >= this.match.turnTimeSec * 1000 || active.hp <= 0)) this.flow.recordShot();
+    if (this.shotCount > 0 && this.flow.shotMs < 0 && (!this.turnTimeAvailable() || active.hp <= 0)) this.flow.recordShot();
     this.fireHeld = fire;
-    const canMove = active.hp > 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && (this.flow.shotMs < 0 || this.flow.shotMs < 3000);
+    const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     const direction = canMove ? sampled.walk : 0;
     const jump = canMove && sampled.jump;
     const input: InputState = { ...sampled };
@@ -782,7 +897,7 @@ export class Game extends Phaser.Scene {
       if (event.type === 'match') { this.endMatch(event.winner); return; }
       this.charging = false; this.fireHeld = true; this.walkDirection = 0;
       this.startAction(); sfx.play('turn');
-      this.pendingTurnBanner = this.match.teams[this.actors[this.turns.active].team].name;
+      this.announceTurn(this.match.teams[this.actors[this.turns.active].team].name);
       return;
     }
     if (jump && !this.jumpHeld && active.grounded && !this.wingActive) {
@@ -811,20 +926,24 @@ export class Game extends Phaser.Scene {
       for (const actor of this.actors) {
         if (actor.hp <= 0) continue;
         const wasGrounded = actor.grounded;
+        const landingSpeed = actor.velocity.length();
         stepInsect(actor, { walk: actor === active ? direction : 0 }, this.terrain, this.gravityAt, STEP);
         if (!wasGrounded && actor.grounded) {
           actor.landedAt = this.time.now;
           this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
+          this.applyFallDamage(actor, landingSpeed);
         }
-        if (Math.abs(actor.position.x - CENTER.x) > WORLD_HALF || Math.abs(actor.position.y - CENTER.y) > WORLD_HALF) this.kill(actor);
+        if (Math.abs(actor.position.x - CENTER.x) > this.worldHalf || Math.abs(actor.position.y - CENTER.y) > this.worldHalf) this.kill(actor);
       }
       this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind);
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
       this.objects.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.gravityAt, (pos) => this.terrain.isSolid(pos), (pos) => this.terrain.normalAt(pos), this.actors.filter((actor) => actor.hp > 0).map((actor) => actor.position), (body) => {
+        if (body.kind === 'mushroom') { this.explodeMushroom(body); return; }
         const cocoon = body.kind === 'blast_cocoon';
-        this.terrain.carve(body.pos, cocoon ? 60 : 40);
+        this.carveTerrain(body.pos, cocoon ? 60 : 40);
         this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500);
       });
+      this.checkCratePickups();
     }
     const quantize = (value: number): number => Math.round(value * 256) / 256;
     for (const actor of this.actors) {
@@ -838,6 +957,15 @@ export class Game extends Phaser.Scene {
     for (const key of Object.keys(this.sprayHits)) if (!this.simParticles.pool.some((particle) => particle?.data.spray === Number(key))) delete this.sprayHits[key];
     const event = this.flow.evaluate(active, this.projectiles.bodies.length, elapsed);
     if (!event) return;
+    if (event.type === 'repeat') {
+      this.charging = false; this.fireHeld = true; this.walkDirection = 0; this.shotCount = 0;
+      const stock = this.inventory[active.team][this.weapon.id];
+      if (!stock || stock.ammo === 0 || stock.delay > 0) {
+        this.weapon = this.weapons.get(this.defaultWeaponId())!;
+        this.action.weaponId = this.weapon.id;
+      }
+      return;
+    }
     this.finishAction();
     if (this.onlineRecoverySeq !== null) {
       this.pendingOnlineTerminal = event.type === 'turn' ? null : event;
@@ -848,14 +976,15 @@ export class Game extends Phaser.Scene {
     if (event.type === 'match') { this.endMatch(event.winner); return; }
     this.charging = false; this.fireHeld = true; this.walkDirection = 0;
     this.startAction(); sfx.play('turn');
-    this.pendingTurnBanner = this.match.teams[this.actors[this.turns.active].team].name;
+    this.announceTurn(this.match.teams[this.actors[this.turns.active].team].name);
   }
 
   private startAction(): void {
     this.tick = 0;
     this.shotCount = 0;
     this.wingActive = false; this.wingEnergy = 0;
-    this.weapon = this.weapons.get('bazooka')!;
+    this.weapon = this.weapons.get(this.defaultWeaponId())!;
+    if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') this.shrinkAtmosphere();
     this.scorches = this.scorches.filter((scorch) => scorch.team !== this.actors[this.turns.active].team);
     this.turnRandom = matchRandom(this.match.planetSeed + (this.round - 1) * 7919, this.actions.length, 1);
     const angle = this.turnRandom() * Math.PI * 2;
@@ -880,12 +1009,32 @@ export class Game extends Phaser.Scene {
     }
   }
 
+  private availableWeapons(): WeaponDef[] {
+    const enabled = this.weapons.all().filter((weapon) => weapon.id === 'skip' || this.match.scheme.weapons[weapon.id as keyof typeof this.match.scheme.weapons]?.enabled);
+    return enabled.length ? enabled : [this.weapons.get('skip')!];
+  }
+
+  private defaultWeaponId(): string {
+    const team = this.actors[this.turns.active]?.team ?? 0;
+    const usable = (id: string): boolean => {
+      const stock = this.inventory[team]?.[id];
+      return !!this.match.scheme.weapons[id as keyof typeof this.match.scheme.weapons]?.enabled && !!stock && stock.ammo !== 0 && stock.delay === 0;
+    };
+    if (this.match.scheme.arsenalPreset === 'melee' && usable('hopper_kick')) return 'hopper_kick';
+    if (usable('bazooka')) return 'bazooka';
+    return this.availableWeapons().find((weapon) => weapon.id !== 'skip' && usable(weapon.id))?.id ?? 'skip';
+  }
+
+  private turnTimeAvailable(): boolean {
+    return this.flow.turnMs < this.match.turnTimeSec * 1000;
+  }
+
   private finishAction(): void {
     for (const stock of Object.values(this.inventory[this.actors[this.action.insectId].team])) stock.delay = Math.max(0, stock.delay - 1);
     this.action.hash = stateHash({
       actors: this.actors.map(({ id, position, velocity, hp }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp })),
       carves: this.terrain.carves, activeInsectId: this.turns.active, startingTeam: (this.round - 1) % 2,
-      turn: this.action.turn, weaponId: this.weapon.id, reserved: { statuses: this.statuses, worldObjects: this.objects.bodies, ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
+      turn: this.action.turn, weaponId: this.weapon.id, reserved: { scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
     });
     this.actions.push(this.action);
     if (this.online) {
@@ -925,7 +1074,8 @@ export class Game extends Phaser.Scene {
     const round = this.flow.round;
     const outcome = this.flow.completeRound(winner);
     if (this.replay && outcome.type === 'round') {
-      this.scene.restart({ match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, actions: this.actions, stats: this.matchStats, replay: this.replay });
+      this.scene.restart({ match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats, replay: this.replay,
+        ...(this.match.scheme.ammoBetweenRounds === 'accumulate' ? { inventory: this.inventory } : {}) });
       return;
     }
     this.pendingRoundBanner = { title: Hud.roundTitle(round, winner, this.match.teams), outcome };
@@ -941,7 +1091,7 @@ export class Game extends Phaser.Scene {
       this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), localTeam: this.onlineTeam, levelId: this.match.planetPreset, schemeId: this.onlineStart?.schemeId });
       return;
     }
-    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), levelId: this.match.planetPreset });
+    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), levelId: this.match.planetPreset, schemeId: this.match.scheme.id });
   }
 
   private profileForTeam(index: number): TeamProfile {
@@ -998,6 +1148,59 @@ export class Game extends Phaser.Scene {
     });
   }
 
+  private carveTerrain(pos: Vec2, radius: number, excludeMushroomId?: number): void {
+    this.terrain.carve(pos, radius);
+    this.triggerMushrooms(pos, radius, excludeMushroomId);
+  }
+
+  private triggerMushrooms(pos: Vec2, radius: number, excludeId?: number): void {
+    for (const body of this.objects.bodies) {
+      if (body.kind !== 'mushroom' || body.id === excludeId || body.data.triggered) continue;
+      if (Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) <= radius + 14) {
+        body.data.triggered = true; body.fuseMs = 0;
+      }
+    }
+  }
+
+  private explodeMushroom(body: WorldObjects['bodies'][number]): void {
+    this.carveTerrain(body.pos, 18, body.id);
+    const ownerTeam = this.actors.find((actor) => actor.id === body.ownerId)?.team ?? -1;
+    for (const actor of this.actors) {
+      if (actor.hp <= 0 || Math.hypot(actor.position.x - body.pos.x, actor.position.y - body.pos.y) > 58) continue;
+      (this.statuses[actor.id] ??= {}).poison = { hp: 2, turns: 2 };
+      this.statusSources[actor.id] = ownerTeam;
+    }
+    for (let index = 0; index < 8; index++) {
+      const angle = index * Math.PI / 4 + (this.turnRandom() - 0.5) * 0.35;
+      const speed = 70 + this.turnRandom() * 50;
+      this.simParticles.spawn({ kind: 'gas', x: body.pos.x, y: body.pos.y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, lifeMs: 1200,
+        data: { spray: -(body.id + 1), owner: body.ownerId, turn: this.actions.length, hits: [], mushroom: true } });
+    }
+    this.particles.emit(body.pos, 10, 90, 'dust', presets[this.match.planetPreset].palette);
+    sfx.play('explosion', 18);
+  }
+
+  private checkCratePickups(): void {
+    for (const actor of this.actors) {
+      if (actor.hp <= 0) continue;
+      const index = this.objects.bodies.findIndex((body) => body.kind === 'crate' && Math.hypot(actor.position.x - body.pos.x, actor.position.y - body.pos.y) <= 28);
+      if (index < 0) continue;
+      const [crate] = this.objects.bodies.splice(index, 1);
+      if (!crate) continue;
+      if (crate.data.crateType === 'health') {
+        actor.hp = Math.min(this.match.hp, actor.hp + crate.data.crateAmount);
+        delete this.statuses[actor.id]?.poison; delete this.statuses[actor.id]?.burn;
+        this.hint.setText(t('crateHealthPick')).setVisible(true);
+      } else if (crate.data.cratePayload) {
+        const stock = this.inventory[actor.team][crate.data.cratePayload];
+        if (stock && stock.ammo !== 'infinite') stock.ammo += crate.data.crateAmount;
+        this.hint.setText(t('crateAmmoPick')).setVisible(true);
+      }
+      this.time.delayedCall(1500, () => { if (this.hint.active) this.hint.setText(t('gameHint')).setVisible(state.settings.showHints); });
+      break;
+    }
+  }
+
   private damage(pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1): void {
     for (const actor of this.actors) {
       if (actor.hp <= 0) continue;
@@ -1030,8 +1233,21 @@ export class Game extends Phaser.Scene {
     if (actor.hp <= 0) this.kill(actor);
   }
 
+  private applyFallDamage(actor: Actor, landingSpeed: number): void {
+    if (!this.match.scheme.fallDamage || landingSpeed <= 620 || actor.hp <= 0) return;
+    const amount = Math.min(30, 1 + Math.floor((landingSpeed - 620) / 35));
+    actor.hp -= amount;
+    this.pendingFlashes.push(actor);
+    this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
+    sfx.play('hit');
+    if (actor.hp <= 0) this.kill(actor);
+  }
+
   private particleContact(particle: SimParticle, solid: boolean): void {
-    if (solid && particle.kind === 'fire') this.terrain.carve(particle, 2);
+    if (particle.kind === 'fire') {
+      if (solid) this.carveTerrain(particle, 2);
+      this.triggerMushrooms(particle, 14);
+    }
     for (const actor of this.actors) {
       if (actor.hp <= 0 || Math.hypot(actor.position.x + actor.localUp.x * 20 - particle.x, actor.position.y + actor.localUp.y * 20 - particle.y) > 14) continue;
       if (particle.kind === 'gas') {
@@ -1039,8 +1255,11 @@ export class Game extends Phaser.Scene {
         particle.data.hits.push(actor.id);
         const counts = this.sprayHits[particle.data.spray] ??= {};
         const count = counts[actor.id] = (counts[actor.id] ?? 0) + 1;
-        if (count <= 10) this.directHit(actor, 2, { x: particle.vx / (Math.hypot(particle.vx, particle.vy) || 1), y: particle.vy / (Math.hypot(particle.vx, particle.vy) || 1) }, 40);
-        if (count === 3) { (this.statuses[actor.id] ??= {}).poison = { hp: 4, turns: 3 }; this.statusSources[actor.id] = this.action?.team ?? -1; }
+        if (count <= (particle.data.mushroom ? 3 : 10)) this.directHit(actor, particle.data.mushroom ? 1 : 2, { x: particle.vx / (Math.hypot(particle.vx, particle.vy) || 1), y: particle.vy / (Math.hypot(particle.vx, particle.vy) || 1) }, 40);
+        if (count === (particle.data.mushroom ? 2 : 3)) {
+          (this.statuses[actor.id] ??= {}).poison = particle.data.mushroom ? { hp: 2, turns: 2 } : { hp: 4, turns: 3 };
+          this.statusSources[actor.id] = this.action?.team ?? -1;
+        }
       } else if ((this.fireCooldown[actor.id] ?? -1000) + 150 <= this.simTicks * 1000 / 60) {
         this.fireCooldown[actor.id] = this.simTicks * 1000 / 60;
         actor.hp -= 3;
@@ -1056,7 +1275,9 @@ export class Game extends Phaser.Scene {
   private kill(actor: Actor): void {
     if (!actor.insect.active || actor.deadAt !== null) return;
     const sourceTeam = this.damageSources[actor.id];
-    if (sourceTeam !== undefined && sourceTeam !== actor.team) this.matchStats[sourceTeam].kills++;
+    if (sourceTeam !== undefined && sourceTeam !== actor.team) {
+      this.matchStats[sourceTeam].kills++;
+    }
     sfx.play('death');
     actor.hp = 0; actor.deadAt = this.time.now; actor.marker.setVisible(false); this.pendingDeaths.push(actor);
   }
@@ -1065,6 +1286,7 @@ export class Game extends Phaser.Scene {
     if (amount <= 0 || attackerTeam < 0 || attackerTeam === target.team || !this.matchStats[attackerTeam]) return;
     this.matchStats[attackerTeam].damageDealt += amount;
     this.damageSources[target.id] = attackerTeam;
+    if (target.hp <= 0 && attackerTeam === this.action?.team && this.action.turn === this.actions.length && this.action.fire) this.flow.recordKill();
   }
 
   private renderFrame(time: number, delta: number): void {
@@ -1073,17 +1295,27 @@ export class Game extends Phaser.Scene {
     this.observeVoiceEvents(active);
     this.flushViewEvents();
     this.drawStars(time);
-    const canMove = active.hp > 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && (this.flow.shotMs < 0 || this.flow.shotMs < 3000);
+    const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     for (const actor of this.actors) {
       if (actor.hp <= 0 && actor.deadAt === null) continue;
       drawInsectView(actor, this.match.teams[actor.team], actor === active && actor.hp > 0, actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0, this.charging && actor.hp > 0, time);
     }
     this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
-    this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.matchMs, this.totals(), this.wind);
+    this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);
     this.wingLabel.setText(this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '');
-    this.weaponMenu.update(this.weapons.all(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode);
+    this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode);
     this.drawWeapons(delta, active);
+    this.drawAtmosphere();
     if (this.online) this.updateOnlineStatus();
+  }
+
+  private drawAtmosphere(): void {
+    this.atmosphereGraphics.clear();
+    if (!this.suddenDeathStarted || this.match.scheme.suddenDeath !== 'atmosphere') return;
+    const pulse = 0.1 + (Math.sin(this.time.now * 0.003) + 1) * 0.035;
+    this.atmosphereGraphics.fillStyle(0x731b2a, pulse);
+    this.atmosphereGraphics.fillRect(0, 0, WIDTH, 44).fillRect(0, HEIGHT - 44, WIDTH, 44).fillRect(0, 0, 44, HEIGHT).fillRect(WIDTH - 44, 0, 44, HEIGHT);
+    this.atmosphereGraphics.lineStyle(7, 0xff796a, 0.75).strokeRoundedRect(10, 10, WIDTH - 20, HEIGHT - 20, 32);
   }
 
   private observeVoiceEvents(active: Actor): void {
@@ -1133,7 +1365,8 @@ export class Game extends Phaser.Scene {
       this.time.delayedCall(1800, () => {
         if (outcome.type === 'match') this.endMatch(outcome.winner, true);
         else this.scene.restart({
-          match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, actions: this.actions, stats: this.matchStats,
+          match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats,
+          ...(this.match.scheme.ammoBetweenRounds === 'accumulate' ? { inventory: this.inventory } : {}),
           ...(this.online ? { online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, playerId: this.onlinePlayerId, startPayload: this.onlineStart, pendingOnlineActions: this.pendingOnlineActions, pendingOnlineSnapshots: this.pendingOnlineSnapshots } : {}),
         });
       });
@@ -1163,6 +1396,9 @@ export class Game extends Phaser.Scene {
   private drawWeapons(delta: number, active: Actor): void {
     const g = this.weaponGraphics;
     g.clear();
+    if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') {
+      g.lineStyle(8, 0xff796a, 0.55).strokeRect(CENTER.x - this.worldHalf, CENTER.y - this.worldHalf, this.worldHalf * 2, this.worldHalf * 2);
+    }
     if (this.wingActive && active.hp > 0 && this.wingEnergy > 0) {
       const up = active.localUp, tangent = new Phaser.Math.Vector2(-up.y, up.x);
       const center = active.position.clone().add(up.clone().scale(18));
@@ -1176,7 +1412,26 @@ export class Game extends Phaser.Scene {
       if (actor.hp > 0 && status?.burn) g.fillStyle(0xff8020, 0.8).fillCircle(actor.position.x + 8, actor.position.y - 32, 5);
     }
     for (const scorch of this.scorches) g.fillStyle(0x64b93c, 0.65).fillCircle(scorch.pos.x, scorch.pos.y, 10);
-    for (const body of this.objects.bodies) g.fillStyle(body.kind === 'blast_cocoon' ? 0xb98a55 : body.armed ? 0xd87748 : 0x805b3d).fillCircle(body.pos.x, body.pos.y, 8);
+    for (const body of this.objects.bodies) {
+      if (body.kind === 'crate') {
+        g.fillStyle(0x9a6b3f).fillRoundedRect(body.pos.x - 13, body.pos.y - 12, 26, 24, 4);
+        g.lineStyle(3, 0x30271f).strokeRoundedRect(body.pos.x - 13, body.pos.y - 12, 26, 24, 4);
+        g.lineStyle(3, 0xe7bf79).lineBetween(body.pos.x - 9, body.pos.y - 2, body.pos.x + 9, body.pos.y - 2);
+        g.lineBetween(body.pos.x, body.pos.y - 10, body.pos.x, body.pos.y + 10);
+      } else if (body.kind === 'mushroom') {
+        g.fillStyle(0xf0dfbb).fillRoundedRect(body.pos.x - 4, body.pos.y - 2, 8, 14, 3);
+        g.fillStyle(0xd9564d).fillEllipse(body.pos.x, body.pos.y - 5, 28, 17);
+        g.lineStyle(2, 0x372b2a).strokeEllipse(body.pos.x, body.pos.y - 5, 28, 17);
+        g.fillStyle(0xffedc9).fillCircle(body.pos.x - 6, body.pos.y - 8, 2).fillCircle(body.pos.x + 5, body.pos.y - 4, 2.5);
+      } else if (body.kind === 'antlion_pit') {
+        g.fillStyle(0x805b3d).fillEllipse(body.pos.x, body.pos.y, 24, 12);
+        g.lineStyle(2, 0x33231f).strokeEllipse(body.pos.x, body.pos.y, 24, 12);
+        g.fillStyle(0x2d2925, 0.8).fillEllipse(body.pos.x, body.pos.y + 1, 13, 5);
+      } else {
+        g.fillStyle(0xb98a55).fillCircle(body.pos.x, body.pos.y, 8);
+        g.lineStyle(2, 0x493729).strokeCircle(body.pos.x, body.pos.y, 8);
+      }
+    }
     const normal = active.localUp;
     if (active.hp > 0) {
       const start = active.position.clone().add(normal.clone().scale(30));

@@ -19,7 +19,7 @@ export interface StateSnapshot {
   startingTeam: number;
   turn: number;
   weaponId: string;
-  reserved: { statuses: unknown; worldObjects: unknown[]; ammo: unknown[]; wind?: unknown; particles?: unknown; [key: string]: unknown };
+  reserved: { statuses: unknown; worldObjects: unknown; ammo: unknown[]; wind?: unknown; particles?: unknown; [key: string]: unknown };
 }
 
 export function stateHash(snapshot: StateSnapshot): string {

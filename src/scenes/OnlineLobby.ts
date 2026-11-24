@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
-import { defaultMatch, state, type PlanetPreset } from '../config/matchConfig';
+import { defaultMatch, saveMatch, state, type PlanetPreset } from '../config/matchConfig';
+import { applySchemeToMatch, saveScheme, sanitizeScheme } from '../config/scheme';
+import { cycleSchemeField, schemeEditorHtml, selectSchemePreset } from '../config/schemeEditor';
 import { t } from '../i18n';
 import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
 import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex } from '../profile/playerProfile';
@@ -9,6 +11,10 @@ const CODE_KEY = 'killsect.online.room';
 const TOKEN_KEY = 'killsect.online.token';
 const NAME_KEY = 'killsect.online.name';
 const LEVELS: readonly PlanetPreset[] = ['small', 'medium', 'large'];
+
+function schemeTitle(id: string): string {
+  return t(id === 'acorn-only' ? 'presetAcornOnly' : id === 'melee' ? 'presetMelee' : id === 'custom' ? 'schemeCustom' : 'classic');
+}
 
 function levelKey(levelId: string): 'small' | 'medium' | 'large' {
   return LEVELS.includes(levelId as PlanetPreset) ? levelId as PlanetPreset : 'medium';
@@ -60,6 +66,27 @@ export class OnlineLobby extends Phaser.Scene {
         if (input) input.value = name;
       });
       return;
+    }
+    if (this.room && this.isHost) {
+      const preset = target.closest<HTMLButtonElement>('[data-scheme-preset]');
+      const field = target.closest<HTMLButtonElement>('[data-scheme-field]')?.dataset.schemeField;
+      if (preset) {
+        const selected = selectSchemePreset(preset.dataset.schemePreset ?? '');
+        if (selected) Object.assign(state.scheme, selected);
+      } else if (field) cycleSchemeField(state.scheme, field);
+      else if (target.closest('[data-scheme-open]')) {
+        const details = this.root.querySelector<HTMLDetailsElement>('details.scheme-settings');
+        if (details) details.open = !details.open;
+        return;
+      } else if (target.closest('[data-scheme-preset], [data-scheme-field]')) return;
+      else {
+        const schemeControl = target.closest('[data-scheme-preset], [data-scheme-field]');
+        if (schemeControl) return;
+      }
+      if (preset || field) {
+        state.match.scheme = state.scheme; applySchemeToMatch(state.match, state.scheme); saveScheme(state.scheme); saveMatch(); this.render();
+        return;
+      }
     }
     const button = target.closest<HTMLButtonElement>('button[data-action]');
     if (button && !button.disabled) void this.action(button.dataset.action ?? '');
@@ -139,7 +166,7 @@ export class OnlineLobby extends Phaser.Scene {
     if (!name) { this.error = t('roomName'); this.render(); return; }
     await this.perform(async () => {
       const result = await onlineRequest<{ code: string; playerToken: string }>('/api/rooms', {
-        name, visibility: this.visibility, hostName: this.playerName(), profile: profilePayload(profileState), schemeId: 'classic', levelId: defaultMatch.planetPreset, maxPlayers: 2,
+        name, visibility: this.visibility, hostName: this.playerName(), profile: profilePayload(profileState), schemeId: state.scheme.id, scheme: state.scheme, levelId: defaultMatch.planetPreset, maxPlayers: 2,
       });
       await this.enterRoom(result.code, result.playerToken);
     });
@@ -173,6 +200,10 @@ export class OnlineLobby extends Phaser.Scene {
   private useRoom(code: string, token: string, room: OnlineRoom, playerId: string): void {
     this.room = room; this.playerId = playerId; this.playerToken = token;
     this.isHost = room.hostId === playerId;
+    if (this.isHost && room.status === 'waiting' && room.scheme) {
+      state.scheme = sanitizeScheme(room.scheme); state.match.scheme = state.scheme;
+      applySchemeToMatch(state.match, state.scheme); saveScheme(state.scheme); saveMatch();
+    }
     this.startPayload = room.status === 'waiting' ? null : this.payloadFromRoom(room);
     this.error = ''; this.notice = '';
     this.stopRoomListPolling();
@@ -259,10 +290,10 @@ export class OnlineLobby extends Phaser.Scene {
   private async saveSettings(): Promise<void> {
     if (!this.room || !this.isHost) return;
     const levelId = this.root.querySelector<HTMLSelectElement>('[name="hostLevel"]')?.value ?? this.room.levelId;
-    const schemeId = this.root.querySelector<HTMLSelectElement>('[name="hostScheme"]')?.value ?? this.room.schemeId;
+    const schemeId = state.scheme.id;
     await this.perform(async () => {
       const result = await onlineRequest<{ room: OnlineRoom }>(`/api/rooms/${this.room!.code}/settings`, {
-        playerToken: this.playerToken, levelId, schemeId, maxPlayers: 2,
+        playerToken: this.playerToken, levelId, schemeId, scheme: state.scheme, maxPlayers: 2,
       });
       if (this.closed) return;
       this.room = result.room; this.render();
@@ -271,7 +302,9 @@ export class OnlineLobby extends Phaser.Scene {
 
   private async startMatch(): Promise<void> {
     if (!this.room || !this.isHost) return;
+    const levelId = this.root.querySelector<HTMLSelectElement>('[name="hostLevel"]')?.value ?? this.room.levelId;
     await this.perform(async () => {
+      await onlineRequest(`/api/rooms/${this.room!.code}/settings`, { playerToken: this.playerToken, levelId, schemeId: state.scheme.id, scheme: state.scheme, maxPlayers: 2 });
       const result = await onlineRequest<OnlineStartPayload & { room: OnlineRoom }>(`/api/rooms/${this.room!.code}/start`, { playerToken: this.playerToken });
       if (this.closed) return;
       this.room = result.room; this.startPayload = result; this.render();
@@ -288,21 +321,24 @@ export class OnlineLobby extends Phaser.Scene {
 
   private enterMatch(): void {
     if (!this.room || !this.startPayload) return;
+    const scheme = sanitizeScheme(this.startPayload.scheme);
+    const match = {
+      ...structuredClone(defaultMatch), scheme, planetSeed: this.startPayload.planetSeed,
+      planetPreset: levelKey(this.startPayload.levelId),
+      teams: this.startPayload.roster.map((player, index) => {
+        const profile = teamFromPayload(player.profile);
+        return {
+          ...structuredClone(defaultMatch.teams[index] ?? defaultMatch.teams[0]),
+          name: profile?.name ?? player.name, species: profile?.species ?? defaultMatch.teams[index]?.species ?? defaultMatch.teams[0].species,
+          color: profile ? trimHex(profile.color) : defaultMatch.teams[index]?.color ?? defaultMatch.teams[0].color,
+        };
+      }),
+    };
+    applySchemeToMatch(match, scheme);
     this.scene.start('Game', {
       online: true, roomCode: this.room.code, playerToken: this.playerToken, startPayload: this.startPayload,
       playerId: this.playerId,
-      match: {
-        ...structuredClone(defaultMatch), planetSeed: this.startPayload.planetSeed,
-        planetPreset: levelKey(this.startPayload.levelId),
-        teams: this.startPayload.roster.map((player, index) => {
-          const profile = teamFromPayload(player.profile);
-          return {
-            ...structuredClone(defaultMatch.teams[index] ?? defaultMatch.teams[0]),
-            name: profile?.name ?? player.name, species: profile?.species ?? defaultMatch.teams[index]?.species ?? defaultMatch.teams[0].species,
-            color: profile ? trimHex(profile.color) : defaultMatch.teams[index]?.color ?? defaultMatch.teams[0].color,
-          };
-        }),
-      },
+      match, scheme,
     });
   }
 
@@ -348,6 +384,7 @@ export class OnlineLobby extends Phaser.Scene {
     const panel = this.root.querySelector<HTMLElement>('.online-panel');
     const panelScroll = panel?.scrollTop ?? 0;
     const profileExpanded = this.root.querySelector<HTMLDetailsElement>('details.profile-settings')?.open ?? false;
+    const schemeExpanded = this.root.querySelector<HTMLDetailsElement>('details.scheme-settings')?.open ?? false;
     const style = `<style>
       #online-lobby{width:1920px;height:1080px;box-sizing:border-box;overflow:auto;background:rgba(5,10,19,.94);color:#e5eaf2;font:26px sans-serif;display:flex;align-items:center;justify-content:center}
       .online-panel{box-sizing:border-box;width:min(1580px,96%);max-height:96%;overflow:auto;background:#111c2c;border:2px solid #52667c;border-radius:22px;padding:36px 48px;text-align:center}
@@ -355,6 +392,7 @@ export class OnlineLobby extends Phaser.Scene {
       .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left}.online-box{border:1px solid #52667c;border-radius:16px;padding:24px;background:#162435}
       .online-box label{display:block;font-size:21px;margin:8px 0 4px}.online-box input,.online-box select{box-sizing:border-box;width:100%;height:64px;border-radius:10px;border:2px solid #52667c;background:#080f1c;color:#fff;font-size:24px;padding:10px 14px}
       .profile-editor>label{display:block}.profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}.profile-team{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #52667c;border-radius:12px;padding:12px}.profile-team legend{color:#72e0cb}.profile-team label{font-size:17px}.profile-team input,.profile-team select{height:52px!important;font-size:18px!important;padding:7px!important}.profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}.profile-insects strong{grid-column:1/-1}.profile-insects .online-btn{font-size:18px;min-height:56px}.profile-settings{margin-top:18px}.profile-settings summary{font-size:23px;cursor:pointer;padding:12px}
+      .scheme-settings{margin:18px 0;text-align:left}.scheme-settings summary{font-size:23px;cursor:pointer;padding:14px;color:#72e0cb}.scheme-editor section{margin:12px 0;padding:12px;border:1px solid #34485c;border-radius:12px}.scheme-editor h3{margin:8px 0;color:#72e0cb}.scheme-presets{display:flex;gap:10px;flex-wrap:wrap}.scheme-presets button,.scheme-row button{min-height:56px;border:2px solid #52667c;border-radius:10px;background:#20354b;color:white;font-size:18px;padding:8px 12px;cursor:pointer}.scheme-presets button{flex:1}.scheme-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px;border-bottom:1px solid #34485c}.scheme-row button{min-width:170px}.scheme-weapon{margin:8px 0;padding:8px 12px;border:1px solid #34485c;border-radius:10px}.scheme-weapon strong{color:#eacb8d}
       .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}.online-btn,.room-card{border:2px solid #52667c;border-radius:14px;background:#20354b;color:#fff;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}.online-btn:hover,.room-card:hover{border-color:#72e0cb;background:#263e50}.online-btn:disabled{opacity:.55}
       .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}.room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}.room-card strong{font-size:24px}
       .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}.online-notice{color:#a7f2ce;margin:10px}.room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}.player-row{padding:10px;border-bottom:1px solid #52667c}.player-row span{margin-left:10px;color:#9be6d6}.small-note{font-size:20px;color:#bcc8d8}.online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
@@ -371,6 +409,8 @@ export class OnlineLobby extends Phaser.Scene {
     if (nextPanel) nextPanel.scrollTop = panelScroll;
     const profileDetails = this.root.querySelector<HTMLDetailsElement>('details.profile-settings');
     if (profileDetails) profileDetails.open = profileExpanded;
+    const schemeDetails = this.root.querySelector<HTMLDetailsElement>('details.scheme-settings');
+    if (schemeDetails) schemeDetails.open = schemeExpanded;
     if (activeControl && sameNameIndex >= 0) {
       const controls = Array.from(this.root.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[name]')).filter((control) => control.name === activeControl.name);
       const restored = controls[sameNameIndex];
@@ -410,10 +450,10 @@ export class OnlineLobby extends Phaser.Scene {
       return `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span>${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
     }).join('');
     const settings = this.isHost ? `<div class="room-settings"><h2>${escapeHtml(t('hostSettings'))}</h2>
-      <label>${escapeHtml(t('scheme'))}</label><select name="hostScheme"><option value="classic" ${room.schemeId === 'classic' ? 'selected' : ''}>${escapeHtml(t('classic'))}</option></select>
+      <details class="scheme-settings"><summary>${escapeHtml(t('schemeEditor'))} · ${escapeHtml(schemeTitle(state.scheme.id))}</summary>${schemeEditorHtml(state.scheme)}</details>
       <label>${escapeHtml(t('level'))}</label><select name="hostLevel">${LEVELS.map((level) => `<option value="${level}" ${room.levelId === level ? 'selected' : ''}>${escapeHtml(t(level))}</option>`).join('')}</select>
       <p>${escapeHtml(t('maxPlayers'))}: 2</p><button class="online-btn" data-action="save-settings" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('saveSettings'))}</button></div>`
-      : `<p>${escapeHtml(t('scheme'))}: ${escapeHtml(t('classic'))} · ${escapeHtml(t('level'))}: ${escapeHtml(t(levelKey(room.levelId)))}</p><p>${escapeHtml(t('maxPlayers'))}: ${room.maxPlayers}</p>`;
+      : `<p>${escapeHtml(t('scheme'))}: ${escapeHtml(schemeTitle(room.schemeId))} · ${escapeHtml(t('level'))}: ${escapeHtml(t(levelKey(room.levelId)))}</p><p>${escapeHtml(t('maxPlayers'))}: ${room.maxPlayers}</p>`;
     const canStart = room.players.length >= 2 && room.players.every((item) => item.ready);
     return `<section class="online-box"><h2>${escapeHtml(t('waitingRoom'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
       <p>${escapeHtml(t('visibility'))}: ${escapeHtml(room.visibility === 'public' ? t('publicRoom') : t('privateRoom'))} · ${escapeHtml(t('playerCount'))}: ${room.players.length}/${room.maxPlayers}</p>
@@ -433,7 +473,7 @@ export class OnlineLobby extends Phaser.Scene {
       return `<div class="player-row">${escapeHtml(t('team'))} ${index + 1}: ${escapeHtml(team?.name ?? player.name)}${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
     }).join('');
     return `<section class="online-box"><h2>${escapeHtml(t('matchReady'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
-      <p>${escapeHtml(t('seed'))}: ${payload.roundSeed} · ${escapeHtml(t('planet'))}: ${escapeHtml(t(levelKey(payload.levelId)))} · ${escapeHtml(t('scheme'))}: ${escapeHtml(t('classic'))}</p>
+      <p>${escapeHtml(t('seed'))}: ${payload.roundSeed} · ${escapeHtml(t('planet'))}: ${escapeHtml(t(levelKey(payload.levelId)))} · ${escapeHtml(t('scheme'))}: ${escapeHtml(schemeTitle(payload.schemeId))}</p>
       <div>${teams}</div><div class="online-buttons"><button class="online-btn" data-action="enter">${escapeHtml(t('enterGame'))}</button></div>
     </section>`;
   }

@@ -2,7 +2,7 @@ import type { Vec2 } from '../weapons/types';
 
 export interface SimParticle {
   kind: 'gas' | 'fire'; x: number; y: number; vx: number; vy: number; lifeMs: number;
-  data: { spray: number; owner: string; turn: number; hits: string[] };
+  data: { spray: number; owner: string; turn: number; hits: string[]; mushroom?: boolean };
 }
 
 export class SimParticles {
