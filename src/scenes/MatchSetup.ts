@@ -12,7 +12,7 @@ export class MatchSetup extends MenuScene {
   protected initialSelection(): number { return 15; }
   protected render(): void {
     this.background(); this.text(960, 100, t('setup'), 64, '#72e0cb');
-    this.panel(530, 445, 720, 570); this.panel(1390, 445, 720, 570); this.panel(960, 830, 1580, 150);
+    this.panel(530, 445, 720, 570); this.panel(1390, 445, 840, 570); this.panel(960, 830, 1580, 150);
     this.text(530, 210, t('planet'), 40); this.text(1390, 210, t('teams'), 40);
     if (!this.preview || !this.preview.terrain.image.active || this.preview.seed !== state.match.planetSeed || this.preview.preset !== state.match.planetPreset) {
       this.preview?.terrain.image.destroy();
@@ -27,9 +27,9 @@ export class MatchSetup extends MenuScene {
     this.button(670, 610, 280, 65, presets[state.match.planetPreset].name, () => { state.match.planetPreset = next<PlanetPreset>(state.match.planetPreset, ['small', 'medium', 'large']); this.changed(); });
     this.text(530, 685, `g: ${presets[state.match.planetPreset].gravityStrength}`, 22);
     state.match.teams.forEach((team, i) => {
-      const y = 350 + i * 210; this.text(1130, y - 75, `${t('team')} ${i + 1}`, 27);
-      const swatch = this.add.graphics(); swatch.fillStyle(team.color).fillCircle(1140, y, 22); this.layer.add(swatch);
-      this.button(1370, y, 340, 70, team.name, () => {
+      const y = 350 + i * 210; this.text(1320, y - 75, `${t('team')} ${i + 1}`, 27);
+      const swatch = this.add.graphics(); swatch.fillStyle(team.color).fillCircle(1100, y, 22); this.layer.add(swatch);
+      this.button(1320, y, 320, 70, team.name, () => {
         const names = ['Luna', 'Sol', 'Nova', 'Cometa'].filter((name) => name !== state.match.teams[1 - i].name);
         team.name = next(team.name, names); this.changed();
       });
@@ -37,7 +37,8 @@ export class MatchSetup extends MenuScene {
       this.button(1405, y + 85, 65, 60, '−', () => { team.insects = Math.max(1, team.insects - 1); this.changed(); });
       this.text(1475, y + 85, String(team.insects), 28);
       this.button(1545, y + 85, 65, 60, '+', () => { team.insects = Math.min(4, team.insects + 1); this.changed(); });
-      this.button(1640, y, 190, 60, t(team.species), () => { team.species = next<Species>(team.species, ['beetle', 'ant', 'ladybug', 'mantis']); this.changed(); });
+      this.button(1575, y, 180, 60, t(team.species), () => { team.species = next<Species>(team.species, ['beetle', 'ant', 'ladybug', 'mantis']); this.changed(); });
+      this.image(`portrait-${team.species}` as const, 1740, y, 140, 140);
     });
     this.button(390, 830, 260, 75, `${t('hp')}: ${state.match.hp}`, () => { state.match.hp = next(state.match.hp, [50, 100, 150]); this.changed(); });
     this.button(740, 830, 300, 75, `${t('time')}: ${state.match.turnTimeSec}s`, () => { state.match.turnTimeSec = next(state.match.turnTimeSec, [30, 45, 60]); this.changed(); });

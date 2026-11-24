@@ -10,7 +10,7 @@ export class Score extends MenuScene {
   init(data: { match: MatchConfig; scores: number[]; winner: number }): void { this.match = data.match; this.scores = data.scores; this.winner = data.winner; }
   protected back(): void { this.scene.start('MainMenu'); }
   protected render(): void {
-    this.background();
+    this.background('bg-victory', 0);
     const team = this.match.teams[this.winner];
     this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff');
     this.text(960, 440, this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   '), 38);

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
-import { state, type MatchConfig } from '../config/matchConfig';
+import { state, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
+import { artKey, type ArtKey } from '../assets/art';
 import { t } from '../i18n';
 import { baseRadius } from '../planet';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
@@ -89,6 +90,14 @@ export class Game extends Phaser.Scene {
     sfx.setMusic('game'); this.footstepAt = 0;
     this.worldLayer = this.add.layer();
     this.uiLayer = this.add.layer();
+    const levelArt: Record<PlanetPreset, ArtKey> = { small: 'bg-pebble', medium: 'bg-moss-moon', large: 'bg-dust-giant' };
+    const backgroundKey = artKey(this, levelArt[this.match.planetPreset]);
+    if (backgroundKey) {
+      const source = this.textures.get(backgroundKey).getSourceImage();
+      const scale = Math.max(3800 / source.width, 2400 / source.height);
+      const background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale);
+      this.worldLayer.add(background);
+    }
     const graphics = this.add.graphics();
     this.worldLayer.add(graphics);
     const random = new Phaser.Math.RandomDataGenerator(['stars']);

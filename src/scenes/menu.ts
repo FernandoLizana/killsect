@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { sfx } from '../audio/Sfx';
+import { artKey, type ArtKey } from '../assets/art';
 
 type Item = { x: number; y: number; panel: Phaser.GameObjects.Graphics; action: () => void };
 export abstract class MenuScene extends Phaser.Scene {
@@ -42,11 +43,32 @@ export abstract class MenuScene extends Phaser.Scene {
     this.layer.removeAll(true); this.items = []; this.selected = selected; this.render();
     if (this.items.length) this.select(Math.min(this.selected, this.items.length - 1));
   }
-  protected background(): void {
+  protected background(key: ArtKey = 'bg-title', dimAlpha = 0.5): boolean {
+    const resolved = artKey(this, key);
+    if (resolved) {
+      const source = this.textures.get(resolved).getSourceImage();
+      const scale = Math.max(1920 / source.width, 1080 / source.height);
+      const image = this.add.image(960, 540, resolved).setDisplaySize(source.width * scale, source.height * scale);
+      this.layer.add(image);
+      if (dimAlpha > 0) {
+        const overlay = this.add.graphics();
+        overlay.fillStyle(0x080b14, dimAlpha).fillRect(0, 0, 1920, 1080);
+        this.layer.add(overlay);
+      }
+      return true;
+    }
     const g = this.add.graphics(); this.layer.add(g);
     g.fillStyle(0x080b14); g.fillRect(0, 0, 1920, 1080);
     const random = new Phaser.Math.RandomDataGenerator(['killsect-menu']);
     for (let i = 0; i < 140; i++) { g.fillStyle(0xb9d3e8, random.realInRange(0.2, 0.7)); g.fillCircle(random.between(0, 1920), random.between(0, 1080), random.realInRange(1, 2)); }
+    return false;
+  }
+  protected image(key: ArtKey, x: number, y: number, width: number, height: number): Phaser.GameObjects.Image | null {
+    const resolved = artKey(this, key);
+    if (!resolved) return null;
+    const image = this.add.image(x, y, resolved).setDisplaySize(width, height);
+    this.layer.add(image);
+    return image;
   }
   protected text(x: number, y: number, value: string, size = 32, color = '#e5eaf2'): Phaser.GameObjects.Text {
     const text = this.add.text(x, y, value, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, align: 'center' }).setOrigin(0.5);
