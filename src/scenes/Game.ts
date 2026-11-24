@@ -13,11 +13,12 @@ import { presets } from '../terrain/presets';
 import { sfx } from '../audio/Sfx';
 import { createInsect, drawInsectView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
-import { InputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
+import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
 import { MatchFlow, type FlowEvent } from '../game/MatchFlow';
 import { CameraRig } from '../game/CameraRig';
 import { Hud } from '../ui/Hud';
 import { Particles } from '../fx/Particles';
+import { matchRandom } from '../game/Random';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -30,18 +31,21 @@ const STEP = 1 / 120;
 type Actor = InsectActor;
 type Star = { x: number; y: number; radius: number; alpha: number; twinkle: boolean; phase: number };
 type StarLayer = { graphics: Phaser.GameObjects.Graphics; stars: Star[] };
+type Replay = { actions: TurnAction[]; failed: boolean; ticks: number };
 
 export class Game extends Phaser.Scene {
   private match!: MatchConfig;
   private terrain!: TerrainBitmap;
   private hint!: Phaser.GameObjects.Text;
   private inputSource!: InputProvider;
+  private liveInput!: InputProvider;
+  private replay: Replay | null = null;
   private jumpHeld = false;
-  private accumulator = 0;
   private weapon!: WeaponDef;
   private projectiles!: ProjectileSystem;
   private weaponGraphics!: Phaser.GameObjects.Graphics;
   private charging = false;
+  private cancelCharge = false;
   private fireHeld = false;
   private chargeMs = 0;
   private walkDirection = 0;
@@ -67,6 +71,7 @@ export class Game extends Phaser.Scene {
   private footstepAt = 0;
   private frameAccumulator = 0;
   private tick = 0;
+  private simTicks = 0;
   private actions: TurnAction[] = [];
   private action!: TurnAction;
   private starLayers: StarLayer[] = [];
@@ -76,15 +81,16 @@ export class Game extends Phaser.Scene {
     super('Game');
   }
 
-  init(data: { match?: MatchConfig; scores?: number[]; round?: number; matchMs?: number; actions?: TurnAction[] }): void {
+  init(data: { match?: MatchConfig; scores?: number[]; round?: number; matchMs?: number; actions?: TurnAction[]; replay?: Replay }): void {
     this.match = data.match ?? state.match;
     this.scores = data.scores ?? [0, 0]; this.round = data.round ?? 1; this.matchMs = data.matchMs ?? 0; this.ending = false;
-    this.jumpHeld = false; this.accumulator = 0;
-    this.charging = false; this.fireHeld = true;
+    this.jumpHeld = false;
+    this.charging = false; this.fireHeld = true; this.cancelCharge = false;
     this.chargeMs = 0; this.trail = []; this.starLayers = [];
     this.actors = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
     this.pendingDamageNumbers = []; this.pendingDeaths = []; this.pendingFlashes = [];
-    this.frameAccumulator = 0; this.tick = 0; this.actions = data.actions ?? [];
+    this.frameAccumulator = 0; this.tick = 0; this.simTicks = 0; this.actions = data.actions ?? [];
+    this.replay = data.replay ?? null;
     this.registry.set('turnActions', this.actions);
   }
 
@@ -134,7 +140,7 @@ export class Game extends Phaser.Scene {
       });
     }
     const roundSeed = this.match.planetSeed + (this.round - 1) * 7919;
-    const randomAngle = new Phaser.Math.RandomDataGenerator([String(roundSeed)]).frac() * Math.PI * 2;
+    const randomAngle = matchRandom(roundSeed, 0, 0)() * Math.PI * 2;
     spawnTeams.forEach((teamIndex, index) => {
       const team = this.match.teams[teamIndex];
       const angle = randomAngle + 2 * Math.PI * index / count;
@@ -149,12 +155,13 @@ export class Game extends Phaser.Scene {
     });
     this.turns = new TurnManager(this.actors, (this.round - 1) % 2);
     this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs);
-    this.startAction();
     this.hud = new Hud(this, this.uiLayer);
     const keys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as KeyBindings;
-    this.inputSource = new InputSource(keys, () => this.input.activePointer.leftButtonDown());
+    this.liveInput = new InputSource(keys, () => this.input.activePointer.leftButtonDown());
+    this.inputSource = this.liveInput;
     const registry = this.registry.get('weapons') as WeaponRegistry;
     this.weapon = registry.get('bazooka')!;
+    this.startAction();
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
     this.particles = new Particles();
@@ -188,30 +195,47 @@ export class Game extends Phaser.Scene {
     this.events.once('shutdown', () => { this.input.keyboard!.off('keydown', zoomKey); this.input.off('wheel', wheel); });
     const keyboard = this.input.keyboard!;
     const pause = (): void => {
-      this.charging = false; this.fireHeld = true;
+      this.charging = false; this.fireHeld = true; this.cancelCharge = true;
       this.scene.pause(); this.scene.launch('Pause');
     };
     const resume = (): void => { if (this.hint.text !== t('gameHint')) this.hint.setText(t('gameHint')); this.hint.setVisible(state.settings.showHints); };
     keyboard.on('keydown-ESC', pause);
+    const replay = (): void => {
+      if (!this.actions.length || this.replay) return;
+      this.scene.restart({ match: this.match, replay: { actions: structuredClone(this.actions), failed: false, ticks: 0 } });
+    };
+    if (import.meta.env.DEV) keyboard.on('keydown-R', replay);
     this.events.on('resume', resume);
-    this.events.once('shutdown', () => { keyboard.off('keydown-ESC', pause); this.events.off('resume', resume); });
+    this.events.once('shutdown', () => { keyboard.off('keydown-ESC', pause); keyboard.off('keydown-R', replay); this.events.off('resume', resume); });
     this.renderFrame(0, 0);
   }
 
   update(_time: number, delta: number): void {
+    if (this.replay && !this.ending) {
+      for (let i = 0; i < 2000 && this.replay && !this.ending; i++) {
+        if (++this.replay.ticks > 1000000) {
+          console.error(`replay mismatch turn ${this.actions.length}: simulation did not finish`);
+          this.replay = null; this.inputSource = this.liveInput; break;
+        }
+        this.fixedUpdate(0);
+      }
+      this.renderFrame(_time, delta);
+      return;
+    }
     if (!this.ending) {
       this.frameAccumulator += Math.min(delta, 100);
       while (this.frameAccumulator >= 1000 / 60) {
         this.frameAccumulator -= 1000 / 60;
-        this.fixedUpdate(_time, 1000 / 60);
+        this.fixedUpdate(_time);
         if (this.ending) break;
       }
     }
     this.renderFrame(_time, delta);
   }
 
-  private fixedUpdate(_time: number, delta: number): void {
-    const elapsed = Math.min(delta, 100);
+  private fixedUpdate(_time: number): void {
+    const elapsed = Math.floor((this.simTicks + 1) * 1000 / 60) - Math.floor(this.simTicks * 1000 / 60);
+    this.simTicks++;
     if (this.ending) return;
     if (this.hitStop > 0) { this.hitStop -= elapsed; return; }
     this.flow.advance(elapsed);
@@ -219,8 +243,11 @@ export class Game extends Phaser.Scene {
     if (!active) return;
     if (this.flow.turnMs >= this.match.turnTimeSec * 1000 || active.hp <= 0) this.charging = false;
     const sampled = this.inputSource.read();
+    if (!this.replay && this.cancelCharge) sampled.cancelCharge = true;
+    this.cancelCharge = false;
+    if (sampled.cancelCharge) { this.charging = false; this.fireHeld = true; }
     active.aimAngle = Phaser.Math.Clamp(active.aimAngle + sampled.aim * elapsed * 0.002, -Math.PI / 2, Math.PI / 2);
-    const fire = sampled.fire;
+    const fire = sampled.charge;
     if (active.hp > 0 && fire && !this.fireHeld && this.flow.shotMs < 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && this.projectiles.bodies.length === 0) {
       this.charging = true;
       this.chargeMs = 0;
@@ -240,9 +267,9 @@ export class Game extends Phaser.Scene {
     const canMove = active.hp > 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && (this.flow.shotMs < 0 || this.flow.shotMs < 3000);
     const direction = canMove ? sampled.walk : 0;
     const jump = canMove && sampled.jump;
-    const input: InputState = { walk: direction, jump, aim: sampled.aim, charge: fire };
+    const input: InputState = { ...sampled };
     const previousInput = this.action.moves.at(-1)?.input;
-    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.charge !== input.charge) this.action.moves.push({ tick: this.tick, input });
+    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.charge !== input.charge || previousInput.cancelCharge !== input.cancelCharge) this.action.moves.push({ tick: this.tick, input });
     this.tick++;
     if (jump && !this.jumpHeld && active.grounded) {
       sfx.play('jump');
@@ -255,9 +282,8 @@ export class Game extends Phaser.Scene {
     this.jumpHeld = jump;
     if (direction && active.grounded && _time > this.footstepAt) { sfx.play('footstep'); this.footstepAt = _time + 250; }
 
-    this.accumulator += Math.min(delta / 1000, 0.1);
     this.walkDirection = direction;
-    while (this.accumulator >= STEP) {
+    for (let substep = 0; substep < 2; substep++) {
       for (const actor of this.actors) {
         if (actor.hp <= 0) continue;
         const wasGrounded = actor.grounded;
@@ -268,8 +294,16 @@ export class Game extends Phaser.Scene {
         }
         if (Math.abs(actor.position.x - CENTER.x) > WORLD_HALF || Math.abs(actor.position.y - CENTER.y) > WORLD_HALF) this.kill(actor);
       }
-      this.projectiles.step(STEP);
-      this.accumulator -= STEP;
+      this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2));
+    }
+    const quantize = (value: number): number => Math.round(value * 256) / 256;
+    for (const actor of this.actors) {
+      actor.position.set(quantize(actor.position.x), quantize(actor.position.y));
+      actor.velocity.set(quantize(actor.velocity.x), quantize(actor.velocity.y));
+    }
+    for (const body of this.projectiles.bodies) {
+      body.pos.x = quantize(body.pos.x); body.pos.y = quantize(body.pos.y);
+      body.vel.x = quantize(body.vel.x); body.vel.y = quantize(body.vel.y);
     }
     const event = this.flow.evaluate(active, this.projectiles.bodies.length, elapsed);
     if (!event) return;
@@ -283,12 +317,28 @@ export class Game extends Phaser.Scene {
 
   private startAction(): void {
     this.tick = 0;
-    this.action = { turn: this.actions.length, insectId: this.turns.active, moves: [], fire: null, hash: '' };
+    this.action = { turn: this.actions.length, seq: this.actions.length, insectId: this.turns.active, weaponId: this.weapon.id, moves: [], fire: null, hash: '' };
+    if (this.replay) this.inputSource = new ReplayInputSource(this.replay.actions[this.actions.length], () => this.tick);
   }
 
   private finishAction(): void {
-    this.action.hash = stateHash(this.actors, this.terrain.carves);
+    this.action.hash = stateHash({
+      actors: this.actors.map(({ id, position, velocity, hp }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp })),
+      carves: this.terrain.carves, activeInsectId: this.turns.active, startingTeam: (this.round - 1) % 2,
+      turn: this.action.turn, weaponId: this.weapon.id, reserved: { statuses: [], worldObjects: [], ammo: [] },
+    });
     this.actions.push(this.action);
+    if (this.replay) {
+      const expected = this.replay.actions[this.action.turn];
+      if (expected.hash !== this.action.hash || expected.insectId !== this.action.insectId || JSON.stringify(expected.fire) !== JSON.stringify(this.action.fire)) {
+        console.error(`replay mismatch turn ${this.action.turn}: hash ${expected.hash} / ${this.action.hash}, insect ${expected.insectId} / ${this.action.insectId}`);
+        this.replay.failed = true;
+        this.replay = null; this.inputSource = this.liveInput;
+      } else if (this.actions.length === this.replay.actions.length) {
+        console.log('replay OK');
+        this.replay = null; this.inputSource = this.liveInput;
+      }
+    }
   }
 
   private totals(): number[] { return this.match.teams.map((_team, i) => this.actors.filter((actor) => actor.team === i).reduce((sum, actor) => sum + Math.max(0, actor.hp), 0)); }
@@ -298,6 +348,10 @@ export class Game extends Phaser.Scene {
     sfx.play('round');
     const round = this.flow.round;
     const outcome = this.flow.completeRound(winner);
+    if (this.replay && outcome.type === 'round') {
+      this.scene.restart({ match: this.match, scores: this.flow.scores, round: this.flow.round, matchMs: this.flow.matchMs, actions: this.actions, replay: this.replay });
+      return;
+    }
     this.pendingRoundBanner = { title: Hud.roundTitle(round, winner, this.match.teams), outcome };
   }
 

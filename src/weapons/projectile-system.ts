@@ -25,14 +25,14 @@ export class ProjectileSystem {
     this.projectiles.push({ body, weapon });
   }
 
-  step(dt: number): void {
+  step(dt: number, elapsedMs: number): void {
     for (const { body, weapon } of this.projectiles) {
       if (!body.alive) continue;
       const def = weapon.projectile;
       const previous = { ...body.pos };
       integrate(body.pos, body.vel, this.context.gravityAt(body.pos), dt);
       def.behaviour.onStep(body, { ...this.context, dt });
-      body.ageMs += dt * 1000;
+      body.ageMs += elapsedMs;
       body.armed = body.ageMs >= def.armAfterMs;
       const distance = Math.hypot(body.pos.x - previous.x, body.pos.y - previous.y);
       const samples = Math.max(1, Math.ceil(distance / Math.max(1, body.radius / 2)));
