@@ -35,6 +35,16 @@ export class Options extends MenuScene {
     this.button(1210, 540, 380, 65, `${t('sfx')}: ${state.settings.sfxVolume}%`, () => { state.settings.sfxVolume = (state.settings.sfxVolume + 10) % 110; this.refresh(); });
     this.button(960, 635, 500, 65, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => { state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.refresh(); });
     this.button(960, 720, 500, 65, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => { state.settings.showHints = !state.settings.showHints; this.refresh(); });
+    const qualityLabel = state.settings.quality === 'auto' ? 'qualityAuto' : state.settings.quality === 'high' ? 'qualityHigh' : 'qualityLow';
+    this.button(710, 805, 380, 65, `${t('quality')}: ${t(qualityLabel)}`, () => {
+      const choices = ['auto', 'high', 'low'] as const;
+      state.settings.quality = choices[(choices.indexOf(state.settings.quality) + 1) % choices.length];
+      this.refresh();
+    });
+    this.button(1210, 805, 380, 65, `${t('insects')}: ${t(state.settings.insectStyle === 'gang' ? 'gang' : 'classics')}`, () => {
+      state.settings.insectStyle = state.settings.insectStyle === 'gang' ? 'classic' : 'gang';
+      this.refresh();
+    });
     this.button(960, 900, 300, 80, t('accept'), () => this.back());
   }
   private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }

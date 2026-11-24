@@ -1464,7 +1464,7 @@ export class Game extends Phaser.Scene {
     const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     for (const actor of this.actors) {
       if (actor.hp <= 0 && actor.deadAt === null) continue;
-      drawInsectView(actor, this.match.teams[actor.team], actor === active && actor.hp > 0, actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0, this.charging && actor.hp > 0, time);
+      drawInsectView(actor, this.match.teams[actor.team], actor === active && actor.hp > 0, actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0, this.charging && actor.hp > 0, time, this.walkDirection);
     }
     this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);

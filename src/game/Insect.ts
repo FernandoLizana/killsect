@@ -1,7 +1,10 @@
 import Phaser from 'phaser';
-import type { Species } from '../config/matchConfig';
+import { state, type Species } from '../config/matchConfig';
+import { hasGang } from '../assets/gangSprites';
 import { getSpeciesDef } from './species';
 import type { AccessoryId, TombstoneId } from '../profile/playerProfile';
+
+const GANG_SCALE = 1.4;
 
 export interface InsectActor {
   id: string;
@@ -19,6 +22,9 @@ export interface InsectActor {
   insect: Phaser.GameObjects.Container;
   body: Phaser.GameObjects.Graphics;
   flash: Phaser.GameObjects.Graphics;
+  gangSprite?: Phaser.GameObjects.Sprite;
+  emissive?: Phaser.GameObjects.Sprite;
+  gangFacing: 1 | -1;
   marker: Phaser.GameObjects.Graphics;
   label: Phaser.GameObjects.Text;
   labelText: string;
@@ -225,6 +231,26 @@ export function createInsect(scene: Phaser.Scene, options: {
   const insect = scene.add.container(options.position.x, options.position.y, [body, flash]);
   body.setPosition(0, 25);
   flash.setPosition(0, 25);
+  let gangSprite: Phaser.GameObjects.Sprite | undefined;
+  let emissive: Phaser.GameObjects.Sprite | undefined;
+  if (state.settings.insectStyle === 'gang' && hasGang(scene, options.species)) {
+    const frame = `${options.species}_idle_0`;
+    gangSprite = scene.add.sprite(0, 25, `hd2d2-${options.species}`, frame)
+      .setOrigin(0.5, 63 / 64).setPosition(Math.round(0), Math.round(25)).setScale(GANG_SCALE);
+    body.setVisible(false);
+    flash.setVisible(false);
+    insect.add(gangSprite);
+    const emissiveKey = `hd2d2-${options.species}-e`;
+    if (scene.textures.exists(emissiveKey)) {
+      emissive = scene.add.sprite(0, 25, emissiveKey, frame)
+        .setOrigin(0.5, 63 / 64).setPosition(Math.round(0), Math.round(25)).setScale(GANG_SCALE)
+        .setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.9).setVisible(false);
+      insect.add(emissive);
+      gangSprite.on(Phaser.Animations.Events.ANIMATION_UPDATE, (_animation, animationFrame) => {
+        emissive?.setFrame(animationFrame.textureFrame);
+      });
+    }
+  }
   const marker = scene.add.graphics().fillStyle(options.color).fillTriangle(-7, 0, 7, 0, 0, -12).setVisible(false);
   const label = scene.add.text(options.position.x, options.position.y, '', {
     fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', backgroundColor: '#18212c',
@@ -232,12 +258,12 @@ export function createInsect(scene: Phaser.Scene, options: {
   return {
     id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,
     position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true, planetIndex: options.planetIndex ?? 0,
-    localUp: options.localUp, insect, body, flash, marker, label, labelText: '', labelColor: '',
+    localUp: options.localUp, insect, body, flash, gangSprite, emissive, gangFacing: 1, marker, label, labelText: '', labelColor: '',
     landedAt: -1000, tookOffAt: -1000, deadAt: null,
   };
 }
 
-export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number): void {
+export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0): void {
   const deathProgress = actor.deadAt === null ? 0 : Phaser.Math.Clamp((time - actor.deadAt) / 520, 0, 1);
   if (deathProgress >= 1) {
     actor.insect.destroy();
@@ -247,29 +273,38 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   const blinkOffset = Number(actor.id) * 317;
   const blink = (time + blinkOffset) % 4300 < 115;
   const idle = actor.deadAt === null && actor.grounded && !walking ? Math.sin(time * 0.004 + getSpeciesDef(team.species).id.length) : 0;
-  drawSpecies(actor.body, team.species, team.color, team.color, actor.accessory, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink, idle);
-  actor.body.y = 25 + (walking ? Math.sin(time * 0.02) * 2 : 0);
-  actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : idle * 0.025;
-  let scaleX = 1;
-  let scaleY = 1;
-  if (actor.deadAt === null && actor.grounded && !walking) {
-    const breath = Math.sin(time * 0.0022) * 0.035;
-    scaleX += breath;
-    scaleY -= breath * 0.65;
+  if (actor.gangSprite) {
+    if (active && charging) actor.gangFacing = Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
+    else if (walking) {
+      const direction = walkDirection || actor.velocity.x * -actor.localUp.y + actor.velocity.y * actor.localUp.x;
+      if (direction !== 0) actor.gangFacing = direction > 0 ? 1 : -1;
+    } else if (active) actor.gangFacing = Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
+    actor.gangSprite.setFlipX(actor.gangFacing < 0);
+  } else {
+    drawSpecies(actor.body, team.species, team.color, team.color, actor.accessory, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink, idle);
+    actor.body.y = 25 + (walking ? Math.sin(time * 0.02) * 2 : 0);
+    actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : idle * 0.025;
+    let scaleX = 1;
+    let scaleY = 1;
+    if (actor.deadAt === null && actor.grounded && !walking) {
+      const breath = Math.sin(time * 0.0022) * 0.035;
+      scaleX += breath;
+      scaleY -= breath * 0.65;
+    }
+    if (actor.deadAt === null && time - actor.landedAt < 180) {
+      const recover = Phaser.Math.Clamp((time - actor.landedAt) / 180, 0, 1);
+      const squash = 1 - recover;
+      scaleX += 0.13 * squash;
+      scaleY -= 0.22 * squash;
+    } else if (actor.deadAt === null && time - actor.tookOffAt < 150) {
+      const recover = Phaser.Math.Clamp((time - actor.tookOffAt) / 150, 0, 1);
+      const stretch = 1 - recover;
+      scaleX -= 0.08 * stretch;
+      scaleY += 0.14 * stretch;
+    }
+    actor.body.setScale(scaleX, scaleY);
+    actor.flash.setPosition(actor.body.x, actor.body.y).setRotation(actor.body.rotation).setScale(scaleX, scaleY);
   }
-  if (actor.deadAt === null && time - actor.landedAt < 180) {
-    const recover = Phaser.Math.Clamp((time - actor.landedAt) / 180, 0, 1);
-    const squash = 1 - recover;
-    scaleX += 0.13 * squash;
-    scaleY -= 0.22 * squash;
-  } else if (actor.deadAt === null && time - actor.tookOffAt < 150) {
-    const recover = Phaser.Math.Clamp((time - actor.tookOffAt) / 150, 0, 1);
-    const stretch = 1 - recover;
-    scaleX -= 0.08 * stretch;
-    scaleY += 0.14 * stretch;
-  }
-  actor.body.setScale(scaleX, scaleY);
-  actor.flash.setPosition(actor.body.x, actor.body.y).setRotation(actor.body.rotation).setScale(scaleX, scaleY);
   const rotation = Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2;
   const tumble = actor.deadAt === null ? 0 : (Number(actor.id) % 2 ? -1 : 1) * deathProgress * Math.PI * 2;
   actor.insect.setPosition(actor.position.x + actor.localUp.x * 25, actor.position.y + actor.localUp.y * 25)

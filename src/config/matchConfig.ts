@@ -1,3 +1,4 @@
+import Phaser from 'phaser';
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
 import { applySchemeToMatch, loadScheme, sanitizeScheme, type SchemeDef } from './scheme';
 import { getLevelDef, isLevelId } from '../levels/registry';
@@ -16,14 +17,19 @@ export interface MatchConfig {
   wind?: 'off' | 'soft' | 'strong';
   scheme: SchemeDef;
 }
-export interface Settings { volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean }
+export interface Settings {
+  volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean;
+  quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic';
+}
 
 export const defaultMatch: MatchConfig = {
   planetSeed: 173, planetPreset: 'medium', levelId: 'medium', playlist: false,
   teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
   hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft', scheme: loadScheme(),
 };
-export const defaultSettings: Settings = { volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true };
+export const defaultSettings: Settings = {
+  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang',
+};
 
 function read(key: string): unknown {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
@@ -45,7 +51,14 @@ export function loadSettings(): Settings {
     sfxVolume: typeof data.sfxVolume === 'number' && Number.isFinite(data.sfxVolume) ? Math.max(0, Math.min(100, data.sfxVolume)) : defaultSettings.sfxVolume,
     language: choice(data.language, ['es', 'en'] as const, defaultSettings.language),
     showHints: typeof data.showHints === 'boolean' ? data.showHints : defaultSettings.showHints,
+    quality: choice(data.quality, ['auto', 'high', 'low'] as const, defaultSettings.quality),
+    insectStyle: choice(data.insectStyle, ['gang', 'classic'] as const, defaultSettings.insectStyle),
   };
+}
+export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {
+  if (game.renderer.type !== Phaser.WEBGL || state.settings.quality === 'low') return 'low';
+  if (state.settings.quality === 'high') return 'high';
+  return typeof navigator === 'undefined' || typeof navigator.hardwareConcurrency !== 'number' || navigator.hardwareConcurrency >= 4 ? 'high' : 'low';
 }
 export function loadMatch(scheme = loadScheme()): MatchConfig {
   const data = record(read('killsect.match'));
