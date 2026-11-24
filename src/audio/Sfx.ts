@@ -33,22 +33,32 @@ class AudioEngine {
     const patterns = { menu: [220, 277, 330, 277, 247, 294, 370, 294], game: [110, 165, 196, 165, 123, 185, 220, 185] };
     const index = this.beat++ % 8; const mix = Math.min(1, (performance.now() - this.transition) / 1000);
     const volume = 0.035 * state.settings.volume / 100 * state.settings.musicVolume / 100;
-    this.tone(patterns[this.music][index], 0.3, volume * mix, 'sine');
-    if (mix < 1) this.tone(patterns[this.previous][index], 0.3, volume * (1 - mix), 'sine');
+    const playVoices = (pattern: number[], level: number): void => {
+      const note = pattern[index];
+      this.tone(note / 2, 0.48, level * 0.45, 'triangle');
+      this.tone(note, 0.28, level * 0.55, 'sine');
+      this.tone(note * 1.5, 0.65, level * 0.22, 'sine');
+    };
+    playVoices(patterns[this.music], volume * mix);
+    if (mix < 1) playVoices(patterns[this.previous], volume * (1 - mix));
   }
-  play(sound: Sound): void {
+  play(sound: Sound, size = 48): void {
     const sounds: Record<Sound, [number, number, number, OscillatorType]> = {
       fire: [450, 110, 0.2, 'sawtooth'], explosion: [120, 35, 0.45, 'sawtooth'], hit: [420, 160, 0.1, 'square'], death: [320, 70, 0.22, 'sine'],
       footstep: [140, 90, 0.04, 'triangle'], jump: [180, 420, 0.15, 'sine'], hover: [500, 600, 0.05, 'sine'], click: [600, 300, 0.08, 'triangle'],
       turn: [350, 600, 0.2, 'sine'], round: [300, 750, 0.35, 'triangle'], win: [440, 880, 0.6, 'sine'],
     };
     const [start, end, duration, type] = sounds[sound];
-    this.tone(start, duration, 0.09 * state.settings.volume / 100 * state.settings.sfxVolume / 100, type, end);
+    const sfxVolume = state.settings.volume / 100 * state.settings.sfxVolume / 100;
+    const sizeScale = Math.min(1.8, Math.max(0.65, size / 48));
+    if (sound === 'explosion') this.tone(88 * sizeScale, 0.32, 0.14 * sfxVolume * sizeScale, 'sine', 28 * sizeScale);
+    else this.tone(start, duration, 0.09 * sfxVolume, type, end);
     if (sound === 'explosion' && this.context) {
       const ctx = this.context; const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.3), ctx.sampleRate);
       const samples = buffer.getChannelData(0); for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length);
       const source = ctx.createBufferSource(); const gain = ctx.createGain(); source.buffer = buffer;
-      gain.gain.value = 0.12 * state.settings.volume / 100 * state.settings.sfxVolume / 100;
+      source.playbackRate.value = sizeScale;
+      gain.gain.value = 0.12 * sfxVolume * sizeScale;
       source.connect(gain); gain.connect(ctx.destination); source.start(); source.onended = () => { source.disconnect(); gain.disconnect(); };
     }
   }

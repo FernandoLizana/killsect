@@ -8,11 +8,13 @@ export abstract class MenuScene extends Phaser.Scene {
   private selected = 0;
   protected abstract render(): void;
   protected abstract back(): void;
+  protected initialSelection(): number { return 0; }
   create(): void {
     if (this.scene.key !== 'Pause' && this.scene.key !== 'Options') sfx.setMusic('menu');
     this.items = []; this.selected = 0;
     this.layer = this.add.container();
     this.render();
+    if (this.items.length) this.select(Math.min(this.initialSelection(), this.items.length - 1));
     const keyboard = this.input.keyboard!;
     const handleKey = (event: KeyboardEvent): void => {
       if (event.repeat) return;
