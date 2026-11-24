@@ -1,5 +1,5 @@
-import { body, handler, method, text, HttpError, type Request, type Response } from './_lib/http';
-import { create, join, publicRooms } from './_lib/rooms';
+import { body, handler, method, text, HttpError, type Request, type Response } from './_lib/http.js';
+import { create, join, publicRooms } from './_lib/rooms.js';
 
 export default async function quick(req: Request, res: Response): Promise<void> {
   await handler(req, res, async (redis) => {

@@ -1,4 +1,4 @@
-import { fail, handler, method, query, type Request, type Response } from './_lib/http';
+import { fail, handler, method, query, type Request, type Response } from './_lib/http.js';
 
 export default async function leaderboard(req: Request, res: Response): Promise<void> {
   await handler(req, res, async (redis) => {

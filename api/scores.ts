@@ -1,4 +1,4 @@
-import { body, fail, handler, method, optionalText, text, type Request, type Response } from './_lib/http';
+import { body, fail, handler, method, optionalText, text, type Request, type Response } from './_lib/http.js';
 
 function amount(value: unknown, name: string): number {
   if (value === undefined) return 0;

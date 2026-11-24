@@ -1,5 +1,5 @@
-import { handler, method, query, type Request, type Response } from '../../_lib/http';
-import { load, locked, roomCode, save } from '../../_lib/rooms';
+import { handler, method, query, type Request, type Response } from '../../_lib/http.js';
+import { load, locked, roomCode, save } from '../../_lib/rooms.js';
 
 export default async function room(req: Request, res: Response): Promise<void> {
   await handler(req, res, async (redis) => {

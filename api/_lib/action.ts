@@ -1,5 +1,5 @@
 import type { TurnAction } from '../../src/game/TurnAction';
-import { fail, object, text } from './http';
+import { fail, object, text } from './http.js';
 
 function integer(value: unknown): boolean { return Number.isSafeInteger(value) && (value as number) >= 0; }
 function number(value: unknown): boolean { return typeof value === 'number' && Number.isFinite(value); }

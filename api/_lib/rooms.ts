@@ -1,5 +1,5 @@
 import type { Redis } from '@upstash/redis';
-import { fail, optionalText, text } from './http';
+import { fail, optionalText, text } from './http.js';
 
 export type RoomVisibility = 'public' | 'private';
 export type RoomStatus = 'waiting' | 'in_match' | 'finished';

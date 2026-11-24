@@ -1,6 +1,6 @@
-import { action } from '../../_lib/action';
-import { body, fail, handler, method, optionalText, query, text, type Request, type Response } from '../../_lib/http';
-import { authenticate, host, join, load, locked, maxPlayers, roomCode, save, waiting } from '../../_lib/rooms';
+import { action } from '../../_lib/action.js';
+import { body, fail, handler, method, optionalText, query, text, type Request, type Response } from '../../_lib/http.js';
+import { authenticate, host, join, load, locked, maxPlayers, roomCode, save, waiting } from '../../_lib/rooms.js';
 import type { TurnAction } from '../../../src/game/TurnAction';
 
 export default async function operation(req: Request, res: Response): Promise<void> {

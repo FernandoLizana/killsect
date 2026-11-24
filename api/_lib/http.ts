@@ -46,8 +46,8 @@ export async function handler(req: Request, res: Response, run: (redis: Redis) =
       const protocol = req.headers['x-forwarded-proto'] ?? 'https';
       if (parsed.host !== host || parsed.protocol !== `${protocol}:`) return fail(403, 'Cross-origin requests are not allowed');
     }
-    const url = process.env.UPSTASH_REDIS_REST_URL;
-    const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+    const url = process.env.UPSTASH_REDIS_REST_URL ?? process.env.KV_REST_API_URL;
+    const token = process.env.UPSTASH_REDIS_REST_TOKEN ?? process.env.KV_REST_API_TOKEN;
     if (!url || !token) return fail(503, 'Redis is not configured');
     const redis = new Redis({ url, token });
     const forwarded = req.headers['x-forwarded-for'];
