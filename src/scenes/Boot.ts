@@ -71,6 +71,7 @@ async function preloadHd2d2(scene: Phaser.Scene): Promise<void> {
   files.push(['hd2d2-common-glow', '/assets/hd2d2/scenes/common/glow.png']);
   files.push(['hd2d2-common-fog', '/assets/hd2d2/scenes/common/fog.png']);
   files.push(['hd2d2-common-godray', '/assets/hd2d2/scenes/common/godray.png']);
+  files.push(['hd2d2-common-heat-noise', '/assets/hd2d2/scenes/common/heat_noise.png']);
   const sheets = new Map<string, { frameWidth: number; frameHeight: number; endFrame: number }>();
   for (const id of hd2d2Scenes) {
     for (const sheet of backdropAssets[id].sheets) {

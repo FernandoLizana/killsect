@@ -11,17 +11,18 @@ type FlashEvent = { id: number; kind: 'explosion' | 'muzzle'; x: number; y: numb
 const priority: Record<LightKind, number> = { explosion: 4, muzzle: 3, projectile: 2, flame: 2, glow: 1 };
 
 export class LightRig {
-  readonly high: boolean;
+  high: boolean;
   private readonly staticLights: Phaser.GameObjects.Light[] = [];
   private readonly lightPool: Phaser.GameObjects.Light[] = [];
   private readonly glowPool: Phaser.GameObjects.Image[] = [];
+  private readonly litObjects = new Set<Phaser.GameObjects.Image | Phaser.GameObjects.Sprite>();
   private readonly events: FlashEvent[] = [];
   private readonly sceneId: ReturnType<typeof sceneForLevel>;
   private nextEventId = 0;
 
   constructor(
     private readonly scene: Phaser.Scene,
-    worldLayer: Phaser.GameObjects.Layer,
+    private readonly worldLayer: Phaser.GameObjects.Layer,
     level: LevelDef,
     planets: readonly { center: Vec2; gravityRadius: number }[],
     center: Vec2,
@@ -47,17 +48,37 @@ export class LightRig {
       }
     } else {
       scene.lights.disable();
-      if (!scene.textures.exists('hd2d2-common-glow')) return;
-      for (let index = 0; index < 12; index++) {
-        const glow = scene.add.image(0, 0, 'hd2d2-common-glow').setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
-        worldLayer.add(glow);
-        this.glowPool.push(glow);
-      }
+      this.createGlowPool();
+    }
+  }
+
+  setQuality(high: boolean): void {
+    if (this.high === high) return;
+    this.high = high;
+    if (high) return;
+    for (const object of this.litObjects) if (object.active) object.resetPipeline();
+    this.litObjects.clear();
+    for (const light of [...this.staticLights, ...this.lightPool]) this.scene.lights.removeLight(light);
+    this.staticLights.length = 0;
+    this.lightPool.length = 0;
+    this.scene.lights.disable();
+    this.createGlowPool();
+  }
+
+  private createGlowPool(): void {
+    if (!this.scene.textures.exists('hd2d2-common-glow') || this.glowPool.length > 0) return;
+    for (let index = 0; index < 12; index++) {
+      const glow = this.scene.add.image(0, 0, 'hd2d2-common-glow').setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
+      this.worldLayer.add(glow);
+      this.glowPool.push(glow);
     }
   }
 
   apply(object: Phaser.GameObjects.Image | Phaser.GameObjects.Sprite | undefined): void {
-    if (this.high && object?.active) object.setPipeline('Light2D');
+    if (this.high && object?.active) {
+      object.setPipeline('Light2D');
+      this.litObjects.add(object);
+    }
   }
 
   flash(kind: 'explosion' | 'muzzle', pos: Vec2, radius = 0): void {
@@ -137,6 +158,7 @@ export class LightRig {
   destroy(): void {
     for (const light of [...this.staticLights, ...this.lightPool]) this.scene.lights.removeLight(light);
     for (const glow of this.glowPool) glow.destroy();
+    this.litObjects.clear();
     this.events.length = 0;
   }
 }

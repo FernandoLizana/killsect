@@ -19,7 +19,7 @@ export interface MatchConfig {
 }
 export interface Settings {
   volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean;
-  quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic';
+  quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic'; reducedMotion: boolean;
 }
 
 export const defaultMatch: MatchConfig = {
@@ -27,8 +27,12 @@ export const defaultMatch: MatchConfig = {
   teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
   hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft', scheme: loadScheme(),
 };
+function prefersReducedMotion(): boolean {
+  try { return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  catch { return false; }
+}
 export const defaultSettings: Settings = {
-  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang',
+  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(),
 };
 
 function read(key: string): unknown {
@@ -53,6 +57,7 @@ export function loadSettings(): Settings {
     showHints: typeof data.showHints === 'boolean' ? data.showHints : defaultSettings.showHints,
     quality: choice(data.quality, ['auto', 'high', 'low'] as const, defaultSettings.quality),
     insectStyle: choice(data.insectStyle, ['gang', 'classic'] as const, defaultSettings.insectStyle),
+    reducedMotion: typeof data.reducedMotion === 'boolean' ? data.reducedMotion : defaultSettings.reducedMotion,
   };
 }
 export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {

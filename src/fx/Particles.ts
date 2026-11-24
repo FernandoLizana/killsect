@@ -9,12 +9,16 @@ export class Particles {
   private readonly pool: Particle[] = [];
   private muzzleFlash: { x: number; y: number; life: number } | null = null;
   private blastFlash: { x: number; y: number; radius: number; life: number } | null = null;
+  private performanceScale = 1;
+
+  setPerformanceLow(): void { this.performanceScale = 0.5; }
 
   impact(pos: Vec2, radius: number): void { this.blastFlash = { x: pos.x, y: pos.y, radius, life: 180 }; }
 
   emit(pos: Vec2, count: number, speed: number, effect: Effect, palette: readonly number[]): void {
     if (effect === 'muzzle') this.muzzleFlash = { x: pos.x, y: pos.y, life: 65 };
-    for (let i = 0; i < count; i++) {
+    const scaledCount = Math.ceil(count * this.performanceScale);
+    for (let i = 0; i < scaledCount; i++) {
       let particle = this.pool.find((item) => item.life <= 0);
       if (!particle && this.pool.length < 160) {
         particle = { x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 0, color: 0, size: 0, kind: 'spark' };
@@ -22,7 +26,7 @@ export class Particles {
       }
       if (!particle) break;
       const angle = Math.random() * Math.PI * 2;
-      const kind = effect === 'dust' ? 'dust' : effect === 'muzzle' || i < count * 0.45 ? 'spark' : i < count * 0.75 ? 'smoke' : 'debris';
+      const kind = effect === 'dust' ? 'dust' : effect === 'muzzle' || i < scaledCount * 0.45 ? 'spark' : i < scaledCount * 0.75 ? 'smoke' : 'debris';
       const velocity = speed * (kind === 'smoke' ? 0.08 + Math.random() * 0.12 : effect === 'dust' ? 0.12 + Math.random() * 0.25 : 0.3 + Math.random() * 0.7);
       const color = kind === 'spark' ? (effect === 'muzzle' ? 0xfff6bd : 0xffc66b) :
         kind === 'smoke' || kind === 'dust' ? 0x85898a : (palette[0] << 16) | (palette[1] << 8) | palette[2];
@@ -52,9 +56,11 @@ export class Particles {
         graphics.fillStyle(0xffad48, alpha * 0.2).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * progress);
       } else this.blastFlash = null;
     }
-    for (const particle of this.pool) {
+    for (let index = 0; index < this.pool.length; index++) {
+      const particle = this.pool[index]!;
       if (particle.life <= 0) continue;
       particle.life -= delta;
+      if (this.performanceScale < 1 && index % 2 === 1) continue;
       const gravity = gravityAt(particle);
       const gravityScale = particle.kind === 'smoke' ? 0.12 : 1;
       particle.vx += gravity.x * gravityScale * delta / 1000; particle.vy += gravity.y * gravityScale * delta / 1000;

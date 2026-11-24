@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { state, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
+import { effectiveQuality, state, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
 import { applySchemeToMatch, sanitizeScheme } from '../config/scheme';
 import { artKey, type ArtKey } from '../assets/art';
 import { t } from '../i18n';
@@ -26,8 +26,9 @@ import { Particles } from '../fx/Particles';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
 import { Backdrop } from '../fx/Backdrop';
-import { sceneForLevel } from '../fx/hd2d2Scenes';
+import { hd2d2Scenes, sceneForLevel } from '../fx/hd2d2Scenes';
 import { SurfaceProps } from '../fx/SurfaceProps';
+import { PostFx } from '../fx/PostFx';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
 import { hitscan } from '../weapons/hitscan';
@@ -138,6 +139,7 @@ export class Game extends Phaser.Scene {
   private flow!: MatchFlow;
   private hud!: Hud;
   private cameraRig!: CameraRig;
+  private backgroundCamera!: Phaser.Cameras.Scene2D.Camera;
   private particles!: Particles;
   private scores: number[] = [0, 0];
   private matchStats: TeamMatchStats[] = [];
@@ -156,12 +158,17 @@ export class Game extends Phaser.Scene {
   private hitStop = 0;
   private footstepAt = 0;
   private frameAccumulator = 0;
+  private guardianWindowMs = 0;
+  private guardianWindowFrames = 0;
+  private lowFpsMs = 0;
+  private autoQualityDowngraded = false;
   private tick = 0;
   private simTicks = 0;
   private actions: TurnAction[] = [];
   private action!: TurnAction;
   private starLayers: StarLayer[] = [];
   private backdrop!: Backdrop;
+  private postFx!: PostFx;
   private surfaceProps!: SurfaceProps;
   private readonly legacyBackdropObjects: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Image)[] = [];
   private online = false;
@@ -208,7 +215,7 @@ export class Game extends Phaser.Scene {
     super('Game');
   }
 
-  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; playlistOffset?: number; playlistAnchorId?: string; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[] }): void {
+  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; playlistOffset?: number; playlistAnchorId?: string; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[]; performanceLow?: boolean }): void {
     this.onlineGeneration++;
     this.match = structuredClone(data.match ?? state.match);
     this.match.scheme = sanitizeScheme(data.scheme ?? this.match.scheme ?? state.scheme);
@@ -246,6 +253,8 @@ export class Game extends Phaser.Scene {
     this.onlineServerEnded = false;
     this.pendingOnlineTerminal = null;
     this.onlineRecoveryNeedsNextAction = false;
+    this.autoQualityDowngraded = data.performanceLow === true;
+    this.guardianWindowMs = 0; this.guardianWindowFrames = 0; this.lowFpsMs = 0;
     this.replay = data.replay ?? null;
     this.objects = new WorldObjects();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
@@ -413,7 +422,7 @@ export class Game extends Phaser.Scene {
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
     this.particles = new Particles();
-    this.cameraRig = new CameraRig(this.cameras.main, cameraFrame, this.game.renderer.type === Phaser.WEBGL);
+    this.cameraRig = new CameraRig(this.cameras.main, cameraFrame);
     this.projectiles = new ProjectileSystem({
       gravityAt: this.gravityAt,
       solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
@@ -448,12 +457,26 @@ export class Game extends Phaser.Scene {
     const backdropLayer = this.add.layer();
     const foregroundLayer = this.add.layer();
     this.backdrop = new Backdrop(this, sceneForLevel(this.level), backdropLayer, foregroundLayer);
+    this.backdrop.setReducedMotion(state.settings.reducedMotion);
     if (this.backdrop.available) this.legacyBackdropObjects.forEach((object) => object.setVisible(false));
     const backgroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
+    this.backgroundCamera = backgroundCamera;
     backgroundCamera.ignore([this.worldLayer, this.uiLayer, foregroundLayer]);
     const cameras = this.cameras.cameras;
     const backgroundCameraIndex = cameras.indexOf(backgroundCamera);
     if (backgroundCameraIndex > 0) cameras.unshift(...cameras.splice(backgroundCameraIndex, 1));
+    const sceneId = sceneForLevel(this.level);
+    const highQuality = effectiveQuality(this.game) === 'high';
+    this.postFx = new PostFx(this, sceneId, this.cameras.main, backgroundCamera, highQuality);
+    this.postFx.setReducedMotion(state.settings.reducedMotion);
+    this.cameraRig.setReducedMotion(state.settings.reducedMotion);
+    if (!highQuality) this.backdrop.applyLowTint(hd2d2Scenes[sceneId].grade.highlightTint);
+    if (this.autoQualityDowngraded) {
+      this.postFx.setQuality(false);
+      this.backdrop.setQuality(false);
+      this.lightRig.setQuality(false);
+      this.particles.setPerformanceLow();
+    }
     this.cameras.main.ignore([backdropLayer, foregroundLayer]);
     const foregroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
     foregroundCamera.ignore([this.worldLayer, this.uiLayer, backdropLayer]);
@@ -644,6 +667,7 @@ export class Game extends Phaser.Scene {
         this.fixedUpdate(0);
       }
       this.renderFrame(_time, delta);
+      this.updatePerformanceGuardian(delta);
       return;
     }
     if (!this.ending) {
@@ -654,7 +678,36 @@ export class Game extends Phaser.Scene {
         if (this.ending) break;
       }
     }
+    this.updatePerformanceGuardian(delta);
     this.renderFrame(_time, delta);
+  }
+
+  private updatePerformanceGuardian(delta: number): void {
+    if (this.autoQualityDowngraded || state.settings.quality !== 'auto' || effectiveQuality(this.game) !== 'high' || this.ending) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      this.guardianWindowMs = 0; this.guardianWindowFrames = 0; this.lowFpsMs = 0;
+      return;
+    }
+    this.guardianWindowMs += Math.min(delta, 1000);
+    this.guardianWindowFrames++;
+    if (this.guardianWindowMs < 1000) return;
+    const fps = this.guardianWindowFrames * 1000 / this.guardianWindowMs;
+    if (fps < 50) this.lowFpsMs += this.guardianWindowMs;
+    else this.lowFpsMs = 0;
+    this.guardianWindowMs = 0; this.guardianWindowFrames = 0;
+    if (this.lowFpsMs < 4000) return;
+
+    this.autoQualityDowngraded = true;
+    this.postFx.setQuality(false);
+    this.lightRig.setQuality(false);
+    this.backdrop.setQuality(false);
+    this.particles.setPerformanceLow();
+    const toast = this.add.text(WIDTH / 2, 78, t('qualityReduced'), {
+      fontFamily: 'sans-serif', fontSize: '24px', color: '#ffffff', backgroundColor: '#182736',
+      padding: { x: 18, y: 12 }, align: 'center',
+    }).setOrigin(0.5).setDepth(10000);
+    this.uiLayer.add(toast);
+    this.tweens.add({ targets: toast, alpha: 0, delay: 2600, duration: 450, onComplete: () => toast.destroy() });
   }
 
   private drawOnlineControls(): void {
@@ -1528,7 +1581,12 @@ export class Game extends Phaser.Scene {
       .map((body) => ({ id: String(body.id), pos: body.pos }));
     const flame = this.simParticles.pool.find((particle) => particle?.kind === 'fire');
     this.lightRig.update(delta, time, this.projectiles.bodies, glowSources, flame ? [flame] : [], this.surfaceProps.glowSources);
-    this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
+    this.postFx.update(delta);
+    const liveInput = this.liveInput.read();
+    const canBreathe = this.projectiles.bodies.length === 0 && !this.charging && this.walkDirection === 0 && this.touchWalk === 0
+      && liveInput.walk === 0 && liveInput.aim === 0 && !liveInput.charge;
+    const breathingOffset = this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now, delta, canBreathe);
+    this.backgroundCamera.setScroll(breathingOffset.x * 0.3, breathingOffset.y * 0.3);
     if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);
     this.wingLabel.setText(this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '');
@@ -1606,6 +1664,7 @@ export class Game extends Phaser.Scene {
         if (outcome.type === 'match') this.endMatch(outcome.winner, true);
         else this.scene.restart({
           match: this.match, scores: this.flow.scores, round: this.flow.round, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats,
+          performanceLow: this.autoQualityDowngraded,
           ...(this.match.scheme.ammoBetweenRounds === 'accumulate' ? { inventory: this.inventory } : {}),
           ...(this.online ? { online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, playerId: this.onlinePlayerId, startPayload: this.onlineStart, pendingOnlineActions: this.pendingOnlineActions, pendingOnlineSnapshots: this.pendingOnlineSnapshots } : {}),
         });

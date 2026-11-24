@@ -178,6 +178,8 @@ function ambientTint(color: number): number {
 
 export class Backdrop {
   readonly available: boolean;
+  private high: boolean;
+  private reducedMotion = false;
   private readonly layers = new Map<LayerName, Phaser.GameObjects.TileSprite>();
   private front: Phaser.GameObjects.TileSprite | null = null;
   private readonly clouds: Cloud[] = [];
@@ -199,9 +201,10 @@ export class Backdrop {
   ) {
     this.sceneId = sceneId;
     this.available = layerSpecs.every(({ name }) => scene.textures.exists(`hd2d2-${sceneId}-${name}`));
+    this.high = effectiveQuality(scene.game) === 'high';
     if (!this.available) return;
 
-    const high = effectiveQuality(scene.game) === 'high';
+    const high = this.high;
     for (const spec of layerSpecs) {
       const key = `hd2d2-${sceneId}-${spec.name}`;
       const texture = scene.textures.get(key);
@@ -230,6 +233,33 @@ export class Backdrop {
     }
     this.createEmissive(backgroundLayer, sceneId);
     this.createAnimatedLayers(backgroundLayer, sceneId, high);
+  }
+
+  applyLowTint(highlightTint: number): void {
+    if (!this.available) return;
+    const ambient = ambientTint(hd2d2Scenes[this.sceneId].ambient);
+    const tint = (channel: number): number => Math.round(((ambient >> channel) & 0xff) * 0.88 + ((highlightTint >> channel) & 0xff) * 0.12);
+    const color = (tint(16) << 16) | (tint(8) << 8) | tint(0);
+    for (const layer of this.layers.values()) layer.setTint(color);
+  }
+
+  setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced;
+  }
+
+  setQuality(high: boolean): void {
+    if (this.high === high) return;
+    this.high = high;
+    if (high || !this.available) return;
+    for (const layer of this.layers.values()) layer.resetPipeline();
+    this.applyLowTint(hd2d2Scenes[this.sceneId].grade.highlightTint);
+    this.godRays.forEach((ray) => ray.image.setVisible(false));
+    this.fogLayers.forEach((fog, index) => {
+      fog.image.setVisible(index === 0);
+      if (index === 0) fog.image.setAlpha(fogSpecs[this.sceneId].alpha * 0.5);
+    });
+    this.particles.forEach((particle, index) => particle.image.setVisible(index < Math.ceil(this.particles.length / 2)));
+    this.aurora?.setFrame(0);
   }
 
   private createEmissive(backgroundLayer: Phaser.GameObjects.Layer, sceneId: Hd2d2SceneId): void {
@@ -444,16 +474,19 @@ export class Backdrop {
     for (const spec of layerSpecs) {
       const tile = this.layers.get(spec.name);
       if (!tile) continue;
-      tile.tilePositionX = Math.round(camera.scrollX * spec.parallax / spec.scale);
-      tile.tilePositionY = Math.round(camera.scrollY * spec.parallax * 0.15 / spec.scale);
+      const parallax = spec.parallax * (this.reducedMotion ? 0.5 : 1);
+      tile.tilePositionX = Math.round(camera.scrollX * parallax / spec.scale);
+      tile.tilePositionY = Math.round(camera.scrollY * parallax * 0.15 / spec.scale);
     }
     for (let index = 0; index < this.clouds.length; index++) {
       const cloud = this.clouds[index]!;
-      cloud.image.x = this.wrap(cloud.x + cloud.speed * time / 1000 - camera.scrollX * 0.02, WORLD_WIDTH + cloud.width) - cloud.width;
+      const parallax = this.reducedMotion ? 0.01 : 0.02;
+      cloud.image.x = this.wrap(cloud.x + cloud.speed * time / 1000 - camera.scrollX * parallax, WORLD_WIDTH + cloud.width) - cloud.width;
     }
     if (this.grass) this.grass.image.setFrame(Math.floor(time * this.grass.frameRate / 1000) % this.grass.frames);
-    if (this.aurora && this.sceneId === 'frost' && effectiveQuality(this.scene.game) === 'high') {
-      this.aurora.setFrame(Math.floor(time * 6 / 1000) % 8).tilePositionX = Math.round(camera.scrollX * 0.01 / 3);
+    if (this.aurora && this.sceneId === 'frost' && this.high) {
+      const motionScale = this.reducedMotion ? 0.5 : 1;
+      this.aurora.setFrame(Math.floor(time * 6 * motionScale / 1000) % 8).tilePositionX = Math.round(camera.scrollX * 0.01 * motionScale / 3);
     }
     for (const overlay of this.overlays) {
       const position = this.overlayPosition(overlay.spec);
@@ -474,6 +507,7 @@ export class Backdrop {
     }
     const step = Math.min(delta, 100) / 1000;
     for (const particle of this.particles) {
+      if (!particle.image.visible) continue;
       const { spec, image } = particle;
       particle.age += delta;
       if (particle.age >= particle.life) {
@@ -505,7 +539,8 @@ export class Backdrop {
         .setFrame(Math.floor(time * particle.frameRate / 1000 + particle.phase) % particle.frames);
     }
     for (const fog of this.fogLayers) {
-      fog.image.tilePositionX = Math.round(time * fog.band.speed / 1000 - camera.scrollX * fog.band.parallax);
+      const motionScale = this.reducedMotion ? 0.5 : 1;
+      fog.image.tilePositionX = Math.round(time * fog.band.speed * motionScale / 1000 - camera.scrollX * fog.band.parallax * motionScale);
     }
     for (const ray of this.godRays) {
       const phase = time * 0.001 + ray.index;

@@ -45,7 +45,11 @@ export class Options extends MenuScene {
       state.settings.insectStyle = state.settings.insectStyle === 'gang' ? 'classic' : 'gang';
       this.refresh();
     });
-    this.button(960, 900, 300, 80, t('accept'), () => this.back());
+    this.button(960, 890, 500, 65, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => {
+      state.settings.reducedMotion = !state.settings.reducedMotion;
+      this.refresh();
+    });
+    this.button(960, 985, 300, 80, t('accept'), () => this.back());
   }
   private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }
 }
