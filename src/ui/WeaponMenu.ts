@@ -21,13 +21,13 @@ export class WeaponMenu {
       layer.add(slot); this.slots.push(slot);
     });
     [1, 2, 3, 4, 5, 'low', 'high'].forEach((value, i) => {
-      const control = scene.add.text(35 + i * 95, 385, typeof value === 'number' ? `${value}s` : t(value as 'low' | 'high'), { fontSize: '22px', backgroundColor: '#253d55', padding: { x: 10, y: 10 } }).setInteractive({ useHandCursor: true });
+      const control = scene.add.text(35 + i * 95, 800, typeof value === 'number' ? `${value}s` : t(value as 'low' | 'high'), { fontSize: '22px', backgroundColor: '#253d55', padding: { x: 10, y: 10 } }).setInteractive({ useHandCursor: true });
       control.on('pointerover', () => control.setBackgroundColor('#557b99'));
       control.on('pointerout', () => control.setBackgroundColor('#253d55'));
       control.on('pointerdown', () => configure(value as number | 'low' | 'high'));
       layer.add(control); this.controls.push(control);
     });
-    this.confirm = scene.add.text(35, 385, t('accept'), { fontSize: '28px', backgroundColor: '#253d55', padding: { x: 16, y: 12 } }).setInteractive({ useHandCursor: true });
+    this.confirm = scene.add.text(35, 800, t('accept'), { fontSize: '28px', backgroundColor: '#253d55', padding: { x: 16, y: 12 } }).setInteractive({ useHandCursor: true });
     this.confirm.on('pointerover', () => this.confirm.setBackgroundColor('#557b99'));
     this.confirm.on('pointerout', () => this.confirm.setBackgroundColor('#253d55'));
     this.confirm.on('pointerdown', confirm); layer.add(this.confirm);
@@ -46,7 +46,7 @@ export class WeaponMenu {
       control.setVisible(selected.kind === 'thrown' && (i >= 5 || !!selected.fuse?.selectable));
       control.setColor((i < 5 ? (i + 1) * 1000 === fuseMs : (i === 5 ? 'low' : 'high') === bounce) ? '#ffe080' : '#ffffff');
     });
-    this.confirm.setVisible(selected.id === 'skip');
+    this.confirm.setVisible(selected.id === 'skip' || selected.id === 'wings');
   }
   private refresh(): void { this.slots.forEach((slot) => slot.setVisible(this.opened)); }
 }

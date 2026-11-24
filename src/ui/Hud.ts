@@ -8,15 +8,19 @@ const HEIGHT = 1080;
 export class Hud {
   private readonly graphics: Phaser.GameObjects.Graphics;
   private readonly turnLabel: Phaser.GameObjects.Text;
+  private readonly windLabel: Phaser.GameObjects.Text;
 
   constructor(private readonly scene: Phaser.Scene, layer: Phaser.GameObjects.Layer) {
     this.turnLabel = scene.add.text(960, 35, '', { fontFamily: 'sans-serif', fontSize: '30px', color: '#ffffff' }).setOrigin(0.5).setDepth(11);
     layer.add(this.turnLabel);
+    this.windLabel = scene.add.text(960, 82, '', { fontSize: '22px', color: '#ffffff' }).setOrigin(0.5).setDepth(11);
+    layer.add(this.windLabel);
     this.graphics = scene.add.graphics().setDepth(10);
     layer.add(this.graphics);
   }
 
-  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[]): void {
+  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }): void {
+    this.windLabel.setText(`Wind ${Math.round(Math.hypot(wind.x, wind.y))}`).setRotation(Math.atan2(wind.y, wind.x)).setText(`➜ ${Math.round(Math.hypot(wind.x, wind.y))}`);
     const clock = match.matchTimeSec ? Math.max(0, Math.ceil(match.matchTimeSec - matchMs / 1000)) : '∞';
     const turnText = `${match.teams[0].name} ${scores[0]}       ${match.teams[activeTeam].name} · ${Math.max(0, Math.ceil(match.turnTimeSec - turnMs / 1000))}  |  ${clock}       ${scores[1]} ${match.teams[1].name}`;
     if (this.turnLabel.text !== turnText) this.turnLabel.setText(turnText);

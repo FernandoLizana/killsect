@@ -30,14 +30,14 @@ export class ProjectileSystem {
     this.projectiles.push({ body, weapon });
   }
 
-  step(dt: number, elapsedMs: number): void {
+  step(dt: number, elapsedMs: number, wind: Vec2 = { x: 0, y: 0 }): void {
     const children: { owner: string; pos: Vec2; vel: Vec2 }[] = [];
     for (const { body, weapon } of this.projectiles) {
       if (!body.alive) continue;
       const def = weapon.projectile;
       const previous = { ...body.pos };
       const gravity = this.context.gravityAt(body.pos);
-      integrate(body.pos, body.vel, { x: gravity.x * (weapon.gravityFactor ?? 1), y: gravity.y * (weapon.gravityFactor ?? 1) }, dt);
+      integrate(body.pos, body.vel, { x: gravity.x * (weapon.gravityFactor ?? 1) + wind.x * (weapon.windFactor ?? 0), y: gravity.y * (weapon.gravityFactor ?? 1) + wind.y * (weapon.windFactor ?? 0) }, dt);
       def.behaviour.onStep(body, { ...this.context, dt });
       body.ageMs += elapsedMs;
       body.armed = body.ageMs >= def.armAfterMs;

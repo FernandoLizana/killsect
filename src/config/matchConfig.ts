@@ -8,13 +8,14 @@ export interface MatchConfig {
   turnTimeSec: 30 | 45 | 60;
   winsRequired: 1 | 2 | 3;
   matchTimeSec: 90 | 150 | 0;
+  wind?: 'off' | 'soft' | 'strong';
 }
 export interface Settings { volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean }
 
 export const defaultMatch: MatchConfig = {
   planetSeed: 173, planetPreset: 'medium',
   teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
-  hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150,
+  hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft',
 };
 export const defaultSettings: Settings = { volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true };
 
@@ -59,6 +60,7 @@ export function loadMatch(): MatchConfig {
     turnTimeSec: choice(data.turnTimeSec, [30, 45, 60] as const, defaultMatch.turnTimeSec),
     winsRequired: choice(data.winsRequired, [1, 2, 3] as const, defaultMatch.winsRequired),
     matchTimeSec: choice(data.matchTimeSec, [90, 150, 0] as const, defaultMatch.matchTimeSec),
+    wind: choice(data.wind, ['off', 'soft', 'strong'] as const, 'soft'),
   };
 }
 export const state = { settings: loadSettings(), match: loadMatch() };

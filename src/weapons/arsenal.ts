@@ -22,3 +22,10 @@ export const larva: WeaponDef = {
 };
 
 export const skip: WeaponDef = { ...bazooka, id: 'skip', nameKey: 'skip', kind: 'utility', aimMode: 'none' };
+export const spit: WeaponDef = { ...bazooka, id: 'formic_spit', nameKey: 'spit', kind: 'hitscan', aimMode: 'point', shotsPerTurn: 2 };
+export const kick: WeaponDef = { ...bazooka, id: 'hopper_kick', nameKey: 'kick', kind: 'melee', aimMode: 'point', ammo: 2 };
+export const cocoon: WeaponDef = { ...bazooka, id: 'blast_cocoon', nameKey: 'cocoon', kind: 'placed', aimMode: 'point', ammo: 1 };
+export const pit: WeaponDef = { ...bazooka, id: 'antlion_pit', nameKey: 'pit', kind: 'placed', aimMode: 'point', ammo: 2 };
+export const insecticide: WeaponDef = { ...bazooka, id: 'insecticide', nameKey: 'insecticide', kind: 'spray', aimMode: 'point', ammo: 2 };
+export const flamethrower: WeaponDef = { ...bazooka, id: 'flamethrower', nameKey: 'flamethrower', kind: 'spray', aimMode: 'point', ammo: 3, delayTurns: 1 };
+export const wings: WeaponDef = { ...bazooka, id: 'wings', nameKey: 'wings', kind: 'utility', aimMode: 'none', ammo: 2, endsTurn: false };

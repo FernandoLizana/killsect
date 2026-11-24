@@ -1,4 +1,4 @@
-export interface InputState { walk: number; jump: boolean; aim: number; charge: boolean; cancelCharge?: boolean; confirmSkip?: boolean }
+export interface InputState { walk: number; jump: boolean; aim: number; charge: boolean; cancelCharge?: boolean; confirmSkip?: boolean; pointAngle?: number; point?: { x: number; y: number } }
 export interface TurnAction {
   turn: number;
   seq: number;
@@ -7,6 +7,7 @@ export interface TurnAction {
   selects?: { tick: number; weaponId: string }[];
   moves: { tick: number; input: InputState }[];
   fire: { tick: number; angle: number; power: number; params?: Record<string, unknown> } | null;
+  shots?: { tick: number; angle: number; power: number; params?: Record<string, unknown> }[];
   hash: string;
 }
 
@@ -17,7 +18,7 @@ export interface StateSnapshot {
   startingTeam: number;
   turn: number;
   weaponId: string;
-  reserved: { statuses: unknown[]; worldObjects: unknown[]; ammo: unknown[] };
+  reserved: { statuses: unknown; worldObjects: unknown[]; ammo: unknown[]; wind?: unknown; particles?: unknown; [key: string]: unknown };
 }
 
 export function stateHash(snapshot: StateSnapshot): string {
