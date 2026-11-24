@@ -1,8 +1,9 @@
 import type { PlanetPreset } from './config/matchConfig';
 import Phaser from 'phaser';
 
+export const baseRadius = { small: 270, medium: 370, large: 440 } as const;
 export function surfaceRadius(angle: number, seed: number, preset: PlanetPreset): number {
-  const base = { small: 270, medium: 370, large: 440 }[preset];
+  const base = baseRadius[preset];
   return base + 14 * Math.sin(3 * angle + seed) + 8 * Math.sin(7 * angle + seed * 0.7) + 4 * Math.sin(13 * angle + seed * 1.3);
 }
 export function drawPlanet(g: Phaser.GameObjects.Graphics, x: number, y: number, seed: number, preset: PlanetPreset, scale = 1): void {

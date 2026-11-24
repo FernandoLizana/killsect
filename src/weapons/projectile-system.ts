@@ -9,6 +9,7 @@ export class ProjectileSystem {
     private context: Omit<StepContext, 'dt'>,
     private inWorld: (pos: Vec2) => boolean,
     private showBlast: (pos: Vec2, radius: number) => void,
+    private terrain: ImpactContext['terrain'],
   ) {}
 
   get bodies(): ProjectileBody[] { return this.projectiles.map(({ body }) => body); }
@@ -34,7 +35,7 @@ export class ProjectileSystem {
       if (body.armed && this.context.solids.isSolid(body.pos)) {
         const ctx: ImpactContext = {
           position: { ...body.pos }, normal: this.context.solids.normalAt(body.pos), body,
-          terrain: { carve: (pos, r) => { console.debug('terrain.carve', pos, r); this.showBlast(pos, r); } },
+          terrain: { carve: (pos, r) => { this.terrain.carve(pos, r); this.showBlast(pos, r); } },
           actors: { damageInRadius: (pos, r, max) => console.debug('actors.damageInRadius', pos, r, max) },
         };
         if (def.behaviour.onCollide?.(body, ctx) !== true) {

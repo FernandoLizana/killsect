@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { integrate } from '../physics';
 import { state, type MatchConfig } from '../config/matchConfig';
 import { t } from '../i18n';
-import { drawPlanet, surfaceRadius as planetRadius } from '../planet';
+import { baseRadius } from '../planet';
+import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { ProjectileSystem } from '../weapons/projectile-system';
 import { WeaponRegistry } from '../weapons/registry';
 import type { Vec2, WeaponDef } from '../weapons/types';
@@ -19,12 +20,9 @@ function gravityAt(pos: Vec2): Phaser.Math.Vector2 {
   return new Phaser.Math.Vector2(CENTER.x - pos.x, CENTER.y - pos.y).normalize().scale(GRAVITY);
 }
 
-function normalAt(pos: Vec2): Phaser.Math.Vector2 {
-  return new Phaser.Math.Vector2(pos.x - CENTER.x, pos.y - CENTER.y).normalize();
-}
-
 export class Game extends Phaser.Scene {
   private match!: MatchConfig;
+  private terrain!: TerrainBitmap;
   private hint!: Phaser.GameObjects.Text;
   private insect!: Phaser.GameObjects.Container;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -54,8 +52,6 @@ export class Game extends Phaser.Scene {
     this.chargeMs = 0; this.trail = []; this.blasts = [];
   }
 
-  private surfaceRadius(angle: number): number { return planetRadius(angle, this.match.planetSeed, this.match.planetPreset); }
-
   create(): void {
     const graphics = this.add.graphics();
     const random = new Phaser.Math.RandomDataGenerator(['stars']);
@@ -64,7 +60,7 @@ export class Game extends Phaser.Scene {
       graphics.fillCircle(random.between(0, WIDTH), random.between(0, HEIGHT), random.realInRange(1, 2.5));
     }
 
-    drawPlanet(graphics, CENTER.x, CENTER.y, this.match.planetSeed, this.match.planetPreset);
+    this.terrain = new TerrainBitmap(this, CENTER, this.match.planetSeed, this.match.planetPreset);
 
     const body = this.add.graphics();
     body.fillStyle(this.match.teams[0].color);
@@ -74,27 +70,17 @@ export class Game extends Phaser.Scene {
     body.fillCircle(5, -27, 2);
     this.insect = this.add.container(0, 0, [body]);
 
-    const angle = -Math.PI / 2;
-    this.position.set(
-      CENTER.x + Math.cos(angle) * this.surfaceRadius(angle),
-      CENTER.y + Math.sin(angle) * this.surfaceRadius(angle),
-    );
+    this.position.set(CENTER.x, CENTER.y - baseRadius[this.match.planetPreset] - 30);
+    this.position.copy(this.findSurface(this.position, new Phaser.Math.Vector2(0, -1), 0, 60)!);
     this.keys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as Record<string, Phaser.Input.Keyboard.Key>;
     const registry = this.registry.get('weapons') as WeaponRegistry;
     this.weapon = registry.get('bazooka')!;
     this.weaponGraphics = this.add.graphics();
     this.projectiles = new ProjectileSystem({
       gravityAt,
-      solids: {
-        isSolid: (pos) => {
-          const x = pos.x - CENTER.x;
-          const y = pos.y - CENTER.y;
-          return Math.hypot(x, y) <= this.surfaceRadius(Math.atan2(y, x));
-        },
-        normalAt,
-      },
+      solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
     }, (pos) => pos.x >= 0 && pos.x <= WIDTH && pos.y >= 0 && pos.y <= HEIGHT,
-    (pos, radius) => this.blasts.push({ ...pos, radius, life: 300 }));
+    (pos, radius) => this.blasts.push({ ...pos, radius, life: 300 }), this.terrain);
     this.hint = this.add.text(35, 35, t('gameHint'), {
       fontFamily: 'sans-serif',
       fontSize: '28px',
@@ -125,9 +111,9 @@ export class Game extends Phaser.Scene {
     }
     if (this.charging && fire) this.chargeMs = Math.min(this.chargeMs + elapsed, this.weapon.chargeTimeMs);
     if (this.charging && !fire) {
-      const direction = normalAt(this.position).rotate(this.aimAngle);
+      const direction = this.localUp().rotate(this.aimAngle);
       const power = Phaser.Math.Linear(this.weapon.minPower, this.weapon.maxPower, this.chargeMs / this.weapon.chargeTimeMs);
-      const muzzle = this.position.clone().add(normalAt(this.position).scale(30)).add(direction.clone().scale(24));
+      const muzzle = this.position.clone().add(this.localUp().scale(30)).add(direction.clone().scale(24));
       this.projectiles.spawn(this.weapon, 'insect', muzzle, direction.scale(power));
       this.charging = false;
     }
@@ -136,7 +122,7 @@ export class Game extends Phaser.Scene {
       Number(this.keys.A.isDown || this.keys.LEFT.isDown);
     const jump = this.keys.W.isDown || this.keys.SPACE.isDown;
     if (jump && !this.jumpHeld && this.grounded) {
-      const normal = this.position.clone().subtract(CENTER).normalize();
+      const normal = this.localUp();
       this.velocity.copy(normal).scale(JUMP_SPEED);
       this.velocity.add(new Phaser.Math.Vector2(-normal.y, normal.x).scale(direction * WALK_SPEED));
       this.grounded = false;
@@ -154,36 +140,53 @@ export class Game extends Phaser.Scene {
   }
 
   private simulate(direction: number): void {
-    const offset = this.position.clone().subtract(CENTER);
-    const angle = Math.atan2(offset.y, offset.x);
     if (this.grounded) {
-      const nextAngle = angle + (direction * WALK_SPEED * STEP) / this.surfaceRadius(angle);
-      const radius = this.surfaceRadius(nextAngle);
-      this.position.set(CENTER.x + Math.cos(nextAngle) * radius, CENTER.y + Math.sin(nextAngle) * radius);
-      return;
+      const normal = this.localUp();
+      const support = this.findSurface(this.position, normal, 2, 3);
+      if (support) {
+        const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
+        const next = support.clone().add(tangent.clone().scale(direction * WALK_SPEED * STEP));
+        const surface = this.findSurface(next, normal, 8, 8);
+        if (surface) { this.position.copy(surface); return; }
+        this.velocity.copy(tangent).scale(direction * WALK_SPEED);
+      }
+      this.grounded = false;
     }
-
+    const previous = this.position.clone();
     integrate(this.position, this.velocity, gravityAt(this.position), STEP);
-    const nextOffset = this.position.clone().subtract(CENTER);
-    const nextAngle = Math.atan2(nextOffset.y, nextOffset.x);
-    const radius = this.surfaceRadius(nextAngle);
-    if (nextOffset.length() <= radius) {
-      this.position.set(CENTER.x + Math.cos(nextAngle) * radius, CENTER.y + Math.sin(nextAngle) * radius);
-      this.velocity.set(0, 0);
-      this.grounded = true;
+    const movement = this.position.clone().subtract(previous);
+    const steps = Math.max(1, Math.ceil(movement.length() * 2));
+    for (let i = 1; i <= steps; i++) {
+      const sample = previous.clone().add(movement.clone().scale(i / steps));
+      if (this.terrain.isSolid(sample)) {
+        this.position.copy(previous.add(movement.scale((i - 1) / steps)));
+        this.velocity.set(0, 0); this.grounded = true; break;
+      }
     }
   }
 
+  private findSurface(pos: Vec2, up: Phaser.Math.Vector2, above: number, below: number): Phaser.Math.Vector2 | null {
+    for (let distance = above; distance >= -below; distance -= 0.5) {
+      const point = new Phaser.Math.Vector2(pos.x + up.x * distance, pos.y + up.y * distance);
+      if (this.terrain.isSolid(point)) return point.add(up.clone().scale(0.5));
+    }
+    return null;
+  }
+
+  private localUp(): Phaser.Math.Vector2 {
+    return this.grounded ? this.terrain.normalAt(this.position) : this.position.clone().subtract(CENTER).normalize();
+  }
+
   private drawInsect(): void {
-    const angle = Math.atan2(this.position.y - CENTER.y, this.position.x - CENTER.x);
+    const normal = this.localUp();
     this.insect.setPosition(this.position.x, this.position.y);
-    this.insect.setRotation(angle + Math.PI / 2);
+    this.insect.setRotation(Math.atan2(normal.y, normal.x) + Math.PI / 2);
   }
 
   private drawWeapons(delta: number): void {
     const g = this.weaponGraphics;
     g.clear();
-    const normal = normalAt(this.position);
+    const normal = this.localUp();
     const start = this.position.clone().add(normal.clone().scale(30));
     const end = start.clone().add(normal.clone().rotate(this.aimAngle).scale(24));
     g.lineStyle(4, 0xf3dc98);

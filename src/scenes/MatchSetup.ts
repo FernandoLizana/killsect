@@ -1,6 +1,6 @@
 import { saveMatch, state, type PlanetPreset } from '../config/matchConfig';
 import { t } from '../i18n';
-import { drawPlanet } from '../planet';
+import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { MenuScene } from './menu';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
@@ -11,7 +11,7 @@ export class MatchSetup extends MenuScene {
     this.background(); this.text(960, 100, t('setup'), 64, '#72e0cb');
     this.panel(530, 445, 720, 570); this.panel(1390, 445, 720, 570); this.panel(960, 830, 1580, 150);
     this.text(530, 210, t('planet'), 40); this.text(1390, 210, t('teams'), 40);
-    const planet = this.add.graphics(); drawPlanet(planet, 530, 375, state.match.planetSeed, state.match.planetPreset, 0.3); this.layer.add(planet);
+    const planet = new TerrainBitmap(this, { x: 530, y: 375 }, state.match.planetSeed, state.match.planetPreset, 0.3); this.layer.add(planet.image);
     this.text(530, 530, `${t('seed')}: ${state.match.planetSeed}`, 23);
     this.button(390, 610, 230, 65, t('random'), () => { state.match.planetSeed = Math.floor(Math.random() * 1000000); this.changed(); });
     this.button(670, 610, 250, 65, t(state.match.planetPreset), () => { state.match.planetPreset = next<PlanetPreset>(state.match.planetPreset, ['small', 'medium', 'large']); this.changed(); });
