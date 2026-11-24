@@ -86,6 +86,11 @@ export class Game extends Phaser.Scene {
   private pendingDeaths: Actor[] = [];
   private pendingFlashes: Actor[] = [];
   private actors: Actor[] = [];
+  private voiceHp = new Map<string, number>();
+  private voiceTurnId: string | null = null;
+  private voiceShotActorId: string | null = null;
+  private voiceShotHit = false;
+  private voiceActionTurn = -1;
   private turns!: TurnManager;
   private flow!: MatchFlow;
   private hud!: Hud;
@@ -124,6 +129,7 @@ export class Game extends Phaser.Scene {
     this.objects = new WorldObjects();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
     this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0;
+    this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
     this.scorches = [];
     this.pendingWeapon = null; this.uiPointer = false; this.fuseMs = 3000; this.bounceMode = 'low'; this.pendingSkip = false;
     this.registry.set('turnActions', this.actions);
@@ -613,6 +619,7 @@ export class Game extends Phaser.Scene {
   private renderFrame(time: number, delta: number): void {
     const active = this.actors[this.turns.active];
     if (!active) return;
+    this.observeVoiceEvents(active);
     this.flushViewEvents();
     this.drawStars(time);
     const canMove = active.hp > 0 && this.flow.turnMs < this.match.turnTimeSec * 1000 && (this.flow.shotMs < 0 || this.flow.shotMs < 3000);
@@ -625,6 +632,43 @@ export class Game extends Phaser.Scene {
     this.wingLabel.setText(this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '');
     this.weaponMenu.update(this.weapons.all(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode);
     this.drawWeapons(delta, active);
+  }
+
+  private observeVoiceEvents(active: Actor): void {
+    const turnChanged = this.voiceTurnId !== active.id;
+    const previousShotActorId = turnChanged ? this.voiceShotActorId : null;
+    let previousShotHit = turnChanged && this.voiceShotHit;
+    if (turnChanged) {
+      this.voiceTurnId = active.id;
+      this.voiceShotActorId = null; this.voiceShotHit = false;
+    }
+    if (this.action.fire && this.voiceActionTurn !== this.action.turn) {
+      this.voiceActionTurn = this.action.turn;
+      this.voiceShotActorId = active.id; this.voiceShotHit = false;
+      sfx.playVoice(this.match.teams[active.team].species, 'taunt');
+    }
+
+    for (const actor of this.actors) {
+      const previousHp = this.voiceHp.get(actor.id);
+      this.voiceHp.set(actor.id, actor.hp);
+      if (previousHp === undefined || actor.hp >= previousHp) continue;
+      const died = previousHp > 0 && actor.hp <= 0;
+      const shooterId = this.voiceShotActorId ?? previousShotActorId;
+      const shooter = this.actors.find((item) => item.id === shooterId) ?? active;
+      if (actor.team !== shooter.team) {
+        sfx.playVoice(this.match.teams[shooter.team].species, died ? 'kill' : 'hit');
+        if (this.voiceShotActorId === shooter.id) this.voiceShotHit = true;
+        if (previousShotActorId === shooter.id) previousShotHit = true;
+      }
+      sfx.playVoice(this.match.teams[actor.team].species, died ? 'death' : 'hurt');
+    }
+    if (turnChanged) {
+      if (previousShotActorId && !previousShotHit) {
+        const previousActor = this.actors.find((actor) => actor.id === previousShotActorId);
+        if (previousActor) sfx.playVoice(this.match.teams[previousActor.team].species, 'miss');
+      }
+      sfx.playVoice(this.match.teams[active.team].species, 'turn_start');
+    }
   }
 
   private flushViewEvents(): void {
