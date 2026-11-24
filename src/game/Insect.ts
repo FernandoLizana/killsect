@@ -4,7 +4,7 @@ import { hasGang } from '../assets/gangSprites';
 import { getSpeciesDef } from './species';
 import type { AccessoryId, TombstoneId } from '../profile/playerProfile';
 
-const GANG_SCALE = 1.4;
+export const GANG_SCALE = 1.4;
 
 export interface InsectActor {
   id: string;
@@ -25,13 +25,31 @@ export interface InsectActor {
   gangSprite?: Phaser.GameObjects.Sprite;
   emissive?: Phaser.GameObjects.Sprite;
   gangFacing: 1 | -1;
+  gangView: GangViewContext;
+  gangAnimation: string | null;
+  gangHurtUntil: number;
+  gangFireUntil: number;
+  gangTauntUntil: number;
   marker: Phaser.GameObjects.Graphics;
   label: Phaser.GameObjects.Text;
   labelText: string;
   labelColor: string;
+  labelHp: number;
+  labelDisplayName: string;
+  labelColorValue: number;
   landedAt: number;
   tookOffAt: number;
   deadAt: number | null;
+}
+
+export interface GangViewContext {
+  time: number;
+  active: boolean;
+  walking: boolean;
+  charging: boolean;
+  walkDirection: number;
+  wingHover: boolean;
+  victorious: boolean;
 }
 
 function shade(color: number, amount: number): number {
@@ -246,7 +264,7 @@ export function createInsect(scene: Phaser.Scene, options: {
         .setOrigin(0.5, 63 / 64).setPosition(Math.round(0), Math.round(25)).setScale(GANG_SCALE)
         .setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.9).setVisible(false);
       insect.add(emissive);
-      gangSprite.on(Phaser.Animations.Events.ANIMATION_UPDATE, (_animation, animationFrame) => {
+      gangSprite.on(Phaser.Animations.Events.ANIMATION_UPDATE, (_animation: Phaser.Animations.Animation, animationFrame: Phaser.Animations.AnimationFrame) => {
         emissive?.setFrame(animationFrame.textureFrame);
       });
     }
@@ -258,29 +276,65 @@ export function createInsect(scene: Phaser.Scene, options: {
   return {
     id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,
     position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true, planetIndex: options.planetIndex ?? 0,
-    localUp: options.localUp, insect, body, flash, gangSprite, emissive, gangFacing: 1, marker, label, labelText: '', labelColor: '',
+    localUp: options.localUp, insect, body, flash, gangSprite, emissive, gangFacing: 1,
+    gangView: { time: 0, active: false, walking: false, charging: false, walkDirection: 0, wingHover: false, victorious: false },
+    gangAnimation: null, gangHurtUntil: -1, gangFireUntil: -1, gangTauntUntil: -1,
+    marker, label, labelText: '', labelColor: '', labelHp: -1, labelDisplayName: '', labelColorValue: -1,
     landedAt: -1000, tookOffAt: -1000, deadAt: null,
   };
 }
 
-export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0): void {
+export function gangAnimFor(actor: InsectActor, viewCtx: GangViewContext): string {
+  if (actor.deadAt !== null) return 'death';
+  if (viewCtx.time < actor.gangHurtUntil) return 'hurt';
+  if (viewCtx.wingHover) return 'hover';
+  if (!actor.grounded) {
+    const verticalSpeed = actor.velocity.x * actor.localUp.x + actor.velocity.y * actor.localUp.y;
+    return verticalSpeed > 0 ? 'jump' : 'fall';
+  }
+  const horizontalSpeed = actor.velocity.x * -actor.localUp.y + actor.velocity.y * actor.localUp.x;
+  if (viewCtx.walking && (viewCtx.walkDirection !== 0 || Math.abs(horizontalSpeed) > 1)) return 'walk';
+  if (viewCtx.time < actor.gangFireUntil) return 'fire';
+  if (viewCtx.active && (viewCtx.charging || !viewCtx.walking)) return 'aim';
+  if (viewCtx.victorious) return 'victory';
+  if (viewCtx.time < actor.gangTauntUntil) return 'taunt';
+  return 'idle';
+}
+
+export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0, wingHover = false, victorious = false): void {
   const deathProgress = actor.deadAt === null ? 0 : Phaser.Math.Clamp((time - actor.deadAt) / 520, 0, 1);
   if (deathProgress >= 1) {
+    if (actor.gangSprite && time - (actor.deadAt ?? time) < 700) {
+      actor.insect.setAlpha(0);
+      actor.marker.setVisible(false);
+      return;
+    }
     actor.insect.destroy();
     actor.marker.setVisible(false);
     return;
   }
-  const blinkOffset = Number(actor.id) * 317;
-  const blink = (time + blinkOffset) % 4300 < 115;
-  const idle = actor.deadAt === null && actor.grounded && !walking ? Math.sin(time * 0.004 + getSpeciesDef(team.species).id.length) : 0;
   if (actor.gangSprite) {
-    if (active && charging) actor.gangFacing = Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
+    const viewCtx = actor.gangView;
+    viewCtx.time = time; viewCtx.active = active && !victorious; viewCtx.walking = walking; viewCtx.charging = charging;
+    viewCtx.walkDirection = walkDirection; viewCtx.wingHover = wingHover; viewCtx.victorious = victorious;
+    if (viewCtx.active && charging) actor.gangFacing = Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
     else if (walking) {
       const direction = walkDirection || actor.velocity.x * -actor.localUp.y + actor.velocity.y * actor.localUp.x;
       if (direction !== 0) actor.gangFacing = direction > 0 ? 1 : -1;
-    } else if (active) actor.gangFacing = Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
+    } else if (viewCtx.active) actor.gangFacing = Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
+    const animation = gangAnimFor(actor, viewCtx);
+    if (actor.gangAnimation !== animation) {
+      actor.gangAnimation = animation;
+      const animationKey = `${team.species}-${animation}`;
+      actor.gangSprite.anims.play(animationKey, true);
+      if (animation === 'idle') actor.gangSprite.anims.setProgress(Math.random());
+    }
     actor.gangSprite.setFlipX(actor.gangFacing < 0);
+    actor.emissive?.setVisible(animation === 'fire' || animation === 'hurt');
   } else {
+    const blinkOffset = Number(actor.id) * 317;
+    const blink = (time + blinkOffset) % 4300 < 115;
+    const idle = actor.deadAt === null && actor.grounded && !walking ? Math.sin(time * 0.004 + getSpeciesDef(team.species).id.length) : 0;
     drawSpecies(actor.body, team.species, team.color, team.color, actor.accessory, walking ? Math.floor(time / 120) % 2 : 0, actor.aimAngle, blink, idle);
     actor.body.y = 25 + (walking ? Math.sin(time * 0.02) * 2 : 0);
     actor.body.rotation = active && charging ? actor.aimAngle * 0.28 : idle * 0.025;
@@ -317,10 +371,14 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   actor.marker.setPosition(actor.position.x + actor.localUp.x * (64 + bob), actor.position.y + actor.localUp.y * (64 + bob))
     .setRotation(rotation).setVisible(active);
   actor.label.setPosition(actor.position.x + actor.localUp.x * 64, actor.position.y + actor.localUp.y * 64);
-  const labelText = `${actor.displayName} ${actor.hp}`;
-  if (actor.labelText !== labelText) { actor.label.setText(labelText); actor.labelText = labelText; }
-  const color = `#${team.color.toString(16).padStart(6, '0')}`;
-  if (actor.labelColor !== color) { actor.label.setColor(color); actor.labelColor = color; }
+  if (actor.labelHp !== actor.hp || actor.labelDisplayName !== actor.displayName) {
+    actor.labelText = `${actor.displayName} ${actor.hp}`;
+    actor.label.setText(actor.labelText); actor.labelHp = actor.hp; actor.labelDisplayName = actor.displayName;
+  }
+  if (actor.labelColorValue !== team.color) {
+    actor.labelColor = `#${team.color.toString(16).padStart(6, '0')}`;
+    actor.label.setColor(actor.labelColor); actor.labelColorValue = team.color;
+  }
 }
 
 export function createTombstone(scene: Phaser.Scene, position: Phaser.Math.Vector2, id: TombstoneId, trim: number): Phaser.GameObjects.Graphics {

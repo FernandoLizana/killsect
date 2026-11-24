@@ -124,6 +124,9 @@ export class Game extends Phaser.Scene {
   private voiceShotActorId: string | null = null;
   private voiceShotHit = false;
   private voiceActionTurn = -1;
+  private gangObservedAction: TurnAction | null = null;
+  private gangObservedShotCount = 0;
+  private gangVictoryTeam = -1;
   private turns!: TurnManager;
   private flow!: MatchFlow;
   private hud!: Hud;
@@ -238,6 +241,7 @@ export class Game extends Phaser.Scene {
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
     this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0;
     this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
+    this.gangObservedAction = null; this.gangObservedShotCount = 0; this.gangVictoryTeam = -1;
     this.scorches = [];
     this.pendingWeapon = null; this.uiPointer = false; this.fuseMs = 3000; this.bounceMode = 'low'; this.pendingSkip = false;
     this.registry.set('turnActions', this.actions);
@@ -1234,6 +1238,7 @@ export class Game extends Phaser.Scene {
 
   private endRound(winner: number): void {
     if (this.online) this.queueOnlineSnapshot(this.actions.at(-1)!);
+    this.gangVictoryTeam = winner;
     this.ending = true;
     sfx.play('round');
     const round = this.flow.round;
@@ -1464,7 +1469,12 @@ export class Game extends Phaser.Scene {
     const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     for (const actor of this.actors) {
       if (actor.hp <= 0 && actor.deadAt === null) continue;
-      drawInsectView(actor, this.match.teams[actor.team], actor === active && actor.hp > 0, actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0, this.charging && actor.hp > 0, time, this.walkDirection);
+      drawInsectView(
+        actor, this.match.teams[actor.team], actor === active && actor.hp > 0,
+        actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0,
+        this.charging && actor.hp > 0, time, this.walkDirection,
+        this.wingActive && actor === active, actor.team === this.gangVictoryTeam,
+      );
     }
     this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);
@@ -1492,6 +1502,15 @@ export class Game extends Phaser.Scene {
       this.voiceTurnId = active.id;
       this.voiceShotActorId = null; this.voiceShotHit = false;
     }
+    if (this.gangObservedAction !== this.action) {
+      this.gangObservedAction = this.action;
+      this.gangObservedShotCount = 0;
+    }
+    const observedShots = Math.max(this.action.shots?.length ?? 0, this.action.fire ? 1 : 0);
+    if (observedShots > this.gangObservedShotCount) {
+      active.gangFireUntil = this.time.now + 250;
+      this.gangObservedShotCount = observedShots;
+    }
     if (this.action.fire && this.voiceActionTurn !== this.action.turn) {
       this.voiceActionTurn = this.action.turn;
       this.voiceShotActorId = active.id; this.voiceShotHit = false;
@@ -1502,10 +1521,12 @@ export class Game extends Phaser.Scene {
       const previousHp = this.voiceHp.get(actor.id);
       this.voiceHp.set(actor.id, actor.hp);
       if (previousHp === undefined || actor.hp >= previousHp) continue;
+      actor.gangHurtUntil = this.time.now + 450;
       const died = previousHp > 0 && actor.hp <= 0;
       const shooterId = this.voiceShotActorId ?? previousShotActorId;
       const shooter = this.actors.find((item) => item.id === shooterId) ?? active;
       if (actor.team !== shooter.team) {
+        if (shooterId !== null && this.damageSources[actor.id] === shooter.team) shooter.gangTauntUntil = this.time.now + 1500;
         sfx.playVoice(this.match.teams[shooter.team].species, died ? 'kill' : 'hit', this.profileForTeam(shooter.team).voice);
         if (this.voiceShotActorId === shooter.id) this.voiceShotHit = true;
         if (previousShotActorId === shooter.id) previousShotHit = true;

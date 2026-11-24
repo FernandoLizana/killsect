@@ -55,6 +55,12 @@ export function prepareGangAssets(scene: Phaser.Scene): void {
         repeat: animation.repeat,
       });
     }
+    const jump = animations[`${species}-jump`];
+    const hoverFrame = jump?.frames[2];
+    const hoverKey = `${species}-hover`;
+    if (hoverFrame && frameNames.has(hoverFrame) && !scene.anims.exists(hoverKey)) {
+      scene.anims.create({ key: hoverKey, frames: [{ key: textureKey, frame: hoverFrame }], frameRate: jump.frameRate, repeat: -1 });
+    }
   }
 }
 

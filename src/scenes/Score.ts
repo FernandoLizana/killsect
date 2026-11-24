@@ -1,6 +1,8 @@
-import type Phaser from 'phaser';
+import Phaser from 'phaser';
 import { t, type TextKey } from '../i18n';
-import type { MatchConfig } from '../config/matchConfig';
+import { state, type MatchConfig } from '../config/matchConfig';
+import { hasGang } from '../assets/gangSprites';
+import { GANG_SCALE } from '../game/Insect';
 import { getLevelDef } from '../levels/registry';
 import { sfx } from '../audio/Sfx';
 import { trimHex, type TeamProfile, type VoiceId } from '../profile/playerProfile';
@@ -47,6 +49,10 @@ export class Score extends MenuScene {
     const team = this.match.teams[this.winner];
     if (team) sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
     this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff');
+    if (team && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
+      this.add.sprite(1560, 690, `hd2d2-${team.species}`, `${team.species}_victory_0`)
+        .setOrigin(0.5, 63 / 64).setScale(GANG_SCALE).play(`${team.species}-victory`);
+    }
     this.text(960, 440, this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   '), 38);
     this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem));
     this.text(960, 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
