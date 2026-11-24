@@ -66,7 +66,14 @@ export class LightRig {
     if (this.events.length > 24) this.events.splice(0, this.events.length - 24);
   }
 
-  update(delta: number, time: number, projectiles: readonly ProjectileBody[], glows: readonly { id: string; pos: Vec2 }[], flames: readonly Vec2[] = []): void {
+  update(
+    delta: number,
+    time: number,
+    projectiles: readonly ProjectileBody[],
+    glows: readonly { id: string; pos: Vec2 }[],
+    flames: readonly Vec2[] = [],
+    extraGlows: readonly { id: string; pos: Vec2 }[] = [],
+  ): void {
     for (const event of this.events) event.remaining -= delta;
     for (let index = this.events.length - 1; index >= 0; index--) {
       if ((this.events[index]?.remaining ?? 0) <= 0) this.events.splice(index, 1);
@@ -91,7 +98,13 @@ export class LightRig {
       candidates.push({ key: 'flame-front', kind: 'flame', x: flames[0].x, y: flames[0].y, radius: 90, intensity: 1.4 + Math.sin(time * 0.02) * 0.2, color: 0xff842e, priority: priority.flame });
     }
     const glowColor = hd2d2Scenes[this.sceneId].glow;
-    for (const item of glows.slice(0, 2)) {
+    for (let index = 0; index < Math.min(2, glows.length); index++) {
+      const item = glows[index]!;
+      const pulse = 0.78 + 0.22 * Math.sin(time * Math.PI * 2 / 2600);
+      candidates.push({ key: `glow-${item.id}`, kind: 'glow', x: item.pos.x, y: item.pos.y, radius: 120, intensity: 0.8 * pulse, color: glowColor, priority: priority.glow });
+    }
+    for (let index = 0; index < Math.min(2, extraGlows.length); index++) {
+      const item = extraGlows[index]!;
       const pulse = 0.78 + 0.22 * Math.sin(time * Math.PI * 2 / 2600);
       candidates.push({ key: `glow-${item.id}`, kind: 'glow', x: item.pos.x, y: item.pos.y, radius: 120, intensity: 0.8 * pulse, color: glowColor, priority: priority.glow });
     }

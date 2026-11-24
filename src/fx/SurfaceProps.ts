@@ -1,0 +1,161 @@
+import Phaser from 'phaser';
+import { surfaceRadius } from '../planet';
+import type { TerrainBitmap } from '../terrain/TerrainBitmap';
+import type { Vec2 } from '../weapons/types';
+import type { LightRig } from './LightRig';
+import { sceneForPreset } from './hd2d2Scenes';
+
+type PropFrame = { pivot?: { x: number; y: number } };
+type PropsData = { frames?: Record<string, PropFrame> };
+type ProtectedPosition = Vec2 & { planetIndex?: number };
+type GlowSource = { id: string; pos: Vec2 };
+type SurfaceProp = {
+  planet: TerrainBitmap;
+  planetIndex: number;
+  angle: number;
+  ground: Vec2;
+  up: Vec2;
+  image: Phaser.GameObjects.Image;
+  emissive: Phaser.GameObjects.Image | null;
+  glow: GlowSource | null;
+  floating: boolean;
+  phase: number;
+  hidden: boolean;
+  falling: boolean;
+  fallTime: number;
+};
+
+const TAU = Math.PI * 2;
+const RESERVED_ANGLE = 6 * Math.PI / 180;
+
+function randomForSeed(seed: number): () => number {
+  let state = (seed ^ 0x9e3779b9) >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x100000000;
+  };
+}
+
+function angleDistance(a: number, b: number): number {
+  return Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+}
+
+export class SurfaceProps {
+  readonly glowSources: GlowSource[] = [];
+  private readonly props: SurfaceProp[] = [];
+
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly worldLayer: Phaser.GameObjects.Layer,
+    planets: readonly TerrainBitmap[],
+    private readonly lightRig: LightRig,
+    protectedPositions: readonly ProtectedPosition[] = [],
+  ) {
+    planets.forEach((planet, planetIndex) => this.createPlanetProps(planet, planetIndex, protectedPositions));
+  }
+
+  private createPlanetProps(planet: TerrainBitmap, planetIndex: number, protectedPositions: readonly ProtectedPosition[]): void {
+    const sceneId = sceneForPreset(planet.preset);
+    const key = `hd2d2-${sceneId}-props`;
+    const data = this.scene.registry.get(`hd2d2-${sceneId}-props-data`) as PropsData | undefined;
+    if (!this.scene.textures.exists(key) || !data?.frames) return;
+    const frames = Object.keys(data.frames);
+    if (frames.length === 0) return;
+    const random = randomForSeed(planet.seed);
+    const targetCount = 6 + Math.floor(random() * 7);
+    const emissiveKey = `hd2d2-${sceneId}-props-emissive`;
+    const canGlow = this.scene.textures.exists(emissiveKey);
+    let placed = 0;
+    let attempts = 0;
+
+    while (placed < targetCount && attempts < targetCount * 12) {
+      const angle = random() * TAU;
+      attempts++;
+      if (this.isReservedAngle(planet, angle, protectedPositions)) continue;
+      const frameName = frames[Math.floor(random() * frames.length)]!;
+      const floating = frameName.startsWith('floating_') || frameName.includes('leaf') || frameName.includes('drop');
+      const radius = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+      const groundRadius = Math.max(planet.coreRadius + 2, radius - 4);
+      const ground = { x: planet.center.x + Math.cos(angle) * groundRadius, y: planet.center.y + Math.sin(angle) * groundRadius };
+      const up = planet.normalAt(ground, new Phaser.Math.Vector2());
+      const offset = floating ? 20 + random() * 40 : 0;
+      const x = ground.x + up.x * offset;
+      const y = ground.y + up.y * offset;
+      const pivot = data.frames[frameName]?.pivot;
+      const originX = pivot?.x ?? 0.5;
+      const originY = pivot?.y ?? (floating ? 0.5 : 1);
+      const rotation = Math.atan2(up.y, up.x) + Math.PI / 2;
+      const image = this.scene.add.image(x, y, key, frameName).setOrigin(originX, originY).setScale(1.5).setRotation(rotation);
+      image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+      this.worldLayer.add(image);
+      this.lightRig.apply(image);
+
+      let emissive: Phaser.GameObjects.Image | null = null;
+      if (canGlow) {
+        emissive = this.scene.add.image(x, y, emissiveKey, frameName).setOrigin(originX, originY).setScale(1.5)
+          .setRotation(rotation).setBlendMode(Phaser.BlendModes.ADD);
+        emissive.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+        this.worldLayer.add(emissive);
+      }
+      const likelyGlow = /mushroom|lantern|crystal|glow|firefly|seed/i.test(frameName);
+      const glow = likelyGlow && canGlow ? { id: `prop-${planet.seed}-${placed}`, pos: { x, y } } : null;
+      if (glow) this.glowSources.push(glow);
+      this.props.push({
+        planet, planetIndex, angle, ground, up: { x: up.x, y: up.y }, image, emissive, glow, floating,
+        phase: random() * TAU, hidden: false, falling: false, fallTime: 0,
+      });
+      placed++;
+    }
+  }
+
+  private isReservedAngle(planet: TerrainBitmap, angle: number, positions: readonly ProtectedPosition[]): boolean {
+    for (const position of positions) {
+      const dx = position.x - planet.center.x;
+      const dy = position.y - planet.center.y;
+      const radialDistance = Math.hypot(dx, dy);
+      if (radialDistance < planet.coreRadius || radialDistance > planet.gravityRadius + 240) continue;
+      if (angleDistance(angle, Math.atan2(dy, dx)) < RESERVED_ANGLE) return true;
+    }
+    return false;
+  }
+
+  excludePositions(positions: readonly ProtectedPosition[]): void {
+    for (const prop of this.props) {
+      for (const position of positions) {
+        if (position.planetIndex !== undefined && position.planetIndex !== prop.planetIndex) continue;
+        const dx = position.x - prop.planet.center.x;
+        const dy = position.y - prop.planet.center.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance < prop.planet.coreRadius || distance > prop.planet.gravityRadius + 240) continue;
+        if (angleDistance(prop.angle, Math.atan2(dy, dx)) >= RESERVED_ANGLE) continue;
+        prop.hidden = true;
+        prop.image.setVisible(false);
+        prop.emissive?.setVisible(false);
+        if (prop.glow) { prop.glow.pos.x = -10000; prop.glow.pos.y = -10000; }
+        break;
+      }
+    }
+  }
+
+  update(delta: number, time: number): void {
+    for (const prop of this.props) {
+      if (prop.hidden) continue;
+      if (!prop.falling && !prop.planet.isSolidAt(prop.ground.x, prop.ground.y)) prop.falling = true;
+      if (prop.falling) prop.fallTime += delta;
+      const fallDistance = prop.falling ? prop.fallTime * 0.06 : 0;
+      const bob = prop.floating && !prop.falling ? Math.sin(time * 0.001 + prop.phase) * 4 : 0;
+      const x = prop.ground.x + prop.up.x * (bob - fallDistance);
+      const y = prop.ground.y + prop.up.y * (bob - fallDistance);
+      const alpha = prop.falling ? Phaser.Math.Clamp(1 - prop.fallTime / 200, 0, 1) : 1;
+      prop.image.setPosition(x, y).setAlpha(alpha);
+      prop.emissive?.setPosition(x, y).setAlpha(alpha);
+      if (prop.glow) { prop.glow.pos.x = x; prop.glow.pos.y = y; }
+      if (prop.falling && prop.fallTime >= 200) {
+        prop.hidden = true;
+        prop.image.setVisible(false);
+        prop.emissive?.setVisible(false);
+        if (prop.glow) { prop.glow.pos.x = -10000; prop.glow.pos.y = -10000; }
+      }
+    }
+  }
+}

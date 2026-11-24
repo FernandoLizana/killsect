@@ -25,6 +25,9 @@ import { WeaponMenu } from '../ui/WeaponMenu';
 import { Particles } from '../fx/Particles';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
+import { Backdrop } from '../fx/Backdrop';
+import { sceneForLevel } from '../fx/hd2d2Scenes';
+import { SurfaceProps } from '../fx/SurfaceProps';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
 import { hitscan } from '../weapons/hitscan';
@@ -158,6 +161,9 @@ export class Game extends Phaser.Scene {
   private actions: TurnAction[] = [];
   private action!: TurnAction;
   private starLayers: StarLayer[] = [];
+  private backdrop!: Backdrop;
+  private surfaceProps!: SurfaceProps;
+  private readonly legacyBackdropObjects: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Image)[] = [];
   private online = false;
   private onlineRoomCode = '';
   private onlineStart: OnlineStartPayload | null = null;
@@ -253,6 +259,7 @@ export class Game extends Phaser.Scene {
 
   create(): void {
     sfx.setMusic('game'); this.footstepAt = 0;
+    this.legacyBackdropObjects.length = 0;
     this.worldLayer = this.add.layer();
     this.uiLayer = this.add.layer();
     const nebula = this.add.graphics();
@@ -261,6 +268,7 @@ export class Game extends Phaser.Scene {
     nebula.fillGradientStyle(0x080d1a, nebulaColor, nebulaColor, 0x080d1a, 1);
     nebula.fillRect(CENTER.x - 3000, CENTER.y - 3000, 6000, 6000);
     this.worldLayer.add(nebula);
+    this.legacyBackdropObjects.push(nebula);
     const levelArt: Record<PlanetPreset, ArtKey> = { small: 'bg-pebble', medium: 'bg-moss-moon', large: 'bg-dust-giant' };
     const backgroundKey = artKey(this, this.level.backgroundArtKey ?? levelArt[this.match.planetPreset]);
     let background: Phaser.GameObjects.Image | null = null;
@@ -269,6 +277,7 @@ export class Game extends Phaser.Scene {
       const scale = Math.max(3800 / source.width, 2400 / source.height);
       background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale).setAlpha(0.9);
       this.worldLayer.add(background);
+      this.legacyBackdropObjects.push(background);
     }
     const random = new Phaser.Math.RandomDataGenerator(['stars']);
     for (const layer of [{ factor: 0.12, count: 100 }, { factor: 0.36, count: 72 }, { factor: 0.72, count: 48 }]) {
@@ -283,6 +292,7 @@ export class Game extends Phaser.Scene {
         phase: random.realInRange(0, Math.PI * 2),
       }));
       this.starLayers.push({ graphics, stars });
+      this.legacyBackdropObjects.push(graphics);
     }
 
     const gravityWells = (this.level.hazards ?? []).flatMap((hazard) => hazard.type === 'gravity-well' ? [{
@@ -305,6 +315,11 @@ export class Game extends Phaser.Scene {
     this.events.once('shutdown', () => this.lightRig.destroy());
     this.terrain.planets.forEach((planet) => this.lightRig.apply(planet.image));
     this.spawnSchemeWorld(this.roundSeed);
+    const propHazards = this.objects.bodies.filter((body) => body.kind === 'antlion_pit').map((body) => body.pos);
+    for (const hazard of this.level.hazards ?? []) {
+      if (hazard.type === 'gravity-well') propHazards.push({ x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y });
+    }
+    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards);
     const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
@@ -359,6 +374,7 @@ export class Game extends Phaser.Scene {
       this.lightRig.apply(actor.gangSprite);
       this.actors.push(actor);
     });
+    this.surfaceProps.excludePositions(this.actors.map((actor) => ({ x: actor.position.x, y: actor.position.y, planetIndex: actor.planetIndex })));
     this.turns = new TurnManager(this.actors, (this.round - 1) % 2);
     this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs, this.roundMs);
     this.hud = new Hud(this, this.uiLayer);
@@ -429,8 +445,20 @@ export class Game extends Phaser.Scene {
     }
     this.cameras.main.setBounds(CENTER.x - this.worldHalf - cameraMarginX, CENTER.y - this.worldHalf - cameraMarginY,
       (this.worldHalf + cameraMarginX) * 2, (this.worldHalf + cameraMarginY) * 2).ignore(this.uiLayer);
+    const backdropLayer = this.add.layer();
+    const foregroundLayer = this.add.layer();
+    this.backdrop = new Backdrop(this, sceneForLevel(this.level), backdropLayer, foregroundLayer);
+    if (this.backdrop.available) this.legacyBackdropObjects.forEach((object) => object.setVisible(false));
+    const backgroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
+    backgroundCamera.ignore([this.worldLayer, this.uiLayer, foregroundLayer]);
+    const cameras = this.cameras.cameras;
+    const backgroundCameraIndex = cameras.indexOf(backgroundCamera);
+    if (backgroundCameraIndex > 0) cameras.unshift(...cameras.splice(backgroundCameraIndex, 1));
+    this.cameras.main.ignore([backdropLayer, foregroundLayer]);
+    const foregroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
+    foregroundCamera.ignore([this.worldLayer, this.uiLayer, backdropLayer]);
     const uiCamera = this.cameras.add(0, 0, WIDTH, HEIGHT);
-    uiCamera.ignore(this.worldLayer);
+    uiCamera.ignore([this.worldLayer, backdropLayer, foregroundLayer]);
     const zoomKey = (event: KeyboardEvent): void => this.cameraRig.key(event.key);
     const wheel = (_pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void => this.cameraRig.wheel(dy);
     this.input.keyboard!.on('keydown', zoomKey); this.input.on('wheel', wheel);
@@ -1493,13 +1521,15 @@ export class Game extends Phaser.Scene {
       );
     }
     this.shadowRig.update(this.actors, this.terrain);
+    this.surfaceProps.update(delta, time);
     const glowSources = this.objects.bodies
       .filter((body) => body.kind === 'mushroom' || (body.kind === 'crate' && body.data.crateType === 'health'))
       .slice(0, 2)
       .map((body) => ({ id: String(body.id), pos: body.pos }));
     const flame = this.simParticles.pool.find((particle) => particle?.kind === 'fire');
-    this.lightRig.update(delta, time, this.projectiles.bodies, glowSources, flame ? [flame] : []);
+    this.lightRig.update(delta, time, this.projectiles.bodies, glowSources, flame ? [flame] : [], this.surfaceProps.glowSources);
     this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now);
+    if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);
     this.wingLabel.setText(this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '');
     this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode);
@@ -1686,6 +1716,7 @@ export class Game extends Phaser.Scene {
   }
 
   private drawStars(time: number): void {
+    if (this.backdrop?.available) return;
     for (const layer of this.starLayers) {
       layer.graphics.clear();
       for (const star of layer.stars) {
