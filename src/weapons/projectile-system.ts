@@ -10,6 +10,7 @@ export class ProjectileSystem {
     private inWorld: (pos: Vec2) => boolean,
     private showBlast: (pos: Vec2, radius: number) => void,
     private terrain: ImpactContext['terrain'],
+    private actors: ImpactContext['actors'],
   ) {}
 
   get bodies(): ProjectileBody[] { return this.projectiles.map(({ body }) => body); }
@@ -28,15 +29,30 @@ export class ProjectileSystem {
     for (const { body, weapon } of this.projectiles) {
       if (!body.alive) continue;
       const def = weapon.projectile;
+      const previous = { ...body.pos };
       integrate(body.pos, body.vel, this.context.gravityAt(body.pos), dt);
       def.behaviour.onStep(body, { ...this.context, dt });
       body.ageMs += dt * 1000;
       body.armed = body.ageMs >= def.armAfterMs;
-      if (body.armed && this.context.solids.isSolid(body.pos)) {
+      const distance = Math.hypot(body.pos.x - previous.x, body.pos.y - previous.y);
+      const samples = Math.max(1, Math.ceil(distance / Math.max(1, body.radius / 2)));
+      let collision: Vec2 | null = null;
+      for (let i = 1; i <= samples; i++) {
+        const sample = {
+          x: previous.x + (body.pos.x - previous.x) * i / samples,
+          y: previous.y + (body.pos.y - previous.y) * i / samples,
+        };
+        if (this.context.solids.isSolid(sample) || (body.armed && this.context.actorHitTest(sample, body.radius))) {
+          collision = sample;
+          break;
+        }
+      }
+      if (collision) {
+        body.pos = collision;
         const ctx: ImpactContext = {
           position: { ...body.pos }, normal: this.context.solids.normalAt(body.pos), body,
           terrain: { carve: (pos, r) => { this.terrain.carve(pos, r); this.showBlast(pos, r); } },
-          actors: { damageInRadius: (pos, r, max) => console.debug('actors.damageInRadius', pos, r, max) },
+          actors: this.actors,
         };
         if (def.behaviour.onCollide?.(body, ctx) !== true) {
           def.onImpact.apply(ctx);

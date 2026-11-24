@@ -1,10 +1,11 @@
 import type { PlanetPreset } from './config/matchConfig';
 import Phaser from 'phaser';
+import { presets } from './terrain/presets';
 
-export const baseRadius = { small: 270, medium: 370, large: 440 } as const;
+export const baseRadius = { small: presets.small.radius, medium: presets.medium.radius, large: presets.large.radius } as const;
 export function surfaceRadius(angle: number, seed: number, preset: PlanetPreset): number {
   const base = baseRadius[preset];
-  return base + 14 * Math.sin(3 * angle + seed) + 8 * Math.sin(7 * angle + seed * 0.7) + 4 * Math.sin(13 * angle + seed * 1.3);
+  return base + presets[preset].noise * (14 * Math.sin(3 * angle + seed) + 8 * Math.sin(7 * angle + seed * 0.7) + 4 * Math.sin(13 * angle + seed * 1.3));
 }
 export function drawPlanet(g: Phaser.GameObjects.Graphics, x: number, y: number, seed: number, preset: PlanetPreset, scale = 1): void {
   g.fillStyle(0x665b55); g.lineStyle(3, 0xb9a69a); g.beginPath();

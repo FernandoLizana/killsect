@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import type { PlanetPreset } from '../config/matchConfig';
 import { baseRadius, surfaceRadius } from '../planet';
 import type { Vec2 } from '../weapons/types';
+import { presets } from './presets';
 
 let textureId = 0;
 
@@ -13,10 +14,11 @@ export class TerrainBitmap {
   private readonly cells: Uint8Array;
   private readonly texture: Phaser.Textures.CanvasTexture;
   readonly image: Phaser.GameObjects.Image;
+  readonly carves: { x: number; y: number; radius: number }[] = [];
 
-  constructor(scene: Phaser.Scene, private readonly center: Vec2, seed: number, preset: PlanetPreset, scale = 1) {
+  constructor(scene: Phaser.Scene, private readonly center: Vec2, seed: number, private readonly preset: PlanetPreset, scale = 1) {
     this.coreRadius = baseRadius[preset] * 0.25;
-    const half = baseRadius[preset] + 30;
+    const half = baseRadius[preset] + 40;
     this.size = half * 2 + 1;
     this.left = center.x - half;
     this.top = center.y - half;
@@ -24,7 +26,11 @@ export class TerrainBitmap {
     for (let y = 0; y < this.size; y++) {
       for (let x = 0; x < this.size; x++) {
         const dx = x - half; const dy = y - half;
-        if (Math.hypot(dx, dy) <= surfaceRadius(Math.atan2(dy, dx), seed, preset)) this.cells[y * this.size + x] = 1;
+        const distance = Math.hypot(dx, dy);
+        const surface = surfaceRadius(Math.atan2(dy, dx), seed, preset);
+        const noise = (Math.sin(dx * 0.025 + seed) * Math.sin(dy * 0.026 - seed * 0.7) + Math.sin(dx * 0.047 + dy * 0.034 + seed * 0.3)) / 2;
+        const cave = distance > this.coreRadius + 10 && distance < surface - 45 && noise > presets[preset].caves;
+        if (distance <= surface && !cave) this.cells[y * this.size + x] = 1;
       }
     }
     const key = `terrain-${textureId++}`;
@@ -67,7 +73,7 @@ export class TerrainBitmap {
         }
       }
     }
-    if (changed) this.redraw(minX, minY, maxX, maxY);
+    if (changed) { this.carves.push({ x: pos.x, y: pos.y, radius }); this.redraw(minX, minY, maxX, maxY); }
   }
 
   private redraw(minX: number, minY: number, maxX: number, maxY: number): void {
@@ -80,7 +86,7 @@ export class TerrainBitmap {
         const i = ((y - minY) * width + x - minX) * 4;
         const shade = Math.min(1, distance / (this.size / 2));
         if (distance <= this.coreRadius) { image.data[i] = 112; image.data[i + 1] = 69; image.data[i + 2] = 54; }
-        else { image.data[i] = 67 + 40 * shade; image.data[i + 1] = 60 + 35 * shade; image.data[i + 2] = 57 + 31 * shade; }
+        else { const color = presets[this.preset].palette; image.data[i] = color[0] * (0.65 + 0.35 * shade); image.data[i + 1] = color[1] * (0.65 + 0.35 * shade); image.data[i + 2] = color[2] * (0.65 + 0.35 * shade); }
         image.data[i + 3] = 255;
       }
     }

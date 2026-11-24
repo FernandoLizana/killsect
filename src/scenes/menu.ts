@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { sfx } from '../audio/Sfx';
 
 type Item = { x: number; y: number; panel: Phaser.GameObjects.Graphics; action: () => void };
 export abstract class MenuScene extends Phaser.Scene {
@@ -8,6 +9,7 @@ export abstract class MenuScene extends Phaser.Scene {
   protected abstract render(): void;
   protected abstract back(): void;
   create(): void {
+    if (this.scene.key !== 'Pause' && this.scene.key !== 'Options') sfx.setMusic('menu');
     this.items = []; this.selected = 0;
     this.layer = this.add.container();
     this.render();
@@ -59,7 +61,7 @@ export abstract class MenuScene extends Phaser.Scene {
     const hit = this.add.zone(x, y, w, h).setInteractive({ useHandCursor: true }); this.layer.add(hit);
     panel.setData('w', w); panel.setData('h', h); this.paint(item, index === this.selected);
     hit.on('pointerover', () => this.select(index));
-    hit.on('pointerdown', action);
+    hit.on('pointerdown', () => { sfx.play('click'); action(); });
     panel.setData('hover', hover);
   }
   private paint(item: Item, active: boolean): void {
@@ -69,6 +71,7 @@ export abstract class MenuScene extends Phaser.Scene {
     item.panel.lineStyle(active ? 3 : 2, active ? 0x72e0cb : 0x52667c).strokeRoundedRect(item.x - w / 2, item.y - h / 2, w, h, 14);
   }
   private select(index: number): void {
+    if (index !== this.selected) sfx.play('hover');
     this.selected = index; this.items.forEach((item, i) => this.paint(item, i === index));
     (this.items[index].panel.getData('hover') as (() => void) | undefined)?.();
   }

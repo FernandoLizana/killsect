@@ -1,20 +1,22 @@
 export type PlanetPreset = 'small' | 'medium' | 'large';
+export type Species = 'beetle' | 'ant' | 'ladybug' | 'mantis';
 export interface MatchConfig {
   planetSeed: number;
   planetPreset: PlanetPreset;
-  teams: { name: string; color: number; insects: number }[];
+  teams: { name: string; color: number; insects: number; species: Species }[];
   hp: 50 | 100 | 150;
   turnTimeSec: 30 | 45 | 60;
   winsRequired: 1 | 2 | 3;
+  matchTimeSec: 90 | 150 | 0;
 }
-export interface Settings { volume: number; language: 'es' | 'en'; showHints: boolean }
+export interface Settings { volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean }
 
 export const defaultMatch: MatchConfig = {
   planetSeed: 173, planetPreset: 'medium',
-  teams: [{ name: 'Luna', color: 0x88db89, insects: 2 }, { name: 'Sol', color: 0xffa45b, insects: 2 }],
-  hp: 100, turnTimeSec: 45, winsRequired: 2,
+  teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
+  hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150,
 };
-export const defaultSettings: Settings = { volume: 100, language: 'es', showHints: true };
+export const defaultSettings: Settings = { volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true };
 
 function read(key: string): unknown {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
@@ -32,6 +34,8 @@ export function loadSettings(): Settings {
   const data = record(read('killsect.settings'));
   return {
     volume: typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, Math.min(100, data.volume)) : defaultSettings.volume,
+    musicVolume: typeof data.musicVolume === 'number' && Number.isFinite(data.musicVolume) ? Math.max(0, Math.min(100, data.musicVolume)) : defaultSettings.musicVolume,
+    sfxVolume: typeof data.sfxVolume === 'number' && Number.isFinite(data.sfxVolume) ? Math.max(0, Math.min(100, data.sfxVolume)) : defaultSettings.sfxVolume,
     language: choice(data.language, ['es', 'en'] as const, defaultSettings.language),
     showHints: typeof data.showHints === 'boolean' ? data.showHints : defaultSettings.showHints,
   };
@@ -48,11 +52,13 @@ export function loadMatch(): MatchConfig {
         name: typeof team.name === 'string' && team.name.trim() && team.name.length <= 24 ? team.name : fallback.name,
         color: typeof team.color === 'number' && Number.isInteger(team.color) && team.color >= 0 && team.color <= 0xffffff ? team.color : fallback.color,
         insects: typeof team.insects === 'number' && Number.isInteger(team.insects) && team.insects >= 1 && team.insects <= 4 ? team.insects : fallback.insects,
+        species: choice(team.species, ['beetle', 'ant', 'ladybug', 'mantis'] as const, fallback.species),
       };
     }),
     hp: choice(data.hp, [50, 100, 150] as const, defaultMatch.hp),
     turnTimeSec: choice(data.turnTimeSec, [30, 45, 60] as const, defaultMatch.turnTimeSec),
     winsRequired: choice(data.winsRequired, [1, 2, 3] as const, defaultMatch.winsRequired),
+    matchTimeSec: choice(data.matchTimeSec, [90, 150, 0] as const, defaultMatch.matchTimeSec),
   };
 }
 export const state = { settings: loadSettings(), match: loadMatch() };

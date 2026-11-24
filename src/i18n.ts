@@ -9,6 +9,9 @@ const strings = {
   controls: ['A/D o flechas: caminar\nW o Espacio: saltar\nQ/E o arriba/abajo: apuntar\nMantén clic o Enter: cargar y disparar\nEsc: pausa', 'A/D or arrows: walk\nW or Space: jump\nQ/E or up/down: aim\nHold click or Enter: charge and fire\nEsc: pause'],
   goal: ['Explora el planeta y practica tus disparos con el bazooka. ¡La gravedad curva los proyectiles hacia la superficie!', 'Explore the planet and practice your Bazooka shots. Gravity curves projectiles toward the surface!'],
   gameHint: ['A/D caminar · W/Espacio saltar · Q/E apuntar · mantén clic/Enter para disparar', 'A/D walk · W/Space jump · Q/E aim · hold Click/Enter to fire'],
+  matchTime: ['Partida', 'Match'], round: ['Ronda', 'Round'], draw: ['Empate', 'Draw'], winner: ['Ganador', 'Winner'], rematch: ['Revancha', 'Rematch'], menu: ['Menú', 'Menu'],
+  beetle: ['Escarabajo', 'Beetle'], ant: ['Hormiga', 'Ant'], ladybug: ['Mariquita', 'Ladybug'], mantis: ['Mantis', 'Mantis'],
+  music: ['Música', 'Music'], sfx: ['Efectos', 'SFX'],
 } as const;
 export type TextKey = keyof typeof strings;
 export function t(key: TextKey): string { return strings[key][state.settings.language === 'es' ? 0 : 1]; }

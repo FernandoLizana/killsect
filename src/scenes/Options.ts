@@ -31,8 +31,10 @@ export class Options extends MenuScene {
     };
     draw(); zone.on('pointerdown', drag);
     zone.on('pointermove', (pointer: Phaser.Input.Pointer) => { if (pointer.isDown) drag(pointer); });
-    this.button(960, 560, 500, 75, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => { state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.refresh(); });
-    this.button(960, 670, 500, 75, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => { state.settings.showHints = !state.settings.showHints; this.refresh(); });
+    this.button(710, 540, 380, 65, `${t('music')}: ${state.settings.musicVolume}%`, () => { state.settings.musicVolume = (state.settings.musicVolume + 10) % 110; this.refresh(); });
+    this.button(1210, 540, 380, 65, `${t('sfx')}: ${state.settings.sfxVolume}%`, () => { state.settings.sfxVolume = (state.settings.sfxVolume + 10) % 110; this.refresh(); });
+    this.button(960, 635, 500, 65, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => { state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.refresh(); });
+    this.button(960, 720, 500, 65, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => { state.settings.showHints = !state.settings.showHints; this.refresh(); });
     this.button(960, 900, 300, 80, t('accept'), () => this.back());
   }
   private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }
