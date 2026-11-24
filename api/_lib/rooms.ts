@@ -48,10 +48,14 @@ export async function locked<T>(redis: Redis, id: string, operation: () => Promi
   try { return await operation(); }
   finally { await redis.eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", [key], [token]); }
 }
-export function authenticate(stored: StoredRoom, value: unknown): Player {
+export function findPlayer(stored: StoredRoom, value: unknown): Player {
   if (typeof value !== 'string' || !stored.tokens[value]) return fail(401, 'Invalid player token');
   const player = stored.room.players.find((item) => item.id === stored.tokens[value]);
   if (!player) return fail(401, 'Invalid player token');
+  return player;
+}
+export function authenticate(stored: StoredRoom, value: unknown): Player {
+  const player = findPlayer(stored, value);
   player.lastSeen = Date.now();
   const previousHost = stored.room.players.find((item) => item.id === stored.room.hostId);
   if (previousHost && previousHost.id !== player.id && Date.now() - (previousHost.lastSeen ?? stored.room.createdAt) >= 30000) {
@@ -67,7 +71,15 @@ export function host(stored: StoredRoom, value: unknown): Player {
   return player;
 }
 export function waiting(room: Room): void { if (room.status !== 'waiting') fail(409, 'Room is not waiting'); }
+function validateProfile(profile: unknown): void {
+  if (profile === undefined) return;
+  try {
+    const serialized = JSON.stringify(profile);
+    if (serialized === undefined || serialized.length > 4000) return fail(400, 'Invalid profile');
+  } catch { return fail(400, 'Invalid profile'); }
+}
 export async function create(redis: Redis, data: Record<string, unknown>): Promise<{ code: string; playerToken: string; isHost: true }> {
+  validateProfile(data.profile);
   const name = text(data.name, 'room name', 24);
   if (data.visibility !== 'public' && data.visibility !== 'private') return fail(400, 'Invalid visibility');
   const hostName = optionalText(data.hostName, 'player name', 16, 'Host');
@@ -88,6 +100,7 @@ export async function create(redis: Redis, data: Record<string, unknown>): Promi
   return fail(503, 'Could not allocate room code');
 }
 export async function join(redis: Redis, id: string, data: Record<string, unknown>): Promise<{ playerToken: string; room: Room }> {
+  validateProfile(data.profile);
   const name = text(data.name, 'player name', 16);
   return locked(redis, id, async () => {
     const stored = await load(redis, id); waiting(stored.room);

@@ -137,6 +137,10 @@ export class OnlineLobby extends Phaser.Scene {
         return;
       } catch (error) {
         if (this.closed) return;
+        if (error instanceof OnlineApiError && error.status === 409) {
+          window.setTimeout(() => { if (!this.closed) void this.resumeOrJoinLink(); }, 2000);
+          return;
+        }
         sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
         this.error = this.message(error);
         resumeFailed = true;
@@ -222,7 +226,11 @@ export class OnlineLobby extends Phaser.Scene {
     if (this.busy) return;
     this.busy = true; this.error = ''; this.render();
     try { await operation(); }
-    catch (error) { this.error = this.message(error); this.render(); }
+    catch (error) {
+      if (error instanceof OnlineApiError && error.status === 409 && /room is busy/i.test(error.message)) {
+        window.setTimeout(() => { if (!this.closed) void this.perform(operation); }, 2000);
+      } else { this.error = this.message(error); this.render(); }
+    }
     finally { this.busy = false; if (!this.closed) this.render(); }
   }
 
@@ -270,6 +278,7 @@ export class OnlineLobby extends Phaser.Scene {
         if (result.room.status === 'finished') window.clearInterval(this.roomTimer);
       } catch (error) {
         if (this.closed) return;
+        if (error instanceof OnlineApiError && error.status === 409) return;
         this.error = this.message(error);
         this.updateMessage();
         if (error instanceof OnlineApiError && error.status === 404) {
@@ -343,6 +352,25 @@ export class OnlineLobby extends Phaser.Scene {
         };
       }),
     };
+    const colorsClose = (left: number, right: number): boolean =>
+      Math.abs(((left >> 16) & 0xff) - ((right >> 16) & 0xff)) +
+      Math.abs(((left >> 8) & 0xff) - ((right >> 8) & 0xff)) +
+      Math.abs((left & 0xff) - (right & 0xff)) < 90;
+    for (let index = 1; index < match.teams.length; index++) {
+      const team = match.teams[index]!;
+      const earlierTeams = match.teams.slice(0, index);
+      if (earlierTeams.some((earlier) => colorsClose(team.color, earlier.color))) {
+        const preferred = defaultMatch.teams[index]?.color;
+        const replacement = preferred !== undefined && !earlierTeams.some((earlier) => colorsClose(preferred, earlier.color))
+          ? preferred
+          : defaultMatch.teams.find((candidate) => !earlierTeams.some((earlier) => colorsClose(candidate.color, earlier.color)))?.color;
+        if (replacement !== undefined) team.color = replacement;
+      }
+      if (earlierTeams.some((earlier) => earlier.name.toLowerCase() === team.name.toLowerCase())) {
+        const lobbyName = this.startPayload.roster[index]?.name ?? team.name;
+        team.name = earlierTeams.some((earlier) => earlier.name.toLowerCase() === lobbyName.toLowerCase()) ? `${lobbyName} 2` : lobbyName;
+      }
+    }
     applySchemeToMatch(match, scheme);
     this.scene.start('Game', {
       online: true, roomCode: this.room.code, playerToken: this.playerToken, startPayload: this.startPayload,

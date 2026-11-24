@@ -1,6 +1,6 @@
 import { action } from '../../_lib/action.js';
-import { body, fail, handler, method, object, optionalText, query, text, type Request, type Response } from '../../_lib/http.js';
-import { authenticate, host, join, load, locked, maxPlayers, roomCode, save, ttl, waiting } from '../../_lib/rooms.js';
+import { body, fail, handler, HttpError, method, object, optionalText, query, text, type Request, type Response } from '../../_lib/http.js';
+import { authenticate, findPlayer, host, join, load, locked, maxPlayers, roomCode, save, ttl, waiting } from '../../_lib/rooms.js';
 import type { TurnAction } from '../../../src/game/TurnAction';
 
 export default async function operation(req: Request, res: Response): Promise<void> {
@@ -39,24 +39,35 @@ export default async function operation(req: Request, res: Response): Promise<vo
       if (!/^-1$|^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) return fail(400, 'Invalid since');
       const snapshotRaw = query(req.query.snapshotSince);
       if (snapshotRaw !== undefined && (!/^-1$|^\d+$/.test(snapshotRaw) || !Number.isSafeInteger(Number(snapshotRaw)))) return fail(400, 'Invalid snapshotSince');
-      return locked(redis, id, async () => {
-        const stored = await load(redis, id);
-        const token = req.headers['x-player-token'];
-        if (typeof token !== 'string') return fail(401, 'Invalid player token');
-        authenticate(stored, token);
-        const actions = await redis.lrange<TurnAction>(`room:${id}:actions`, Number(raw) + 1, -1);
-        await save(redis, stored);
-        const savedSnapshot = snapshotRaw === undefined ? null : await redis.get<{ seq: number; hash: string; state: unknown }>(`room:${id}:snapshot`);
-        const snapshot = savedSnapshot && savedSnapshot.seq > Number(snapshotRaw) ? savedSnapshot : undefined;
-        if (stored.room.status === 'in_match') {
-          const room = stored.room;
-          return {
-            room, actions, ...(snapshot ? { snapshot } : {}), roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId, playlist: room.playlist ?? false,
-            schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
-          };
+      let stored = await load(redis, id);
+      const token = req.headers['x-player-token'];
+      const player = findPlayer(stored, token);
+      if (Date.now() - (player.lastSeen ?? 0) > 10000) {
+        try {
+          stored = await locked(redis, id, async () => {
+            const latest = await load(redis, id);
+            const current = findPlayer(latest, token);
+            if (Date.now() - (current.lastSeen ?? 0) > 10000) {
+              authenticate(latest, token);
+              await save(redis, latest);
+            }
+            return latest;
+          });
+        } catch (error) {
+          if (!(error instanceof HttpError && error.status === 409 && error.message === 'Room is busy; retry')) throw error;
         }
-        return { room: stored.room, actions, ...(snapshot ? { snapshot } : {}) };
-      });
+      }
+      const actions = await redis.lrange<TurnAction>(`room:${id}:actions`, Number(raw) + 1, -1);
+      const savedSnapshot = snapshotRaw === undefined ? null : await redis.get<{ seq: number; hash: string; state: unknown }>(`room:${id}:snapshot`);
+      const snapshot = savedSnapshot && savedSnapshot.seq > Number(snapshotRaw) ? savedSnapshot : undefined;
+      if (stored.room.status === 'in_match') {
+        const room = stored.room;
+        return {
+          room, actions, serverNow: Date.now(), ...(snapshot ? { snapshot } : {}), roundSeed: room.roundSeed!, planetSeed: room.planetSeed, levelId: room.levelId, playlist: room.playlist ?? false,
+          schemeId: room.schemeId, scheme: room.scheme, roster: room.players, order: room.players.map((player) => player.id),
+        };
+      }
+      return { room: stored.room, actions, serverNow: Date.now(), ...(snapshot ? { snapshot } : {}) };
     }
     if (!['ready', 'settings', 'start', 'actions', 'snapshot', 'forfeit', 'claim', 'finish'].includes(op ?? '')) return fail(404, 'Endpoint not found');
     method(req, 'POST'); const data = body(req);
@@ -85,16 +96,16 @@ export default async function operation(req: Request, res: Response): Promise<vo
         const player = authenticate(stored, data.playerToken);
         if (room.status === 'finished') return { room };
         if (room.status !== 'in_match' || player.team === undefined) return fail(409, 'Match is not in progress');
+        const opponent = room.players.find((item) => item.id !== player.id);
+        if (opponent && Date.now() - (opponent.lastSeen ?? room.createdAt) <= 40000) return fail(409, 'Opponent is still connected');
         room.status = 'finished'; room.winnerTeam = player.team; room.finishedReason = 'forfeit';
       } else if (op === 'finish') {
         authenticate(stored, data.playerToken);
         if (!Number.isSafeInteger(data.winnerTeam) || (data.winnerTeam as number) < -1 || (data.winnerTeam as number) > 1) return fail(400, 'Invalid winnerTeam');
+        if (!Number.isSafeInteger(data.finalSeq) || (data.finalSeq as number) < -1) return fail(400, 'Invalid finalSeq');
         if (room.status === 'finished') return { room };
         if (room.status !== 'in_match') return fail(409, 'Match is not in progress');
-        if (data.finalSeq !== undefined) {
-          if (!Number.isSafeInteger(data.finalSeq) || (data.finalSeq as number) < -1) return fail(400, 'Invalid finalSeq');
-          if ((data.finalSeq as number) !== await redis.llen(`room:${id}:actions`) - 1) return fail(409, 'Final action is not stored');
-        }
+        if ((data.finalSeq as number) !== await redis.llen(`room:${id}:actions`) - 1) return fail(409, 'Final action is not stored');
         room.status = 'finished'; room.winnerTeam = data.winnerTeam as number; room.finishedReason = 'match';
       } else if (op === 'ready') {
         const player = authenticate(stored, data.playerToken); waiting(room);

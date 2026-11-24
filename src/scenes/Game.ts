@@ -181,8 +181,10 @@ export class Game extends Phaser.Scene {
   private onlineSnapshotAppliedSeq = -1;
   private onlineRemoteWaitSince = 0;
   private onlineDisconnected = false;
+  private warnedUnknownWeapons = new Set<string>();
   private onlineSnapshotPosting = false;
   private onlineResultHandled = false;
+  private onlineClaiming = false;
   private onlineServerEnded = false;
   private pendingOnlineTerminal: FlowEvent | null = null;
   private onlineRecoveryNeedsNextAction = false;
@@ -227,7 +229,7 @@ export class Game extends Phaser.Scene {
     this.onlineNotice = '';
     this.onlineRecoverySeq = null; this.onlineRecoveryDeadline = 0; this.onlineSnapshotAppliedSeq = -1;
     this.onlineRemoteWaitSince = 0; this.onlineDisconnected = false; this.onlineSnapshotPosting = false;
-    this.onlineResultHandled = false;
+    this.onlineResultHandled = false; this.onlineClaiming = false;
     this.onlineServerEnded = false;
     this.pendingOnlineTerminal = null;
     this.onlineRecoveryNeedsNextAction = false;
@@ -253,10 +255,11 @@ export class Game extends Phaser.Scene {
     this.worldLayer.add(nebula);
     const levelArt: Record<PlanetPreset, ArtKey> = { small: 'bg-pebble', medium: 'bg-moss-moon', large: 'bg-dust-giant' };
     const backgroundKey = artKey(this, this.level.backgroundArtKey ?? levelArt[this.match.planetPreset]);
+    let background: Phaser.GameObjects.Image | null = null;
     if (backgroundKey) {
       const source = this.textures.get(backgroundKey).getSourceImage();
       const scale = Math.max(3800 / source.width, 2400 / source.height);
-      const background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale).setAlpha(0.9);
+      background = this.add.image(CENTER.x, CENTER.y, backgroundKey).setDisplaySize(source.width * scale, source.height * scale).setAlpha(0.9);
       this.worldLayer.add(background);
     }
     const random = new Phaser.Math.RandomDataGenerator(['stars']);
@@ -308,7 +311,7 @@ export class Game extends Phaser.Scene {
       const profile = this.profileForTeam(teamIndex);
       const teamSlot = teamSpawnCounts[teamIndex]++;
       const planets = this.terrain.planets;
-      const preferredPlanet = this.level.spawnRules.spreadTeams && planets.length > 1 ? index % planets.length : 0;
+      const preferredPlanet = this.level.spawnRules.spreadTeams && planets.length > 1 ? (teamIndex + teamSlot) % planets.length : 0;
       let spawn: { position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2; planetIndex: number } | null = null;
       for (let planetOffset = 0; planetOffset < planets.length && !spawn; planetOffset++) {
         const planetIndex = (preferredPlanet + planetOffset) % planets.length;
@@ -404,6 +407,11 @@ export class Game extends Phaser.Scene {
     this.hint.setPosition(35, 90);
     const cameraMarginX = WIDTH / this.cameraRig.fitZoom / 2;
     const cameraMarginY = HEIGHT / this.cameraRig.fitZoom / 2;
+    if (background) {
+      const source = this.textures.get(background.texture.key).getSourceImage();
+      const scale = Math.max(2 * (this.worldHalf + cameraMarginX) / source.width, 2 * (this.worldHalf + cameraMarginY) / source.height);
+      background.setDisplaySize(source.width * scale, source.height * scale);
+    }
     this.cameras.main.setBounds(CENTER.x - this.worldHalf - cameraMarginX, CENTER.y - this.worldHalf - cameraMarginY,
       (this.worldHalf + cameraMarginX) * 2, (this.worldHalf + cameraMarginY) * 2).ignore(this.uiLayer);
     const uiCamera = this.cameras.add(0, 0, WIDTH, HEIGHT);
@@ -529,6 +537,11 @@ export class Game extends Phaser.Scene {
       Phaser.Math.Distance.Between(pos.x, pos.y, CENTER.x, CENTER.y) > hazard.radius);
   }
 
+  private outsidePlayableWorld(pos: Vec2): boolean {
+    return Boolean(this.gravityWellNormalAt(pos, 0)) || this.outsideBoundaryRing(pos) ||
+      Math.abs(pos.x - CENTER.x) > this.worldHalf || Math.abs(pos.y - CENTER.y) > this.worldHalf;
+  }
+
   private getCameraFrame(): CameraFrame {
     let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
     for (const planet of this.terrain.planets) {
@@ -560,7 +573,16 @@ export class Game extends Phaser.Scene {
     }
   }
 
-  private shrinkAtmosphere(): void { this.worldHalf = Math.max(360, this.worldHalf - 80); }
+  private atmosphereFloor(): number {
+    if (this.terrain.planets.length === 1) return 360;
+    return Math.ceil(Math.max(360, ...this.terrain.planets.map((planet) =>
+      Math.max(Math.abs(planet.center.x - CENTER.x), Math.abs(planet.center.y - CENTER.y)) + planet.gravityRadius * 0.97,
+    )));
+  }
+
+  private shrinkAtmosphere(): void {
+    this.worldHalf = Math.max(Math.min(this.atmosphereFloor(), this.worldHalf), this.worldHalf - 80);
+  }
 
   private announceTurn(name: string): void {
     const seconds = this.match.scheme.hotSeatHandoffSec;
@@ -593,8 +615,8 @@ export class Game extends Phaser.Scene {
   }
 
   private drawOnlineControls(): void {
-    this.onlineStatus = this.add.text(35, 38, '', { fontFamily: 'sans-serif', fontSize: '27px', color: '#72e0cb', backgroundColor: '#101a28', padding: { x: 14, y: 10 } });
-    this.onlineExitButton = this.add.text(1675, 38, t('leaveOnline'), { fontFamily: 'sans-serif', fontSize: '24px', color: '#ffffff', backgroundColor: '#20354b', padding: { x: 18, y: 12 } }).setInteractive({ useHandCursor: true });
+    this.onlineStatus = this.add.text(35, 125, '', { fontFamily: 'sans-serif', fontSize: '27px', color: '#72e0cb', backgroundColor: '#101a28', padding: { x: 14, y: 10 } });
+    this.onlineExitButton = this.add.text(WIDTH - 35, 125, t('leaveOnline'), { fontFamily: 'sans-serif', fontSize: '24px', color: '#ffffff', backgroundColor: '#20354b', padding: { x: 18, y: 12 } }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.onlineExitButton.on('pointerdown', () => this.requestOnlineExit());
     this.onlineConfirmText = this.add.text(WIDTH / 2, 850, t('confirmLeave'), { fontFamily: 'sans-serif', fontSize: '30px', color: '#ffffff', backgroundColor: '#101a28', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
     this.onlineConfirmButton = this.add.text(790, 930, t('confirm'), { fontFamily: 'sans-serif', fontSize: '26px', color: '#ffffff', backgroundColor: '#a43e4b', padding: { x: 24, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
@@ -664,8 +686,8 @@ export class Game extends Phaser.Scene {
       this.onlineLastSeq = Math.max(this.onlineLastSeq, action.seq);
       this.onlineNotice = '';
       await this.flushOnlineSnapshot();
-    } catch {
-      if (generation === this.onlineGeneration) this.onlineNotice = t('onlineNetworkError');
+    } catch (error) {
+      if (generation === this.onlineGeneration && !(error instanceof OnlineApiError && error.status === 409)) this.onlineNotice = t('onlineNetworkError');
     } finally {
       if (generation === this.onlineGeneration) this.onlinePosting = false;
     }
@@ -681,7 +703,7 @@ export class Game extends Phaser.Scene {
       await this.flushOnlineSnapshot();
       if (generation !== this.onlineGeneration) return;
       const snapshotQuery = this.onlineRecoverySeq === null ? '' : `&snapshotSince=${this.onlineRecoverySeq - 1}`;
-      const result = await onlineRequest<{ room: { status: string; winnerTeam?: number; finishedReason?: string }; actions?: TurnAction[]; snapshot?: { seq: number; hash: string; state: OnlineSnapshot } }>(
+      const result = await onlineRequest<{ room: { status: string; winnerTeam?: number; finishedReason?: string; players?: { id: string; lastSeen?: number }[] }; serverNow?: number; actions?: TurnAction[]; snapshot?: { seq: number; hash: string; state: OnlineSnapshot } }>(
         `/api/rooms/${this.onlineRoomCode}/state?since=${this.onlineLastSeq}${snapshotQuery}`, undefined, this.onlinePlayerToken,
       );
       if (generation !== this.onlineGeneration) return;
@@ -693,6 +715,18 @@ export class Game extends Phaser.Scene {
         this.onlineServerEnded = true;
       }
       this.onlineNotice = '';
+      const rival = result.room.players?.find((player) => player.id !== this.onlinePlayerId);
+      const active = this.actors[this.turns.active];
+      const waitingOnRival = Boolean(active && active.team !== this.onlineTeam) || this.onlineRemoteWaitSince > 0;
+      const rivalStale = result.serverNow === undefined
+        ? Boolean(this.onlineRemoteWaitSince && Date.now() - this.onlineRemoteWaitSince >= this.match.turnTimeSec * 2000 + 45000)
+        : result.serverNow - (rival?.lastSeen ?? result.serverNow) > 45000;
+      if (!rivalStale || !waitingOnRival || this.onlineServerEnded) {
+        this.onlineDisconnected = false;
+      } else {
+        this.onlineDisconnected = true;
+        this.onlineNotice = t('opponentDisconnected');
+      }
       for (const action of result.actions ?? []) {
         if (action.seq <= this.onlineLastSeq) continue;
         if (action.seq < this.actions.length) { this.onlineLastSeq = action.seq; continue; }
@@ -701,10 +735,11 @@ export class Game extends Phaser.Scene {
         if (!active || active.team === this.onlineTeam || action.team !== active.team || action.insectId !== this.turns.active) break;
         this.onlineReplayAction = action;
         if (!action.selects?.length && action.weaponId !== this.weapon.id) {
-          this.weapon = this.weapons.get(action.weaponId)!;
+          this.weapon = this.weaponOr(action.weaponId);
           this.action.weaponId = this.weapon.id;
         }
         this.onlineRemoteWaitSince = 0;
+        this.onlineDisconnected = false;
         this.inputSource = new ReplayInputSource(action, () => this.tick);
         this.onlineNotice = '';
         break;
@@ -712,8 +747,8 @@ export class Game extends Phaser.Scene {
       if (this.onlineRecoverySeq !== null && result.snapshot?.seq === this.onlineRecoverySeq && result.snapshot.hash === result.snapshot.state.hash) {
         this.applyOnlineSnapshot(result.snapshot.state);
       }
-    } catch {
-      if (generation === this.onlineGeneration) this.onlineNotice = t('onlineNetworkError');
+    } catch (error) {
+      if (generation === this.onlineGeneration && !(error instanceof OnlineApiError && error.status === 409)) this.onlineNotice = t('onlineNetworkError');
     } finally {
       if (generation === this.onlineGeneration) {
         if (this.onlineRecoverySeq !== null && Date.now() >= this.onlineRecoveryDeadline) {
@@ -722,10 +757,6 @@ export class Game extends Phaser.Scene {
           if (this.onlineRecoveryNeedsNextAction) this.startAction();
           this.onlineRecoveryNeedsNextAction = false;
           this.completePendingOnlineTerminal();
-        }
-        if (this.onlineRemoteWaitSince && !this.onlineServerEnded && !this.onlineDisconnected && Date.now() - this.onlineRemoteWaitSince >= this.match.turnTimeSec * 1000 + 15000) {
-          this.onlineDisconnected = true;
-          this.onlineNotice = t('opponentDisconnected');
         }
         this.onlinePolling = false;
         this.updateOnlineStatus();
@@ -775,7 +806,7 @@ export class Game extends Phaser.Scene {
       if (generation === this.onlineGeneration) {
         if (error instanceof OnlineApiError && error.status === 409 && /newer snapshot|conflicting snapshot/i.test(error.message)) {
           this.pendingOnlineSnapshots = this.pendingOnlineSnapshots.filter((item) => item.seq !== snapshot.seq);
-        } else this.onlineNotice = t('onlineNetworkError');
+        } else if (!(error instanceof OnlineApiError && error.status === 409)) this.onlineNotice = t('onlineNetworkError');
       }
     } finally {
       if (generation === this.onlineGeneration) this.onlineSnapshotPosting = false;
@@ -810,13 +841,13 @@ export class Game extends Phaser.Scene {
     if (snapshot.damageSources) this.damageSources = { ...snapshot.damageSources };
     if (snapshot.statusSources) this.statusSources = { ...snapshot.statusSources };
     this.wind = { ...snapshot.wind }; this.simParticles.restore(snapshot.simParticles); this.objects.restore(snapshot.worldObjects);
-    this.projectiles.restore(snapshot.projectiles, (id) => this.weapons.get(id)!);
+    this.projectiles.restore(snapshot.projectiles, (id) => this.weaponOr(id));
     this.sprayHits = structuredClone(snapshot.sprayHits); this.fireCooldown = { ...snapshot.fireCooldown };
     this.scorches = structuredClone(snapshot.scorches); this.wingEnergy = snapshot.wingEnergy; this.wingActive = snapshot.wingActive;
     this.sprayMs = snapshot.sprayMs; this.emitted = snapshot.emitted; this.simTicks = snapshot.simTicks; this.tick = snapshot.tick;
     this.hitStop = snapshot.hitStop; this.charging = snapshot.charging; this.chargeMs = snapshot.chargeMs;
     this.fireHeld = snapshot.fireHeld; this.jumpHeld = snapshot.jumpHeld; this.shotCount = snapshot.shotCount; this.action = structuredClone(snapshot.currentAction);
-    this.weapon = this.weapons.get(this.action.weaponId)!; this.turnRandom = matchRandom(this.roundSeed, this.action.seq, 1); this.turnRandom();
+    this.weapon = this.weaponOr(this.action.weaponId); this.turnRandom = matchRandom(this.roundSeed, this.action.seq, 1); this.turnRandom();
     this.onlineLastSeq = Math.max(this.onlineLastSeq, snapshot.seq); this.onlineSnapshotAppliedSeq = snapshot.seq;
     this.onlineRecoverySeq = null; this.onlineRecoveryDeadline = 0; this.onlineDesyncText.setText(''); this.onlineRecoveryNeedsNextAction = false;
     this.onlineRemoteWaitSince = this.actors[this.turns.active]?.team === this.onlineTeam ? 0 : Date.now();
@@ -832,13 +863,22 @@ export class Game extends Phaser.Scene {
     else if (event.type === 'match') this.endMatch(event.winner);
   }
 
-  private winByAbandonment(): void {
-    if (!this.online || this.onlineResultHandled) return;
-    this.onlineResultHandled = true;
-    void onlineRequest(`/api/rooms/${this.onlineRoomCode}/claim`, { playerToken: this.onlinePlayerToken }).catch(() => undefined);
-    const scores = [...this.flow.scores]; scores[this.onlineTeam] = (scores[this.onlineTeam] ?? 0) + 1;
-    this.clearOnlineSession();
-    this.scene.start('Score', { match: this.match, scores, winner: this.onlineTeam, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+  private async winByAbandonment(): Promise<void> {
+    if (!this.online || this.onlineResultHandled || this.onlineClaiming) return;
+    const generation = this.onlineGeneration;
+    this.onlineClaiming = true;
+    try {
+      const result = await onlineRequest<{ room: { winnerTeam?: number; finishedReason?: string } }>(`/api/rooms/${this.onlineRoomCode}/claim`, { playerToken: this.onlinePlayerToken });
+      if (generation === this.onlineGeneration && result.room.winnerTeam !== undefined) this.finishOnlineResult(result.room.winnerTeam, result.room.finishedReason === 'forfeit');
+    } catch (error) {
+      if (generation !== this.onlineGeneration) return;
+      if (error instanceof OnlineApiError && error.status === 409) {
+        this.onlineDisconnected = false; this.onlineNotice = '';
+      } else this.onlineNotice = t('onlineNetworkError');
+      this.updateOnlineStatus();
+    } finally {
+      if (generation === this.onlineGeneration) this.onlineClaiming = false;
+    }
   }
 
   private finishOnlineResult(winner: number, forfeit: boolean): void {
@@ -1040,8 +1080,7 @@ export class Game extends Phaser.Scene {
           this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
           this.applyFallDamage(actor, landingSpeed);
         }
-        if (this.gravityWellNormalAt(actor.position, 0) || this.outsideBoundaryRing(actor.position) ||
-            Math.abs(actor.position.x - CENTER.x) > this.worldHalf || Math.abs(actor.position.y - CENTER.y) > this.worldHalf) this.kill(actor);
+        if (this.outsidePlayableWorld(actor.position)) this.kill(actor);
       }
       this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind);
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
@@ -1052,6 +1091,14 @@ export class Game extends Phaser.Scene {
         this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500);
       });
       this.checkCratePickups();
+    }
+    for (let index = this.objects.bodies.length - 1; index >= 0; index--) {
+      const body = this.objects.bodies[index];
+      if (!body.data.static && this.outsidePlayableWorld(body.pos)) this.objects.bodies.splice(index, 1);
+    }
+    for (let index = 0; index < this.simParticles.pool.length; index++) {
+      const particle = this.simParticles.pool[index];
+      if (particle && this.outsidePlayableWorld(particle)) this.simParticles.pool[index] = null;
     }
     const quantize = (value: number): number => Math.round(value * 256) / 256;
     for (const actor of this.actors) {
@@ -1120,6 +1167,16 @@ export class Game extends Phaser.Scene {
   private availableWeapons(): WeaponDef[] {
     const enabled = this.weapons.all().filter((weapon) => weapon.id === 'skip' || this.match.scheme.weapons[weapon.id as keyof typeof this.match.scheme.weapons]?.enabled);
     return enabled.length ? enabled : [this.weapons.get('skip')!];
+  }
+
+  private weaponOr(id: string): WeaponDef {
+    const weapon = this.weapons.get(id);
+    if (weapon) return weapon;
+    if (!this.warnedUnknownWeapons.has(id)) {
+      this.warnedUnknownWeapons.add(id);
+      console.warn(`Unknown weapon id: ${id}; using skip`);
+    }
+    return this.weapons.get('skip')!;
   }
 
   private defaultWeaponId(): string {
@@ -1345,6 +1402,7 @@ export class Game extends Phaser.Scene {
     if (!this.match.scheme.fallDamage || landingSpeed <= 620 || actor.hp <= 0) return;
     const amount = Math.min(30, 1 + Math.floor((landingSpeed - 620) / 35));
     actor.hp -= amount;
+    this.recordDamage(actor, amount, this.action?.team ?? -1);
     this.pendingFlashes.push(actor);
     this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
     sfx.play('hit');

@@ -1,8 +1,8 @@
 import { body, fail, handler, method, optionalText, text, type Request, type Response } from './_lib/http.js';
 
-function amount(value: unknown, name: string): number {
+function amount(value: unknown, name: string, max: number): number {
   if (value === undefined) return 0;
-  if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > 10000000) return fail(400, `Invalid ${name}`);
+  if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > max) return fail(400, `Invalid ${name}`);
   return value as number;
 }
 export default async function scores(req: Request, res: Response): Promise<void> {
@@ -19,8 +19,8 @@ export default async function scores(req: Request, res: Response): Promise<void>
     if (data.levelId !== undefined) text(data.levelId, 'levelId', 64);
     if (data.schemeId !== undefined) text(data.schemeId, 'schemeId', 64);
     const species = optionalText(data.species, 'species', 64, '');
-    const rounds = amount(data.roundsWon, 'roundsWon');
-    const damage = amount(data.damageDealt, 'damageDealt'); const kills = amount(data.kills, 'kills');
+    const rounds = amount(data.roundsWon, 'roundsWon', 9);
+    const damage = amount(data.damageDealt, 'damageDealt', 20000); const kills = amount(data.kills, 'kills', 64);
     const points = (data.result === 'win' ? 3 : data.result === 'draw' ? 1 : 0) + kills + Math.floor(damage / 50);
     await redis.eval(`
       redis.call('ZINCRBY', KEYS[1], ARGV[1], ARGV[2])

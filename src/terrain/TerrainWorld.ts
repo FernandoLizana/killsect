@@ -17,13 +17,18 @@ export class TerrainWorld {
   isSolidAt(x: number, y: number): boolean { return this.isSolid({ x, y }); }
 
   planetIndexAt(pos: Vec2, preferredIndex?: number): number {
-    const solid = this.planets.map((planet, index) => ({ planet, index }))
-      .filter(({ planet }) => planet.isSolid(pos));
-    if (preferredIndex !== undefined && solid.some(({ index }) => index === preferredIndex)) return preferredIndex;
-    const candidates = solid.length ? solid : this.planets.map((planet, index) => ({ planet, index }));
+    let hasSolid = false;
+    for (let index = 0; index < this.planets.length; index++) {
+      if (this.planets[index].isSolid(pos)) {
+        if (index === preferredIndex) return index;
+        hasSolid = true;
+      }
+    }
     let bestIndex = 0;
     let bestDistance = Infinity;
-    for (const { planet, index } of candidates) {
+    for (let index = 0; index < this.planets.length; index++) {
+      const planet = this.planets[index];
+      if (hasSolid && !planet.isSolid(pos)) continue;
       const dx = pos.x - planet.center.x;
       const dy = pos.y - planet.center.y;
       const expected = surfaceRadius(Math.atan2(dy, dx), planet.seed, planet.preset, planet.radiusScale);
@@ -63,8 +68,9 @@ export class TerrainWorld {
       const softening = Math.max(8, radius * 0.18);
       const distanceSquared = dx * dx + dy * dy;
       const softenedSquared = distanceSquared + softening * softening;
-      const scale = planet.gravityStrength * Math.pow(radius * radius + softening * softening, 1.5) /
-        (radius * Math.pow(softenedSquared, 1.5));
+      const softenedRadiusSquared = radius * radius + softening * softening;
+      const scale = planet.gravityStrength * softenedRadiusSquared * Math.sqrt(softenedRadiusSquared) /
+        (radius * softenedSquared * Math.sqrt(softenedSquared));
       x += dx * scale;
       y += dy * scale;
     }
@@ -73,8 +79,9 @@ export class TerrainWorld {
       const dy = well.center.y - pos.y;
       const distanceSquared = dx * dx + dy * dy;
       const softenedSquared = distanceSquared + well.softening * well.softening;
-      const scale = well.gravityStrength * Math.pow(well.radius * well.radius + well.softening * well.softening, 1.5) /
-        (well.radius * Math.pow(softenedSquared, 1.5));
+      const softenedRadiusSquared = well.radius * well.radius + well.softening * well.softening;
+      const scale = well.gravityStrength * softenedRadiusSquared * Math.sqrt(softenedRadiusSquared) /
+        (well.radius * softenedSquared * Math.sqrt(softenedSquared));
       x += dx * scale;
       y += dy * scale;
     }

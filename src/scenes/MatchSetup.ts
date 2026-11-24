@@ -46,7 +46,7 @@ export class MatchSetup extends MenuScene {
     if (this.showingProfile) { this.renderProfileEditor(); return; }
     if (this.showingOptions) { this.renderSchemeEditor(); return; }
     this.panel(530, 445, 720, 570); this.panel(1390, 445, 840, 570); this.panel(960, 830, 1580, 150);
-    this.text(530, 210, t('planet'), 40); this.text(1390, 210, t('teams'), 40);
+    this.text(530, 210, t('level'), 40); this.text(1390, 210, t('teams'), 40);
     const level = getLevelDef(state.match.levelId);
     if (!this.preview || !this.preview.terrain.every((terrain) => terrain.image.active) || this.preview.seed !== state.match.planetSeed || this.preview.levelId !== level.id) {
       this.preview?.terrain.forEach((terrain) => { if (terrain.image.active) terrain.image.destroy(); });

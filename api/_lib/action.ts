@@ -6,7 +6,8 @@ function number(value: unknown): boolean { return typeof value === 'number' && N
 export function action(value: unknown): TurnAction {
   const item = object(value);
   if (!integer(item.turn) || !integer(item.seq) || !integer(item.team) || !integer(item.insectId)) return fail(400, 'Invalid action identifiers');
-  text(item.weaponId, 'weaponId', 64); text(item.hash, 'hash', 128);
+  if (typeof item.weaponId !== 'string' || !/^[a-z0-9_]{1,32}$/.test(item.weaponId)) return fail(400, 'Invalid weaponId');
+  text(item.hash, 'hash', 128);
   if (!Array.isArray(item.moves) || item.moves.length > 20000) return fail(400, 'Invalid moves');
   let last = -1;
   for (const entry of item.moves) {

@@ -15,7 +15,7 @@ export class CameraRig {
 
   constructor(private readonly camera: Phaser.Cameras.Scene2D.Camera, frame: CameraFrame, webgl: boolean) {
     this.center = frame.center;
-    this.fitZoom = Math.min((WIDTH - 80) / (frame.bounds.width + frame.padding * 2), (HEIGHT - 80) / (frame.bounds.height + frame.padding * 2));
+    this.fitZoom = Math.min((WIDTH - 80) / (frame.bounds.width + frame.padding * 2), (HEIGHT - 80 - 90) / (frame.bounds.height + frame.padding * 2));
     this.zoom = this.fitZoom * 1.3;
     if (webgl) {
       try {
@@ -50,9 +50,10 @@ export class CameraRig {
   update(active: Vec2, projectile: Vec2 | undefined, now: number): void {
     this.camera.setZoom(Phaser.Math.Linear(this.camera.zoom, this.framed ? this.fitZoom : this.zoom, 0.1));
     const focus = this.framed ? this.center : projectile ?? (this.impactFocus && now < this.impactFocus.until ? this.impactFocus : active);
+    const focusY = this.framed ? this.center.y - 45 / this.camera.zoom : focus.y;
     this.camera.centerOn(
       Phaser.Math.Linear(this.camera.midPoint.x, focus.x, 0.08),
-      Phaser.Math.Linear(this.camera.midPoint.y, focus.y, 0.08),
+      Phaser.Math.Linear(this.camera.midPoint.y, focusY, 0.08),
     );
     if (this.pendingShake) {
       this.camera.shake(this.pendingShake.duration, this.pendingShake.intensity);
