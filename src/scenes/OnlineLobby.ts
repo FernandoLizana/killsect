@@ -1,19 +1,30 @@
 import Phaser from 'phaser';
 import { defaultMatch, saveMatch, state, type PlanetPreset } from '../config/matchConfig';
 import { applySchemeToMatch, saveScheme, sanitizeScheme } from '../config/scheme';
-import { cycleSchemeField, schemeEditorHtml, selectSchemePreset } from '../config/schemeEditor';
+import { cycleSchemeField, schemeEditorHtml, schemeFingerprint, schemePresetCardsHtml, schemeSummaryHtml, selectSchemePreset } from '../config/schemeEditor';
 import { t, type TextKey } from '../i18n';
 import { getLevelDef, levelDefs } from '../levels/registry';
 import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
 import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex } from '../profile/playerProfile';
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
+import { schemeIconSources, textureDataUrl } from '../ui/schemeIcons';
+import { weaponIconIds, type WeaponIconId } from '../ui/weaponIcons';
 
 const CODE_KEY = 'killsect.online.room';
 const TOKEN_KEY = 'killsect.online.token';
 const NAME_KEY = 'killsect.online.name';
+const weaponNames: Record<WeaponIconId, TextKey> = {
+  bazooka: 'bazooka', gall_grenade: 'gall', egg_sac: 'eggSac', skip: 'skip', formic_spit: 'spit', hopper_kick: 'kick',
+  blast_cocoon: 'cocoon', antlion_pit: 'pit', insecticide: 'insecticide', flamethrower: 'flamethrower', wings: 'wings',
+};
 function schemeTitle(id: string): string {
-  return t(id === 'acorn-only' ? 'presetAcornOnly' : id === 'melee' ? 'presetMelee' : id === 'custom' ? 'schemeCustom' : 'classic');
+  const keys: Record<string, TextKey> = {
+    'acorn-only': 'presetAcornOnly', melee: 'presetMelee', ultraviolento: 'presetUltraviolento',
+    ajedrecista: 'presetAjedrecista', 'armas-limitadas': 'presetArmasLimitadas', relampago: 'presetRelampago',
+    custom: 'schemeCustom',
+  };
+  return t(keys[id] ?? 'classic');
 }
 
 function levelName(levelId: string): string { return t(getLevelDef(levelId).nameKey as TextKey); }
@@ -46,6 +57,8 @@ export class OnlineLobby extends Phaser.Scene {
   private draftPlaylist: boolean | null = null;
   private initialRender = true;
   private transitionPending = false;
+  private noticeTimer = 0;
+  private guestResetKey = '';
   private readonly onInput = (event: Event): void => {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
     if (input.name === 'playerName') {
@@ -73,22 +86,35 @@ export class OnlineLobby extends Phaser.Scene {
       return;
     }
     if (this.room && this.isHost) {
+      const onlineMode = target.closest<HTMLButtonElement>('[data-online-mode]')?.dataset.onlineMode;
+      const killTarget = target.closest<HTMLButtonElement>('[data-online-kill-target]');
       const preset = target.closest<HTMLButtonElement>('[data-scheme-preset]');
       const field = target.closest<HTMLButtonElement>('[data-scheme-field]')?.dataset.schemeField;
-      if (preset) {
+      let changed = false;
+      if (onlineMode === 'classic' || onlineMode === 'deathmatch') {
+        if (state.scheme.onlineMode !== onlineMode) {
+          state.scheme.onlineMode = onlineMode;
+          state.scheme.id = 'custom';
+          changed = true;
+        }
+      } else if (killTarget) {
+        const values = [5, 10, 15] as const;
+        state.scheme.killTarget = values[(values.indexOf(state.scheme.killTarget) + 1) % values.length]!;
+        state.scheme.id = 'custom';
+        changed = true;
+      } else if (preset) {
         const selected = selectSchemePreset(preset.dataset.schemePreset ?? '');
-        if (selected) Object.assign(state.scheme, selected);
-      } else if (field) cycleSchemeField(state.scheme, field);
-      else if (target.closest('[data-scheme-open]')) {
-        const details = this.root.querySelector<HTMLDetailsElement>('details.scheme-settings');
-        if (details) details.open = !details.open;
-        return;
-      } else if (target.closest('[data-scheme-preset], [data-scheme-field]')) return;
-      else {
-        const schemeControl = target.closest('[data-scheme-preset], [data-scheme-field]');
-        if (schemeControl) return;
+        if (selected) {
+          const currentMode = state.scheme.onlineMode;
+          const currentKillTarget = state.scheme.killTarget;
+          Object.assign(state.scheme, selected, { onlineMode: currentMode, killTarget: currentKillTarget });
+          changed = true;
+        }
+      } else if (field) {
+        cycleSchemeField(state.scheme, field);
+        changed = true;
       }
-      if (preset || field) {
+      if (changed) {
         state.match.scheme = state.scheme; applySchemeToMatch(state.match, state.scheme); saveScheme(state.scheme); saveMatch(); this.render();
         return;
       }
@@ -101,6 +127,7 @@ export class OnlineLobby extends Phaser.Scene {
 
   create(): void {
     this.closed = false;
+    window.clearTimeout(this.noticeTimer); this.noticeTimer = 0; this.guestResetKey = '';
     this.initialRender = true; this.transitionPending = false;
     this.draftLevelId = null; this.draftPlaylist = null;
     this.name = profileState.playerName || sessionStorage.getItem(NAME_KEY) || '';
@@ -124,6 +151,7 @@ export class OnlineLobby extends Phaser.Scene {
     this.closed = true;
     window.clearInterval(this.roomListTimer);
     window.clearInterval(this.roomTimer);
+    window.clearTimeout(this.noticeTimer);
     this.root?.removeEventListener('input', this.onInput);
     this.root?.removeEventListener('change', this.onInput);
     this.root?.removeEventListener('click', this.onClick);
@@ -214,6 +242,7 @@ export class OnlineLobby extends Phaser.Scene {
 
   private useRoom(code: string, token: string, room: OnlineRoom, playerId: string): void {
     this.room = room; this.playerId = playerId; this.playerToken = token;
+    this.guestResetKey = '';
     this.isHost = room.hostId === playerId;
     if (this.isHost && room.status === 'waiting' && room.scheme) {
       state.scheme = sanitizeScheme(room.scheme); state.match.scheme = state.scheme;
@@ -278,8 +307,16 @@ export class OnlineLobby extends Phaser.Scene {
       try {
         const result = await onlineRequest<{ room: OnlineRoom } & Partial<OnlineStartPayload>>(`/api/rooms/${code}/state`, undefined, this.playerToken);
         if (this.closed) return;
+        const previousRoom = this.room;
+        const previousPlayer = previousRoom?.players.find((item) => item.id === this.playerId);
         this.room = result.room;
         this.isHost = result.room.hostId === this.playerId;
+        const currentPlayer = result.room.players.find((item) => item.id === this.playerId);
+        if (!this.isHost && previousRoom?.status === 'waiting' && result.room.status === 'waiting'
+          && (previousPlayer?.ready || currentPlayer?.ready)
+          && this.roomRuleKey(previousRoom) !== this.roomRuleKey(result.room)) {
+          void this.unreadyGuestAfterRuleChange(result.room, this.roomRuleKey(result.room));
+        }
         if (result.room.status !== 'waiting') this.startPayload = result.roundSeed === undefined ? this.payloadFromRoom(result.room) : result as OnlineStartPayload;
         this.render();
         if (result.room.status === 'finished') window.clearInterval(this.roomTimer);
@@ -308,6 +345,28 @@ export class OnlineLobby extends Phaser.Scene {
       if (this.closed) return;
       this.room = result.room; this.render();
     });
+  }
+
+  private roomRuleKey(room: OnlineRoom): string {
+    return `${schemeFingerprint(sanitizeScheme(room.scheme))}|${room.levelId}|${room.playlist ?? false}`;
+  }
+
+  private async unreadyGuestAfterRuleChange(room: OnlineRoom, key: string): Promise<void> {
+    if (this.guestResetKey === key) return;
+    this.guestResetKey = key;
+    this.error = '';
+    const notice = t('hostChangedRules');
+    this.notice = notice;
+    window.clearTimeout(this.noticeTimer);
+    this.noticeTimer = window.setTimeout(() => {
+      if (this.notice === notice) { this.notice = ''; this.render(); }
+    }, 4000);
+    this.render();
+    try {
+      const result = await onlineRequest<{ room: OnlineRoom }>(`/api/rooms/${room.code}/ready`, { playerToken: this.playerToken, ready: false });
+      if (this.closed) return;
+      if (this.room && this.roomRuleKey(this.room) === key) { this.room = result.room; this.render(); }
+    } catch { /* The one-time reset must not retrigger on every poll. */ }
   }
 
   private async saveSettings(): Promise<void> {
@@ -348,7 +407,8 @@ export class OnlineLobby extends Phaser.Scene {
     if (!this.room || !this.startPayload || this.transitionPending) return;
     const scheme = sanitizeScheme(this.startPayload.scheme);
     const match = {
-      ...structuredClone(defaultMatch), mode: 'classic' as const, scheme, planetSeed: this.startPayload.planetSeed,
+      ...structuredClone(defaultMatch), mode: scheme.onlineMode === 'deathmatch' ? 'deathmatch' as const : 'classic' as const,
+      killTarget: scheme.killTarget, scheme, planetSeed: this.startPayload.planetSeed,
       levelId: this.startPayload.levelId, playlist: this.startPayload.playlist ?? false, planetPreset: levelPreset(this.startPayload.levelId),
       teams: this.startPayload.roster.slice(0, 2).map((player, index) => {
         const profile = teamFromPayload(player.profile);
@@ -419,7 +479,7 @@ export class OnlineLobby extends Phaser.Scene {
     list.innerHTML = this.publicRooms.length ? this.publicRooms.map((room) => `
       <button class="room-card" data-action="join:${escapeHtml(room.code)}">
         <strong>${escapeHtml(room.name)}</strong><span>${escapeHtml(room.hostName)} · ${room.playerCount}/${room.maxPlayers}</span>
-        <span>${escapeHtml(levelName(room.levelId))} · ${escapeHtml(room.schemeId)}</span>
+        <span>${escapeHtml(levelName(room.levelId))} · ${escapeHtml(schemeTitle(room.schemeId))}</span>
       </button>`).join('') : `<p>${escapeHtml(t('noRooms'))}</p>`;
   }
 
@@ -437,6 +497,11 @@ export class OnlineLobby extends Phaser.Scene {
     const profileExpanded = this.root.querySelector<HTMLDetailsElement>('details.profile-settings')?.open ?? false;
     const schemeExpanded = this.root.querySelector<HTMLDetailsElement>('details.scheme-settings')?.open ?? false;
     const style = `<style>
+      #online-lobby .scheme-style-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}#online-lobby .scheme-style-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;min-height:148px;text-align:left;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;padding:10px;cursor:pointer}#online-lobby .scheme-style-card.selected{border-color:#ffcf6b;background:#294a31}#online-lobby .scheme-style-card strong{font-family:${FONT_TITLE};color:#ffcf6b;font-size:19px}#online-lobby .scheme-style-card>span{font-size:15px}#online-lobby .scheme-style-card:hover{border-color:#8fd16a;background:#527c45}
+      #online-lobby .online-mode-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}#online-lobby .online-mode-card{display:flex;flex-direction:column;gap:6px;min-height:90px;text-align:left;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;padding:12px;cursor:pointer}#online-lobby .online-mode-card.selected{border-color:#ffcf6b;background:#294a31}#online-lobby .online-mode-card strong{font-family:${FONT_TITLE};font-size:21px;color:#ffcf6b}#online-lobby .online-mode-card span{font-size:16px}#online-lobby .online-mode-card:hover{border-color:#8fd16a;background:#527c45}#online-lobby .online-kill-target{display:flex;align-items:center;justify-content:center;gap:12px;margin:8px}#online-lobby .online-kill-target button{min-width:100px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#ffcf6b;font-size:20px;padding:8px;cursor:pointer}
+      #online-lobby .scheme-current{display:flex;align-items:center;justify-content:center;gap:12px;margin:8px 0;color:#ffcf6b}#online-lobby .scheme-current strong{font-family:${FONT_TITLE};font-size:24px}#online-lobby .scheme-current code{font:18px ${FONT_UI};color:#a9b6a0;background:#162435;border:1px solid #5a3d2b;padding:4px 8px}
+      #online-lobby .scheme-summary{display:flex;flex-wrap:wrap;gap:6px;margin:5px 0}#online-lobby .scheme-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #52667c;border-radius:4px;background:#162435;font-size:15px}#online-lobby .scheme-chip img{image-rendering:pixelated}
+      #online-lobby .scheme-weapons{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin:8px 0}#online-lobby .scheme-weapon-icon{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border:1px solid #5a3d2b;border-radius:4px;background:#162435;font-size:19px}#online-lobby .scheme-weapon-icon img{width:32px;height:32px;image-rendering:pixelated}#online-lobby .scheme-weapon-icon b{color:#ffcf6b}#online-lobby .guest-scheme h3{font-family:${FONT_TITLE};color:#72e0cb}
       @keyframes lobby-enter{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
       @keyframes lobby-fade{from{opacity:0}to{opacity:1}}
       #online-lobby,#online-lobby *{font-family:${FONT_UI}}
@@ -451,7 +516,7 @@ export class OnlineLobby extends Phaser.Scene {
       #online-lobby .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}#online-lobby .online-btn,#online-lobby .room-card{border:3px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}#online-lobby .online-btn:hover,#online-lobby .room-card:hover,#online-lobby .scheme-presets button:hover,#online-lobby .scheme-row button:hover{border-color:#8fd16a;background:#527c45}#online-lobby button:focus-visible,#online-lobby input:focus-visible,#online-lobby select:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}#online-lobby .online-btn:disabled{opacity:.55}
       #online-lobby .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}#online-lobby .room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}#online-lobby .room-card strong{font-size:24px}
       #online-lobby .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}#online-lobby .online-notice{color:#a7f2ce;margin:10px}#online-lobby .room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}#online-lobby .player-row{padding:10px;border-bottom:1px solid #52667c}#online-lobby .player-row span{margin-left:10px;color:#9be6d6}#online-lobby .small-note{font-size:20px;color:#bcc8d8}#online-lobby .online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
-      @media(max-width:900px){#online-lobby .online-grid{grid-template-columns:1fr}#online-lobby .online-panel{padding:20px 24px}#online-lobby .room-list{grid-template-columns:1fr}#online-lobby .room-code{font-size:54px;letter-spacing:8px}#online-lobby .online-panel h1{font-size:38px}}
+      @media(max-width:900px){#online-lobby .online-grid{grid-template-columns:1fr}#online-lobby .scheme-style-cards{grid-template-columns:repeat(2,minmax(0,1fr))}#online-lobby .scheme-weapons{grid-template-columns:repeat(3,minmax(0,1fr))}#online-lobby .online-panel{padding:20px 24px}#online-lobby .room-list{grid-template-columns:1fr}#online-lobby .room-code{font-size:54px;letter-spacing:8px}#online-lobby .online-panel h1{font-size:38px}}
       @media(max-height:700px){#online-lobby .online-panel{max-height:94%;padding-top:16px;padding-bottom:16px}#online-lobby .online-box{padding:14px}#online-lobby .online-buttons{margin:12px 0}}
     </style>`;
     const message = this.error || this.notice;
@@ -503,17 +568,39 @@ export class OnlineLobby extends Phaser.Scene {
   private roomHtml(): string {
     const room = this.room!;
     const player = room.players.find((item) => item.id === this.playerId);
+    const iconSources = schemeIconSources(this);
     const rows = room.players.map((item) => {
       const team = teamFromPayload(item.profile);
       const names = team?.insectNames.map((name, index) => name || `${team.name} ${index + 1}`).join(', ');
       return `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span>${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
     }).join('');
     const settings = this.isHost ? `<div class="room-settings"><h2>${escapeHtml(t('hostSettings'))}</h2>
-      <details class="scheme-settings"><summary>${escapeHtml(t('schemeEditor'))} · ${escapeHtml(schemeTitle(state.scheme.id))}</summary>${schemeEditorHtml(state.scheme)}</details>
+      <div class="online-mode-cards">
+        <button type="button" class="online-mode-card${state.scheme.onlineMode === 'classic' ? ' selected' : ''}" data-online-mode="classic" aria-pressed="${state.scheme.onlineMode === 'classic'}"><strong>${escapeHtml(t('modeClassic'))}</strong><span>${escapeHtml(t('modeClassicDesc'))}</span></button>
+        <button type="button" class="online-mode-card${state.scheme.onlineMode === 'deathmatch' ? ' selected' : ''}" data-online-mode="deathmatch" aria-pressed="${state.scheme.onlineMode === 'deathmatch'}"><strong>${escapeHtml(t('modeDeathmatch'))}</strong><span>${escapeHtml(t('modeDeathmatchDesc'))}</span></button>
+      </div>
+      ${state.scheme.onlineMode === 'deathmatch' ? `<div class="online-kill-target"><span>${escapeHtml(t('killTarget'))}</span><button type="button" data-online-kill-target>${state.scheme.killTarget}</button></div>` : ''}
+      <div class="scheme-current"><strong>${escapeHtml(schemeTitle(state.scheme.id))}${state.scheme.onlineMode === 'deathmatch' ? ` · ${escapeHtml(t('modeDeathmatch'))}` : ''}</strong><code>${escapeHtml(schemeFingerprint(state.scheme))}</code></div>
+      ${schemeSummaryHtml(state.scheme, iconSources)}
+      ${schemePresetCardsHtml(state.scheme, iconSources)}
+      <details class="scheme-settings"><summary>${escapeHtml(t('schemeEditor'))}</summary>${schemeEditorHtml(state.scheme)}</details>
       <label>${escapeHtml(t('level'))}</label><select name="hostLevel">${levelDefs.map((level) => `<option value="${level.id}" ${(this.draftLevelId ?? room.levelId) === level.id ? 'selected' : ''}>${escapeHtml(t(level.nameKey as TextKey))}</option>`).join('')}</select>
       <label><input type="checkbox" name="hostPlaylist" ${(this.draftPlaylist ?? room.playlist) ? 'checked' : ''}> ${escapeHtml(t('playlist'))}</label>
       <p>${escapeHtml(t('maxPlayers'))}: 2</p><button class="online-btn" data-action="save-settings" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('saveSettings'))}</button></div>`
-      : `<p>${escapeHtml(t('scheme'))}: ${escapeHtml(schemeTitle(room.schemeId))} · ${escapeHtml(t('level'))}: ${escapeHtml(levelName(room.levelId))}</p><p>${escapeHtml(t('playlist'))}: ${escapeHtml(t(room.playlist ? 'on' : 'off'))} · ${escapeHtml(t('maxPlayers'))}: ${room.maxPlayers}</p>`;
+      : (() => {
+        const scheme = sanitizeScheme(room.scheme);
+        const weaponList = weaponIconIds.map((id) => {
+          const weapon = scheme.weapons[id];
+          const ammo = !weapon.enabled ? '—' : scheme.startingAmmo === 'infinite' || (scheme.startingAmmo === 'one-each' && id === 'skip')
+            ? '∞' : scheme.startingAmmo === 'one-each' ? '1' : weapon.ammo === 'infinite' ? '∞' : String(weapon.ammo);
+          return `<span class="scheme-weapon-icon" title="${escapeHtml(t(weaponNames[id]))}"><img src="${escapeHtml(textureDataUrl(this, `wicon-${id}`))}" alt="${escapeHtml(t(weaponNames[id]))}"><b>${ammo}</b></span>`;
+        }).join('');
+        return `<div class="guest-scheme"><div class="scheme-current"><strong>${escapeHtml(schemeTitle(scheme.id))}${scheme.onlineMode === 'deathmatch' ? ` · ${escapeHtml(t('modeDeathmatch'))}` : ''}</strong><code>${escapeHtml(schemeFingerprint(scheme))}</code></div>
+          ${schemeSummaryHtml(scheme, iconSources)}<h3>${escapeHtml(t('schemeGroupArsenal'))}</h3><div class="scheme-weapons">${weaponList}</div>
+          <details class="scheme-settings"><summary>${escapeHtml(t('viewRules'))}</summary>${schemeEditorHtml(scheme, true)}</details>
+          <p>${escapeHtml(t('level'))}: ${escapeHtml(levelName(room.levelId))}</p><p>${escapeHtml(t('playlist'))}: ${escapeHtml(t(room.playlist ? 'on' : 'off'))} · ${escapeHtml(t('maxPlayers'))}: ${room.maxPlayers}</p>
+        </div>`;
+      })();
     const canStart = room.players.length >= 2 && room.players.every((item) => item.ready);
     return `<section class="online-box"><h2>${escapeHtml(t('waitingRoom'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
       <p>${escapeHtml(t('visibility'))}: ${escapeHtml(room.visibility === 'public' ? t('publicRoom') : t('privateRoom'))} · ${escapeHtml(t('playerCount'))}: ${room.players.length}/${room.maxPlayers}</p>

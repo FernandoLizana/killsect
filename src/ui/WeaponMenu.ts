@@ -30,7 +30,7 @@ export class WeaponMenu {
   private readonly description: Phaser.GameObjects.Text;
   private readonly cards: Card[] = [];
   private opened = false;
-  private readonly controls: { text: Phaser.GameObjects.Text; color: string; visible: boolean }[] = [];
+  private readonly controls: { text: Phaser.GameObjects.Text; color: string; visible: boolean; label: string; locked: boolean }[] = [];
   private readonly confirm: Phaser.GameObjects.Text;
   private selectedId = '';
   private selectedName = '';
@@ -82,7 +82,7 @@ export class WeaponMenu {
       text.on('pointerout', () => text.setBackgroundColor('#253d55'));
       text.on('pointerdown', () => this.configure(value));
       this.panel.add(text);
-      this.controls.push({ text, color: '', visible: false });
+      this.controls.push({ text, color: '', visible: false, label, locked: false });
     });
     this.confirm = scene.add.text(0, 290, t('accept'), {
       ...textStyle(25), backgroundColor: '#253d55', padding: { x: 18, y: 10 },
@@ -120,7 +120,7 @@ export class WeaponMenu {
     this.drawButton();
   }
 
-  update(weapons: WeaponDef[], inventory: Record<string, { ammo: number | 'infinite'; delay: number }>, selected: WeaponDef, fuseMs: number, bounce: string): void {
+  update(weapons: WeaponDef[], inventory: Record<string, { ammo: number | 'infinite'; delay: number }>, selected: WeaponDef, fuseMs: number, bounce: string, fuseLocked = false): void {
     this.inventory = inventory;
     if (this.selectedId !== selected.id) {
       this.selectedId = selected.id;
@@ -134,6 +134,12 @@ export class WeaponMenu {
     this.controls.forEach((control, index) => {
       const visible = fuseVisible;
       if (control.visible !== visible) { control.visible = visible; control.text.setVisible(visible); }
+      const locked = fuseLocked && fuseVisible;
+      if (control.locked !== locked) {
+        control.locked = locked;
+        control.text.setText(locked ? t('schemeFuseLocked') : control.label).setAlpha(locked ? 0.65 : 1);
+        if (locked) control.text.disableInteractive(); else control.text.setInteractive({ useHandCursor: true });
+      }
       const active = index < 5 ? (index + 1) * 1000 === fuseMs : (index === 5 ? 'low' : 'high') === bounce;
       const color = active ? '#ffe080' : '#ffffff';
       if (control.color !== color) { control.color = color; control.text.setColor(color); }

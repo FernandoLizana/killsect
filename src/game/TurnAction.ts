@@ -22,8 +22,8 @@ export interface StateSnapshot {
   reserved: { statuses: unknown; worldObjects: unknown; ammo: unknown[]; wind?: unknown; particles?: unknown; [key: string]: unknown };
 }
 
-export function stateHash(snapshot: StateSnapshot): string {
-  const value = JSON.stringify(snapshot);
+export function stateHash(snapshot: StateSnapshot | string): string {
+  const value = typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot);
   let hash = 2166136261;
   for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
   return (hash >>> 0).toString(16).padStart(8, '0');

@@ -83,6 +83,7 @@ export class Game extends Phaser.Scene {
   private match!: MatchConfig;
   private level!: LevelDef;
   private respawnSamples: { point: Vec2; up: Vec2; planetIndex: number }[] = [];
+  private schemeSurfaceSamples: { point: Vec2; up: Vec2 }[][] = [];
   private roundSeedBase = 0;
   private playlistOffset = 0;
   private playlistAnchorId = '';
@@ -460,7 +461,10 @@ export class Game extends Phaser.Scene {
     this.inventory = this.match.teams.map((_team, teamIndex) => Object.fromEntries(this.weapons.all().map((weapon) => {
       const rule = this.match.scheme.weapons[weapon.id as keyof typeof this.match.scheme.weapons];
       const saved = this.carriedInventory?.[teamIndex]?.[weapon.id];
-      return [weapon.id, { ammo: this.match.scheme.ammoBetweenRounds === 'accumulate' && saved ? saved.ammo : rule?.ammo ?? weapon.ammo,
+      const schemeAmmo = rule?.enabled && this.match.scheme.startingAmmo === 'infinite' ? 'infinite'
+        : rule?.enabled && this.match.scheme.startingAmmo === 'one-each' ? weapon.id === 'skip' ? 'infinite' : 1
+          : rule?.ammo ?? weapon.ammo;
+      return [weapon.id, { ammo: this.match.scheme.ammoBetweenRounds === 'accumulate' && saved ? saved.ammo : schemeAmmo,
         delay: rule?.delay ?? weapon.delayTurns }];
     })));
     this.carriedInventory = null;
@@ -611,7 +615,8 @@ export class Game extends Phaser.Scene {
     const available = (pos: Vec2, gap: number): boolean =>
       this.actors.every((actor) => Math.hypot(actor.position.x - pos.x, actor.position.y - pos.y) >= gap) &&
       this.objects.bodies.every((body) => Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) >= gap);
-    const surfaceSamples = this.terrain.planets.map((planet) => planet.shape.kind === 'round' ? [] : planet.surfaceSamples(360, roundSeed));
+    this.schemeSurfaceSamples = this.terrain.planets.map((planet) => planet.shape.kind === 'round' ? [] : planet.surfaceSamples(360, roundSeed));
+    const surfaceSamples = this.schemeSurfaceSamples;
     const surfacePoint = (gap: number): Vec2 | null => {
       for (let attempt = 0; attempt < 32; attempt++) {
         const planet = this.terrain.planets[Math.floor(random() * this.terrain.planets.length)];
@@ -641,32 +646,10 @@ export class Game extends Phaser.Scene {
       return null;
     };
     const delay = (): number => scheme.pitDelay === 'random' ? Math.floor(random() * 3) * 1000 : scheme.pitDelay * 1000;
-    const choose = <T>(items: { item: T; weight: number }[]): T | null => {
-      const eligible = items.filter((entry) => entry.weight > 0);
-      const total = eligible.reduce((sum, entry) => sum + entry.weight, 0);
-      if (!total) return null;
-      let value = random() * total;
-      for (const entry of eligible) { value -= entry.weight; if (value < 0) return entry.item; }
-      return eligible.at(-1)?.item ?? null;
-    };
-    const cratePayload = (): { crateType: 'weapon' | 'utility' | 'health'; cratePayload: string | null; crateAmount: number } => {
-      const category = choose([
-        { item: 'weapon' as const, weight: scheme.crateWeights.weapon },
-        { item: 'utility' as const, weight: scheme.crateWeights.utility },
-        { item: 'health' as const, weight: scheme.crateWeights.health },
-      ]) ?? 'health';
-      if (category === 'health') return { crateType: category, cratePayload: null, crateAmount: scheme.crateHealth };
-      const utilityIds = new Set(['skip', 'wings', 'antlion_pit', 'blast_cocoon']);
-      const eligible = Object.entries(scheme.weapons).filter(([id, weapon]) => weapon.enabled && weapon.crateWeight > 0 && (category === 'utility' ? utilityIds.has(id) : !utilityIds.has(id)));
-      const payload = choose(eligible.map(([id, weapon]) => ({ item: id, weight: weapon.crateWeight }))) ?? eligible[0]?.[0] ?? null;
-      if (!payload) return { crateType: 'health', cratePayload: null, crateAmount: scheme.crateHealth };
-      const ammo = scheme.weapons[payload as keyof typeof scheme.weapons].ammo;
-      return { crateType: category, cratePayload: payload, crateAmount: ammo === 'infinite' ? 3 : Math.max(1, ammo) };
-    };
-    const crateCount = { none: 0, few: 2, normal: 4, many: 6 }[scheme.crates];
+    const crateCount = scheme.crates === 'storm' ? 0 : { none: 0, few: 2, normal: 4, many: 6 }[scheme.crates];
     for (let index = 0; index < crateCount; index++) {
       const pos = surfacePoint(64);
-      if (pos) this.objects.spawn('crate', pos, '', -1, { static: true, ...cratePayload() });
+      if (pos) this.objects.spawn('crate', pos, '', -1, { static: true, ...this.cratePayload(random) });
     }
     for (let index = 0; index < scheme.mushrooms; index++) {
       const pos = surfacePoint(54);
@@ -677,6 +660,68 @@ export class Game extends Phaser.Scene {
       const pos = surfacePoint(48);
       if (pos) this.objects.spawn('antlion_pit', pos, '', -1, { static: true, dummy: index >= scheme.antlionPits, delayMs: delay() });
     }
+  }
+
+  private cratePayload(random: () => number): { crateType: 'weapon' | 'utility' | 'health'; cratePayload: string | null; crateAmount: number } {
+    const choose = <T>(items: { item: T; weight: number }[]): T | null => {
+      const eligible = items.filter((entry) => entry.weight > 0);
+      const total = eligible.reduce((sum, entry) => sum + entry.weight, 0);
+      if (!total) return null;
+      let value = random() * total;
+      for (const entry of eligible) { value -= entry.weight; if (value < 0) return entry.item; }
+      return eligible.at(-1)?.item ?? null;
+    };
+    const scheme = this.match.scheme;
+    const category = choose([
+      { item: 'weapon' as const, weight: scheme.crateWeights.weapon },
+      { item: 'utility' as const, weight: scheme.crateWeights.utility },
+      { item: 'health' as const, weight: scheme.crateWeights.health },
+    ]) ?? 'health';
+    if (category === 'health') return { crateType: category, cratePayload: null, crateAmount: scheme.crateHealth };
+    const utilityIds = new Set(['skip', 'wings', 'antlion_pit', 'blast_cocoon']);
+    const eligible = Object.entries(scheme.weapons).filter(([id, weapon]) => weapon.enabled && weapon.crateWeight > 0 && (category === 'utility' ? utilityIds.has(id) : !utilityIds.has(id)));
+    const payload = choose(eligible.map(([id, weapon]) => ({ item: id, weight: weapon.crateWeight }))) ?? eligible[0]?.[0] ?? null;
+    if (!payload) return { crateType: 'health', cratePayload: null, crateAmount: scheme.crateHealth };
+    const ammo = scheme.weapons[payload as keyof typeof scheme.weapons].ammo;
+    return { crateType: category, cratePayload: payload, crateAmount: ammo === 'infinite' ? 3 : Math.max(1, ammo) };
+  }
+
+  private spawnStormCrate(): void {
+    if (this.match.scheme.crates !== 'storm') return;
+    const random = this.turnRandom;
+    const planets = this.terrain.planets;
+    let fallback: Vec2 | null = null;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const planet = planets[Math.floor(random() * planets.length)];
+      if (!planet) continue;
+      let surface: Phaser.Math.Vector2 | null;
+      let normal: Phaser.Math.Vector2;
+      if (planet.shape.kind === 'round') {
+        const angle = random() * Math.PI * 2;
+        const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+        const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 35));
+        surface = findSurface(start, up, 0, 100, planet);
+        if (!surface) continue;
+        const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+        if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
+        normal = planet.normalAt(surface);
+      } else {
+        const samples = this.schemeSurfaceSamples[planets.indexOf(planet)] ?? [];
+        const sample = samples[Math.floor(random() * samples.length)];
+        if (!sample) continue;
+        surface = new Phaser.Math.Vector2(sample.point.x, sample.point.y);
+        normal = new Phaser.Math.Vector2(sample.up.x, sample.up.y);
+      }
+      const pos = { x: surface.x + normal.x * 10, y: surface.y + normal.y * 10 };
+      if (!this.isHazardSpawnSafe(pos)) continue;
+      fallback ??= pos;
+      const tooCloseToActor = this.actors.some((actor) => Phaser.Math.Distance.Between(actor.position.x, actor.position.y, pos.x, pos.y) < 64);
+      const tooCloseToObject = this.objects.bodies.some((body) => Phaser.Math.Distance.Between(body.pos.x, body.pos.y, pos.x, pos.y) < 64);
+      if (tooCloseToActor || tooCloseToObject) continue;
+      this.objects.spawn('crate', pos, '', -1, { static: true, ...this.cratePayload(random) });
+      return;
+    }
+    if (fallback) this.objects.spawn('crate', fallback, '', -1, { static: true, ...this.cratePayload(random) });
   }
 
   private isHazardSpawnSafe(pos: Vec2): boolean {
@@ -1292,7 +1337,12 @@ export class Game extends Phaser.Scene {
       const direction = active.localUp.clone().rotate(active.aimAngle);
       const power = Phaser.Math.Linear(this.weapon.minPower, this.weapon.maxPower, this.chargeMs / this.weapon.chargeTimeMs);
       const recordedShot = replayAction?.shots?.find((shot) => shot.tick === this.tick) ?? replayAction?.fire;
-      const params = this.weapon.fuse ? (recordedShot?.params ?? { fuseMs: this.weapon.fuse.selectable ? this.fuseMs : this.weapon.fuse.minMs, bounce: this.bounceMode }) : undefined;
+      const fuse = this.weapon.fuse;
+      const fixedFuse = fuse ? Math.max(fuse.minMs, Math.min(fuse.maxMs, 3000)) : 3000;
+      const params = fuse ? this.match.scheme.fuseChoice === 'fixed'
+        ? { fuseMs: fixedFuse, bounce: 'low' as const }
+        : recordedShot?.params ?? { fuseMs: fuse.selectable ? this.fuseMs : fuse.minMs, bounce: this.bounceMode }
+        : undefined;
       const shot = { tick: this.tick, angle: active.aimAngle, power, ...(params ? { params } : {}) };
       this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
       const muzzle = active.position.clone().add(active.localUp.clone().scale(30)).add(direction.clone().scale(24));
@@ -1506,14 +1556,15 @@ export class Game extends Phaser.Scene {
     if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') this.shrinkAtmosphere();
     this.scorches = this.scorches.filter((scorch) => scorch.team !== this.actors[this.turns.active].team);
     this.turnRandom = matchRandom(this.roundSeed, this.actions.length, 1);
+    this.spawnStormCrate();
     const angle = this.turnRandom() * Math.PI * 2;
-    const strength = this.match.wind === 'off' ? 0 : this.match.wind === 'strong' ? 120 : 60;
+    const strength = this.match.wind === 'off' ? 0 : this.match.wind === 'gale' ? 200 : this.match.wind === 'strong' ? 120 : 60;
     this.wind = { x: Math.cos(angle) * strength, y: Math.sin(angle) * strength };
     const team = this.actors[this.turns.active].team;
     for (const actor of [...this.actors].sort((a, b) => Number(a.id) - Number(b.id))) {
       if (actor.team !== team || actor.hp <= 0 || !this.statuses[actor.id]) continue;
       const hpBefore = actor.hp;
-      actor.hp = tickStatus(this.statuses[actor.id], actor.hp);
+      actor.hp = tickStatus(this.statuses[actor.id], actor.hp, this.match.scheme.damagePct);
       this.recordDamage(actor, hpBefore - actor.hp, this.statusSources[actor.id] ?? -1, this.statusActorSources[actor.id]);
       if (actor.hp <= 0) this.kill(actor);
     }
@@ -1852,6 +1903,10 @@ export class Game extends Phaser.Scene {
     }
   }
 
+  private scaleDamage(amount: number): number {
+    return Math.round(amount * this.match.scheme.damagePct / 100);
+  }
+
   private damage(pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1): void {
     for (const actor of this.actors) {
       if (actor.hp <= 0 || actor.spawnShield) continue;
@@ -1859,7 +1914,7 @@ export class Game extends Phaser.Scene {
       const insectCenter = new Phaser.Math.Vector2(actor.position.x + localUp.x * 20, actor.position.y + localUp.y * 20);
       const offset = insectCenter.subtract(pos);
       const scale = Math.max(0, 1 - offset.length() / radius);
-      const amount = Math.round(max * scale);
+      const amount = this.scaleDamage(Math.round(max * scale));
       if (!amount) continue;
       actor.hp -= amount;
       this.recordDamage(actor, amount, attackerTeam);
@@ -1876,6 +1931,8 @@ export class Game extends Phaser.Scene {
 
   private directHit(actor: Actor, amount: number, direction: Vec2, force: number, attackerTeam = this.action?.team ?? -1, attackerId?: string): void {
     if (actor.hp <= 0 || actor.spawnShield) return;
+    amount = this.scaleDamage(amount);
+    if (!amount) return;
     actor.hp -= amount;
     this.recordDamage(actor, amount, attackerTeam, attackerId);
     actor.position.add(actor.localUp.clone().scale(2));
@@ -1887,7 +1944,8 @@ export class Game extends Phaser.Scene {
 
   private applyFallDamage(actor: Actor, landingSpeed: number): void {
     if (!this.match.scheme.fallDamage || landingSpeed <= 620 || actor.hp <= 0 || actor.spawnShield) return;
-    const amount = Math.min(30, 1 + Math.floor((landingSpeed - 620) / 35));
+    const amount = this.scaleDamage(Math.min(30, 1 + Math.floor((landingSpeed - 620) / 35)));
+    if (!amount) return;
     actor.hp -= amount;
     this.recordDamage(actor, amount, this.action?.team ?? -1);
     this.pendingFlashes.push(actor);
@@ -1920,10 +1978,11 @@ export class Game extends Phaser.Scene {
         }
       } else if ((this.fireCooldown[actor.id] ?? -1000) + 150 <= this.simTicks * 1000 / 60) {
         this.fireCooldown[actor.id] = this.simTicks * 1000 / 60;
-        actor.hp -= 3;
-        this.recordDamage(actor, 3, attackerTeam, owner?.id);
+        const amount = this.scaleDamage(3);
+        actor.hp -= amount;
+        this.recordDamage(actor, amount, attackerTeam, owner?.id);
         this.pendingFlashes.push(actor);
-        this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount: 3 });
+        this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
         if (actor.hp <= 0) this.kill(actor);
         (this.statuses[actor.id] ??= {}).burn = { hp: 2, turns: 2 }; this.statusSources[actor.id] = attackerTeam;
         if (this.match.mode === 'deathmatch') {
@@ -2055,7 +2114,7 @@ export class Game extends Phaser.Scene {
       this.match.teams.map((_team, index) => this.actors.filter((actor) => actor.team === index && actor.hp > 0).length));
     const wingText = this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '';
     if (this.wingLabel.text !== wingText) this.wingLabel.setText(wingText);
-    this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode);
+    this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode, this.match.scheme.fuseChoice === 'fixed');
     this.drawWeapons(delta, active);
     this.drawAtmosphere();
     if (this.online) this.updateOnlineStatus();

@@ -1,6 +1,7 @@
 export type SuddenDeathMode = 'atmosphere' | 'oneHp' | 'plague' | 'off';
 export type SchemeWeaponId = 'bazooka' | 'gall_grenade' | 'egg_sac' | 'skip' | 'formic_spit' | 'hopper_kick' | 'blast_cocoon' | 'antlion_pit' | 'insecticide' | 'flamethrower' | 'wings';
-export type SchemePresetId = 'classic' | 'acorn-only' | 'melee' | 'custom';
+export type SchemePresetId = 'classic' | 'acorn-only' | 'melee' | 'ultraviolento' | 'ajedrecista' | 'armas-limitadas' | 'relampago' | 'custom';
+export type SchemeArsenalPresetId = 'classic' | 'acorn-only' | 'melee' | 'custom';
 
 export interface SchemeWeapon {
   enabled: boolean;
@@ -11,18 +12,19 @@ export interface SchemeWeapon {
 
 export interface SchemeDef {
   id: SchemePresetId;
-  startingHp: 50 | 100 | 150 | 200;
+  startingHp: 25 | 50 | 100 | 150 | 200;
   insectsPerTeam: 1 | 2 | 3 | 4;
   winsRequired: 1 | 2 | 3;
-  turnTimeSec: 20 | 30 | 45 | 60 | 90;
+  turnTimeSec: 20 | 30 | 45 | 60 | 90 | 120;
   retreatTimeSec: 0 | 2 | 3 | 5;
   roundTimeSec: 90 | 150 | 300 | 0;
   suddenDeath: SuddenDeathMode;
-  wind: 'off' | 'soft' | 'strong';
+  wind: 'off' | 'soft' | 'strong' | 'gale';
+  damagePct: 50 | 75 | 100 | 150 | 200;
   fallDamage: boolean;
   insectOrder: 'rotation' | 'pick';
   placement: 'fair-random' | 'manual';
-  crates: 'none' | 'few' | 'normal' | 'many';
+  crates: 'none' | 'few' | 'normal' | 'many' | 'storm';
   crateWeights: { weapon: number; utility: number; health: number };
   crateHealth: 15 | 25 | 50;
   antlionPits: number;
@@ -30,8 +32,12 @@ export interface SchemeDef {
   pitDelay: 0 | 1 | 2 | 'random';
   mushrooms: number;
   ammoBetweenRounds: 'reset' | 'accumulate';
+  startingAmmo: 'scheme' | 'infinite' | 'one-each';
+  fuseChoice: 'free' | 'fixed';
+  onlineMode: 'classic' | 'deathmatch';
+  killTarget: 5 | 10 | 15;
   superWeapons: 'off' | 'crates-only' | 'team-special';
-  arsenalPreset: SchemePresetId;
+  arsenalPreset: SchemeArsenalPresetId;
   weapons: Record<SchemeWeaponId, SchemeWeapon>;
   killRepeat: boolean;
   hotSeatHandoffSec: 0 | 3 | 5;
@@ -53,10 +59,10 @@ const weaponDefaults: Record<SchemeWeaponId, SchemeWeapon> = {
 
 export const DEFAULT_SCHEME: SchemeDef = {
   id: 'classic', startingHp: 100, insectsPerTeam: 2, winsRequired: 2, turnTimeSec: 45,
-  retreatTimeSec: 3, roundTimeSec: 150, suddenDeath: 'atmosphere', wind: 'soft', fallDamage: true,
+  retreatTimeSec: 3, roundTimeSec: 150, suddenDeath: 'atmosphere', wind: 'soft', damagePct: 100, fallDamage: true,
   insectOrder: 'rotation', placement: 'fair-random', crates: 'normal', crateWeights: { weapon: 60, utility: 25, health: 15 },
   crateHealth: 25, antlionPits: 3, dummyPits: false, pitDelay: 1, mushrooms: 2,
-  ammoBetweenRounds: 'reset', superWeapons: 'crates-only', arsenalPreset: 'classic',
+  ammoBetweenRounds: 'reset', startingAmmo: 'scheme', fuseChoice: 'free', onlineMode: 'classic', killTarget: 10, superWeapons: 'crates-only', arsenalPreset: 'classic',
   weapons: structuredClone(weaponDefaults), killRepeat: true, hotSeatHandoffSec: 3,
 };
 
@@ -73,6 +79,28 @@ const PRESETS: Record<Exclude<SchemePresetId, 'custom'>, SchemeDef> = {
     weapons: Object.fromEntries(Object.entries(weaponDefaults).map(([id, weapon]) => [id, {
       ...weapon, enabled: id === 'hopper_kick' || id === 'skip' || id === 'formic_spit', crateWeight: id === 'hopper_kick' ? 70 : id === 'formic_spit' ? 30 : 0,
     }])) as Record<SchemeWeaponId, SchemeWeapon>,
+  },
+  ultraviolento: {
+    ...structuredClone(DEFAULT_SCHEME), id: 'ultraviolento', startingAmmo: 'infinite', damagePct: 150,
+    wind: 'strong', crates: 'storm', superWeapons: 'team-special', turnTimeSec: 30, retreatTimeSec: 3, killRepeat: true,
+    weapons: Object.fromEntries(Object.entries(weaponDefaults).map(([id, weapon]) => [id, { ...weapon, enabled: true }])) as Record<SchemeWeaponId, SchemeWeapon>,
+  },
+  ajedrecista: {
+    ...structuredClone(DEFAULT_SCHEME), id: 'ajedrecista', turnTimeSec: 120, retreatTimeSec: 5, wind: 'off', damagePct: 75,
+    crates: 'few', crateWeights: { ...DEFAULT_SCHEME.crateWeights, weapon: 0 }, fuseChoice: 'free',
+    weapons: Object.fromEntries(Object.entries(weaponDefaults).map(([id, weapon]) => {
+      const ammo: Record<string, number | 'infinite'> = { bazooka: 3, gall_grenade: 2, formic_spit: 3, antlion_pit: 1, wings: 1, skip: 'infinite' };
+      return [id, { ...weapon, enabled: id in ammo, ammo: ammo[id] ?? weapon.ammo }];
+    })) as Record<SchemeWeaponId, SchemeWeapon>,
+  },
+  'armas-limitadas': {
+    ...structuredClone(DEFAULT_SCHEME), id: 'armas-limitadas', startingAmmo: 'one-each', crates: 'normal',
+    crateWeights: { ...DEFAULT_SCHEME.crateWeights, weapon: 75 },
+    weapons: Object.fromEntries(Object.entries(weaponDefaults).map(([id, weapon]) => [id, { ...weapon, enabled: true }])) as Record<SchemeWeaponId, SchemeWeapon>,
+  },
+  relampago: {
+    ...structuredClone(DEFAULT_SCHEME), id: 'relampago', insectsPerTeam: 1, startingHp: 50, turnTimeSec: 20,
+    retreatTimeSec: 2, roundTimeSec: 90, winsRequired: 1, crates: 'many',
   },
 };
 
@@ -101,21 +129,22 @@ export function sanitizeScheme(value: unknown): SchemeDef {
       crateWeight: integer(item.crateWeight, 0, 100, fallback.crateWeight),
     };
   }
-  const preset = choice(data.id, ['classic', 'acorn-only', 'melee', 'custom'] as const, 'classic');
+  const preset = choice(data.id, ['classic', 'acorn-only', 'melee', 'ultraviolento', 'ajedrecista', 'armas-limitadas', 'relampago', 'custom'] as const, 'classic');
   return {
     id: preset,
-    startingHp: choice(data.startingHp, [50, 100, 150, 200] as const, DEFAULT_SCHEME.startingHp),
+    startingHp: choice(data.startingHp, [25, 50, 100, 150, 200] as const, DEFAULT_SCHEME.startingHp),
     insectsPerTeam: choice(data.insectsPerTeam, [1, 2, 3, 4] as const, DEFAULT_SCHEME.insectsPerTeam),
     winsRequired: choice(data.winsRequired, [1, 2, 3] as const, DEFAULT_SCHEME.winsRequired),
-    turnTimeSec: choice(data.turnTimeSec, [20, 30, 45, 60, 90] as const, DEFAULT_SCHEME.turnTimeSec),
+    turnTimeSec: choice(data.turnTimeSec, [20, 30, 45, 60, 90, 120] as const, DEFAULT_SCHEME.turnTimeSec),
     retreatTimeSec: choice(data.retreatTimeSec, [0, 2, 3, 5] as const, DEFAULT_SCHEME.retreatTimeSec),
     roundTimeSec: choice(data.roundTimeSec, [90, 150, 300, 0] as const, DEFAULT_SCHEME.roundTimeSec),
     suddenDeath: choice(data.suddenDeath, ['atmosphere', 'oneHp', 'plague', 'off'] as const, DEFAULT_SCHEME.suddenDeath),
-    wind: choice(data.wind, ['off', 'soft', 'strong'] as const, DEFAULT_SCHEME.wind),
+    wind: choice(data.wind, ['off', 'soft', 'strong', 'gale'] as const, DEFAULT_SCHEME.wind),
+    damagePct: choice(data.damagePct, [50, 75, 100, 150, 200] as const, DEFAULT_SCHEME.damagePct),
     fallDamage: typeof data.fallDamage === 'boolean' ? data.fallDamage : DEFAULT_SCHEME.fallDamage,
     insectOrder: choice(data.insectOrder, ['rotation', 'pick'] as const, DEFAULT_SCHEME.insectOrder),
     placement: choice(data.placement, ['fair-random', 'manual'] as const, DEFAULT_SCHEME.placement),
-    crates: choice(data.crates, ['none', 'few', 'normal', 'many'] as const, DEFAULT_SCHEME.crates),
+    crates: choice(data.crates, ['none', 'few', 'normal', 'many', 'storm'] as const, DEFAULT_SCHEME.crates),
     crateWeights: {
       weapon: integer(crateWeights.weapon, 0, 100, DEFAULT_SCHEME.crateWeights.weapon),
       utility: integer(crateWeights.utility, 0, 100, DEFAULT_SCHEME.crateWeights.utility),
@@ -127,6 +156,10 @@ export function sanitizeScheme(value: unknown): SchemeDef {
     pitDelay: choice(data.pitDelay, [0, 1, 2, 'random'] as const, DEFAULT_SCHEME.pitDelay),
     mushrooms: integer(data.mushrooms, 0, 6, DEFAULT_SCHEME.mushrooms),
     ammoBetweenRounds: choice(data.ammoBetweenRounds, ['reset', 'accumulate'] as const, DEFAULT_SCHEME.ammoBetweenRounds),
+    startingAmmo: choice(data.startingAmmo, ['scheme', 'infinite', 'one-each'] as const, DEFAULT_SCHEME.startingAmmo),
+    fuseChoice: choice(data.fuseChoice, ['free', 'fixed'] as const, DEFAULT_SCHEME.fuseChoice),
+    onlineMode: choice(data.onlineMode, ['classic', 'deathmatch'] as const, DEFAULT_SCHEME.onlineMode),
+    killTarget: choice(data.killTarget, [5, 10, 15] as const, DEFAULT_SCHEME.killTarget),
     superWeapons: choice(data.superWeapons, ['off', 'crates-only', 'team-special'] as const, DEFAULT_SCHEME.superWeapons),
     arsenalPreset: choice(data.arsenalPreset, ['classic', 'acorn-only', 'melee', 'custom'] as const, DEFAULT_SCHEME.arsenalPreset),
     weapons,
@@ -139,7 +172,7 @@ export function applySchemePreset(id: Exclude<SchemePresetId, 'custom'>): Scheme
   return sanitizeScheme(PRESETS[id]);
 }
 
-export function applySchemeToMatch<T extends { mode?: string; hp: number; turnTimeSec: number; winsRequired: number; matchTimeSec: number; wind?: 'off' | 'soft' | 'strong'; teams: { insects: number }[] }>(match: T, scheme: SchemeDef): T {
+export function applySchemeToMatch<T extends { mode?: string; hp: number; turnTimeSec: number; winsRequired: number; matchTimeSec: number; wind?: 'off' | 'soft' | 'strong' | 'gale'; teams: { insects: number }[] }>(match: T, scheme: SchemeDef): T {
   match.hp = scheme.startingHp;
   match.turnTimeSec = scheme.turnTimeSec;
   match.winsRequired = scheme.winsRequired;

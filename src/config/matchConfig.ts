@@ -19,11 +19,11 @@ export interface MatchConfig {
   levelId: string;
   playlist: boolean;
   teams: { name: string; color: number; insects: number; species: Species }[];
-  hp: 50 | 100 | 150 | 200;
-  turnTimeSec: 20 | 30 | 45 | 60 | 90;
+  hp: 25 | 50 | 100 | 150 | 200;
+  turnTimeSec: 20 | 30 | 45 | 60 | 90 | 120;
   winsRequired: 1 | 2 | 3;
   matchTimeSec: 90 | 150 | 300 | 0;
-  wind?: 'off' | 'soft' | 'strong';
+  wind?: 'off' | 'soft' | 'strong' | 'gale';
   scheme: SchemeDef;
 }
 export interface Settings {
@@ -97,13 +97,13 @@ export function loadMatch(scheme = loadScheme()): MatchConfig {
         species: choice(team.species, SPECIES_IDS, fallback.species),
       };
     }),
-    hp: choice(data.hp, [50, 100, 150, 200] as const, defaultMatch.hp),
-    turnTimeSec: choice(data.turnTimeSec, [20, 30, 45, 60, 90] as const, defaultMatch.turnTimeSec),
+    hp: choice(data.hp, [25, 50, 100, 150, 200] as const, defaultMatch.hp),
+    turnTimeSec: choice(data.turnTimeSec, [20, 30, 45, 60, 90, 120] as const, defaultMatch.turnTimeSec),
     winsRequired: choice(data.winsRequired, [1, 2, 3] as const, defaultMatch.winsRequired),
     matchTimeSec: mode === 'deathmatch'
       ? choice(data.matchTimeSec, [150, 300] as const, defaultMatch.matchTimeSec === 0 ? 150 : defaultMatch.matchTimeSec)
       : choice(data.matchTimeSec, [90, 150, 300, 0] as const, defaultMatch.matchTimeSec),
-    wind: choice(data.wind, ['off', 'soft', 'strong'] as const, scheme.wind), scheme: sanitizeScheme(scheme),
+    wind: choice(data.wind, ['off', 'soft', 'strong', 'gale'] as const, scheme.wind), scheme: sanitizeScheme(scheme),
   };
 }
 export const state = { settings: loadSettings(), scheme: loadScheme(), match: loadMatch(loadScheme()) };

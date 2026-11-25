@@ -1,6 +1,6 @@
 import { saveMatch, state, teamDefaults, type MatchMode } from '../config/matchConfig';
 import { applySchemeToMatch, saveScheme } from '../config/scheme';
-import { cycleSchemeField, schemeEditorHtml, selectSchemePreset } from '../config/schemeEditor';
+import { cycleSchemeField, schemeEditorHtml, schemePresetCardsHtml, schemePresetName, schemeSummaryHtml, selectSchemePreset } from '../config/schemeEditor';
 import { t, type TextKey } from '../i18n';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { MenuScene } from './menu';
@@ -14,6 +14,7 @@ import { getSpeciesDef, SPECIES_IDS } from '../game/species';
 import { profileState, saveProfile, TEAM_TRIMS, trimHex } from '../profile/playerProfile';
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
+import { schemeIconSources } from '../ui/schemeIcons';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
 const setupModes: MatchMode[] = ['classic', 'deathmatch', 'ffa'];
@@ -250,14 +251,15 @@ export class MatchSetup extends MenuScene {
   }
   private renderSchemeEditor(): void {
     this.panel(960, 555, 1660, 950);
+    const iconSources = schemeIconSources(this);
     const dom = this.add.dom(960, 540).createFromHTML(`<style>
       .scheme-modal{box-sizing:border-box;width:1560px;height:870px;overflow:auto;background:#0b1220;color:#eef3e6;font:22px ${FONT_UI};padding:24px;border:3px solid #5a3d2b;border-radius:6px}
       .scheme-modal h2,.scheme-modal h3{text-align:center;color:#72e0cb;font-family:${FONT_TITLE};margin:0 0 16px}.scheme-modal h3{margin:20px 0 8px}
-      .scheme-presets{display:flex;gap:12px;position:sticky;top:0;background:#0b1220;padding:8px;z-index:2}.scheme-presets button,.scheme-row button{min-height:54px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:19px;padding:8px 14px;cursor:pointer}
-      .scheme-presets button{flex:1;min-height:62px;font-size:22px}.scheme-row{display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #34485c;padding:7px 4px}.scheme-row span{font-size:18px}.scheme-row button{min-width:220px}.scheme-weapon{border:1px solid #34485c;border-radius:4px;padding:8px 14px;margin:8px 0}.scheme-weapon strong{color:#ffcf6b}
-      .scheme-modal button:hover{border-color:#8fd16a}.scheme-modal button:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}
+      .scheme-style-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:18px}.scheme-style-card,.scheme-row button{min-height:54px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:17px;padding:8px 12px;cursor:pointer}.scheme-style-card{display:flex;flex-direction:column;align-items:flex-start;gap:7px;text-align:left;min-height:150px}.scheme-style-card.selected{border-color:#ffcf6b;background:#294a31}.scheme-style-card strong{font-family:${FONT_TITLE};font-size:18px;color:#ffcf6b}.scheme-style-card>span{font-size:15px}.scheme-summary{display:flex;flex-wrap:wrap;gap:5px}.scheme-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 6px;border:1px solid #52667c;border-radius:4px;background:#162435;font-size:13px}.scheme-chip img{image-rendering:pixelated}
+      .scheme-row{display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #34485c;padding:7px 4px}.scheme-row span{font-size:18px}.scheme-row button{min-width:220px}.scheme-weapon{border:1px solid #34485c;border-radius:4px;padding:8px 14px;margin:8px 0}.scheme-weapon strong{color:#ffcf6b}.scheme-details{margin-top:16px}.scheme-details summary{cursor:pointer;color:#72e0cb;font-size:21px;padding:12px;border:1px solid #5a3d2b}
+      .scheme-modal button:hover:not(:disabled){border-color:#8fd16a}.scheme-modal button:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}.scheme-modal button:disabled{opacity:.55;cursor:default}
       .scheme-close{display:block;margin:20px auto 0;min-width:230px;min-height:60px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:22px}
-    </style><main class="scheme-modal"><h2>${t('schemeEditor')}</h2>${schemeEditorHtml(state.scheme)}<button class="scheme-close" type="button" data-scheme-close>${t('profileDone')}</button></main>`).setOrigin(0.5);
+    </style><main class="scheme-modal"><h2>${t('schemeEditor')}</h2><div class="scheme-overview"><strong>${schemePresetName(state.scheme.id)}</strong>${schemeSummaryHtml(state.scheme, iconSources)}</div>${schemePresetCardsHtml(state.scheme, iconSources)}<details class="scheme-details"><summary>${t('schemeEditor')}</summary>${schemeEditorHtml(state.scheme)}</details><button class="scheme-close" type="button" data-scheme-close>${t('profileDone')}</button></main>`).setOrigin(0.5);
     this.layer.add(dom);
     const root = dom.node as HTMLElement;
     root.addEventListener('click', (event) => {
@@ -273,6 +275,10 @@ export class MatchSetup extends MenuScene {
         else return;
       }
       applySchemeToMatch(state.match, state.scheme); saveScheme(state.scheme); saveMatch();
+      const overview = root.querySelector<HTMLElement>('.scheme-overview');
+      if (overview) overview.innerHTML = `<strong>${schemePresetName(state.scheme.id)}</strong>${schemeSummaryHtml(state.scheme, iconSources)}`;
+      const cards = root.querySelector<HTMLElement>('.scheme-style-cards');
+      if (cards) cards.outerHTML = schemePresetCardsHtml(state.scheme, iconSources);
       const modal = root.querySelector<HTMLElement>('.scheme-modal');
       const scrollTop = modal?.scrollTop ?? 0;
       const editor = root.querySelector<HTMLElement>('.scheme-editor');

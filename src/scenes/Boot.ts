@@ -11,6 +11,7 @@ import { hd2d2Scenes as hd2d2Art, sceneForLevel } from '../fx/hd2d2Scenes';
 import { getLevelDef } from '../levels/registry';
 import { t } from '../i18n';
 import { createWeaponIconTextures, weaponIconIds, type WeaponIconId } from '../ui/weaponIcons';
+import { createSchemeIconTextures } from '../ui/schemeIcons';
 import { textStyle } from '../ui/theme';
 
 const hd2d2Scenes = ['moss', 'creek', 'dust', 'frost'] as const;
@@ -243,6 +244,7 @@ export class Boot extends Phaser.Scene {
     prepareGangAssets(this);
     const weapons = new WeaponRegistry(); [bazooka, gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings].forEach((weapon) => weapons.register(weapon));
     this.registry.set('weapons', weapons);
+    createSchemeIconTextures(this);
     this.sound.volume = state.settings.volume / 100;
     const firstScene = new URLSearchParams(window.location.search).has('room') ? 'OnlineLobby' : 'Title';
     const background = this.add.rectangle(960, 540, 1920, 1080, 0x080b14);
