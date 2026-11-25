@@ -15,7 +15,7 @@ import { TurnManager, type TurnManagerSnapshot } from '../game/TurnManager';
 import { stateHash, type InputState, type TurnAction } from '../game/TurnAction';
 import { presets } from '../terrain/presets';
 import { sfx } from '../audio/Sfx';
-import { createInsect, createTombstone, drawInsectView, type InsectActor } from '../game/Insect';
+import { createInsect, createTombstone, drawInsectView, updateHeldWeaponView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
 import { MatchFlow, type FlowEvent, type MatchModeSnapshot } from '../game/MatchFlow';
@@ -2084,13 +2084,24 @@ export class Game extends Phaser.Scene {
     this.drawStars(time);
     const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     for (const actor of this.actors) {
-      if (actor.hp <= 0 && actor.deadAt === null) continue;
+      if (actor.hp <= 0 && actor.deadAt === null) {
+        actor.heldWeapon.setVisible(false);
+        actor.heldAimInitialized = false;
+        continue;
+      }
       drawInsectView(
         actor, this.match.teams[actor.team], actor === active && actor.hp > 0,
         actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0,
         this.charging && actor.hp > 0, time, this.walkDirection,
         this.wingActive && actor === active, actor.team === this.gangVictoryTeam,
       );
+      const canShowHeldWeapon = actor === active && actor.hp > 0 && !this.ending && !this.pendingWeapon && !this.pendingSkip &&
+        !this.weaponMenu.isOpen && !this.menuInputLatch && !this.wingActive && this.walkDirection === 0 && this.touchWalk === 0 &&
+        this.projectiles.bodies.length === 0 && this.flow.shotMs < 0 && this.sprayMs < 0 && this.turnTimeAvailable() &&
+        (this.weapon.aimMode !== 'none' || this.weapon.id === 'hopper_kick');
+      updateHeldWeaponView(actor, canShowHeldWeapon ? this.weapon.id : undefined, canShowHeldWeapon,
+        this.match.teams[actor.team].species, delta, time, this.isReplayInput(),
+        this.charging && canShowHeldWeapon ? Phaser.Math.Clamp(this.chargeMs / Math.max(1, this.weapon.chargeTimeMs), 0, 1) : 0);
     }
     this.shadowRig.update(this.actors, this.terrain);
     this.surfaceProps.update(delta, time);
@@ -2144,6 +2155,7 @@ export class Game extends Phaser.Scene {
     const observedShots = Math.max(this.action.shots?.length ?? 0, this.action.fire ? 1 : 0);
     if (observedShots > this.gangObservedShotCount) {
       active.gangFireUntil = this.time.now + 250;
+      active.heldRecoilAt = this.time.now;
       this.gangObservedShotCount = observedShots;
     }
     if (this.action.fire && this.voiceActionTurn !== this.action.turn) {
@@ -2235,22 +2247,6 @@ export class Game extends Phaser.Scene {
     }
     for (const scorch of this.scorches) g.fillStyle(0x64b93c, 0.65).fillCircle(scorch.pos.x, scorch.pos.y, 10);
     this.drawWorldObjects();
-    const normal = active.localUp;
-    if (active.hp > 0) {
-      const start = active.position.clone().add(normal.clone().scale(30));
-      const end = start.clone().add(normal.clone().rotate(active.aimAngle).scale(24));
-      g.lineStyle(4, 0xf3dc98);
-      g.lineBetween(start.x, start.y, end.x, end.y);
-      if (this.charging) {
-        const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
-        const bar = active.position.clone().add(normal.clone().scale(55)).subtract(tangent.clone().scale(20));
-        g.lineStyle(6, 0x30343c);
-        g.lineBetween(bar.x, bar.y, bar.x + tangent.x * 40, bar.y + tangent.y * 40);
-        g.lineStyle(4, this.chargeMs >= this.weapon.chargeTimeMs && Math.sin(this.time.now * 0.02) > 0 ? 0xffffff : 0xffc65a);
-        const width = 40 * this.chargeMs / this.weapon.chargeTimeMs;
-        g.lineBetween(bar.x, bar.y, bar.x + tangent.x * width, bar.y + tangent.y * width);
-      }
-    }
     for (const body of this.projectiles.bodies) {
       if (this.weapon.projectile.trail) this.addTrail(body.pos);
       g.fillStyle(0xff9b3d, 0.1).fillCircle(body.pos.x, body.pos.y, body.radius * 4);

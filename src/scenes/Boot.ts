@@ -10,7 +10,7 @@ import { PostFx } from '../fx/PostFx';
 import { hd2d2Scenes as hd2d2Art, sceneForLevel } from '../fx/hd2d2Scenes';
 import { getLevelDef } from '../levels/registry';
 import { t } from '../i18n';
-import { createWeaponIconTextures, weaponIconIds, type WeaponIconId } from '../ui/weaponIcons';
+import { createHeldWeaponTextures, createWeaponIconTextures, heldWeaponIds, weaponIconIds, type HeldWeaponId, type WeaponIconId } from '../ui/weaponIcons';
 import { createSchemeIconTextures } from '../ui/schemeIcons';
 import { textStyle } from '../ui/theme';
 
@@ -142,6 +142,15 @@ async function preloadWeaponIcons(scene: Phaser.Scene, onFileComplete: () => voi
   createWeaponIconTextures(scene, supplied);
 }
 
+async function preloadHeldWeapons(scene: Phaser.Scene, onFileComplete: () => void): Promise<void> {
+  const supplied = new Map<HeldWeaponId, HTMLImageElement>();
+  await Promise.all(heldWeaponIds.map(async (id) => {
+    const image = await loadOptionalImage(`/assets/ui/weapons/held/${id}.png`).finally(onFileComplete);
+    if (image) supplied.set(id, image);
+  }));
+  createHeldWeaponTextures(scene, supplied);
+}
+
 async function waitForFonts(): Promise<void> {
   if (!document.fonts) return;
   let timeout = 0;
@@ -253,7 +262,7 @@ export class Boot extends Phaser.Scene {
     const percentage = this.add.text(960, 610, '0%', textStyle(22)).setOrigin(0.5);
     const progressBar = this.add.graphics();
     const loadingObjects: Phaser.GameObjects.GameObject[] = [background, title, loading, percentage, progressBar];
-    const total = artFileCount() + hd2d2FileCount() + weaponIconIds.length;
+    const total = artFileCount() + hd2d2FileCount() + weaponIconIds.length + heldWeaponIds.length;
     let completed = 0;
     const updateProgress = (): void => {
       completed++;
@@ -273,6 +282,7 @@ export class Boot extends Phaser.Scene {
       preloadArt(this, updateProgress),
       preloadHd2d2(this, updateProgress),
       preloadWeaponIcons(this, updateProgress),
+      preloadHeldWeapons(this, updateProgress),
     ]).then(startFirstScene).catch(startFirstScene);
   }
 }

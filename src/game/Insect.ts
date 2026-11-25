@@ -4,6 +4,7 @@ import { hasGang } from '../assets/gangSprites';
 import { getSpeciesDef } from './species';
 import type { AccessoryId, TombstoneId } from '../profile/playerProfile';
 import { textStyle } from '../ui/theme';
+import { heldWeaponIds, heldWeaponSpecs, type HeldWeaponId } from '../ui/weaponIcons';
 
 export const GANG_SCALE = 1.4;
 
@@ -25,6 +26,15 @@ export interface InsectActor {
   flash: Phaser.GameObjects.Graphics;
   gangSprite?: Phaser.GameObjects.Sprite;
   emissive?: Phaser.GameObjects.Sprite;
+  heldWeaponPivot: Phaser.GameObjects.Container;
+  heldWeapon: Phaser.GameObjects.Image;
+  heldCharge: Phaser.GameObjects.TileSprite;
+  heldMuzzle: Phaser.GameObjects.Image;
+  heldChargeDots: Phaser.GameObjects.Image[];
+  heldWeaponId: HeldWeaponId;
+  heldAimAngle: number;
+  heldAimInitialized: boolean;
+  heldRecoilAt: number | null;
   gangFacing: 1 | -1;
   gangView: GangViewContext;
   gangAnimation: string | null;
@@ -56,6 +66,17 @@ export interface GangViewContext {
   walkDirection: number;
   wingHover: boolean;
   victorious: boolean;
+}
+
+const classicHand = { x: 8, y: -20 };
+const gangHands: Partial<Record<Species, { x: number; y: number }>> = {
+  ant: { x: 8, y: -22 }, bee: { x: 9, y: -23 }, butterfly: { x: 8, y: -24 }, moth: { x: 8, y: -23 },
+  beetle: { x: 9, y: -21 }, grasshopper: { x: 11, y: -20 }, mantis: { x: 12, y: -25 }, dragonfly: { x: 10, y: -24 },
+  fly: { x: 8, y: -21 }, mosquito: { x: 7, y: -19 }, earwig: { x: 8, y: -21 },
+};
+
+function isHeldWeaponId(id: string): id is HeldWeaponId {
+  return (heldWeaponIds as readonly string[]).includes(id);
 }
 
 function shade(color: number, amount: number): number {
@@ -275,6 +296,18 @@ export function createInsect(scene: Phaser.Scene, options: {
       });
     }
   }
+  const heldWeaponId: HeldWeaponId = 'bazooka';
+  const grip = heldWeaponSpecs[heldWeaponId].grip;
+  const heldWeapon = scene.add.image(0, 0, `wheld-${heldWeaponId}`)
+    .setOrigin(grip.x / 32, grip.y / 16).setDisplaySize(32, 16).setVisible(false);
+  const heldCharge = scene.add.tileSprite(2, Math.round((grip.y + heldWeaponSpecs[heldWeaponId].muzzle.y) / 2) - grip.y, 20, 2, 'wheld-charge')
+    .setOrigin(0, 0).setVisible(false);
+  const muzzle = heldWeaponSpecs[heldWeaponId].muzzle;
+  const heldMuzzle = scene.add.image(muzzle.x - grip.x, muzzle.y - grip.y, 'wheld-muzzle').setOrigin(0.5).setVisible(false);
+  const heldWeaponPivot = scene.add.container(0, 0, [heldWeapon, heldCharge, heldMuzzle]).setVisible(false);
+  insect.add(heldWeaponPivot);
+  const heldChargeDots = Array.from({ length: 3 }, () => scene.add.image(0, 0, 'wheld-charge-dot').setVisible(false));
+  insect.add(heldChargeDots);
   const marker = scene.add.graphics().fillStyle(options.color).fillTriangle(-7, 0, 7, 0, 0, -12).setVisible(false);
   const label = scene.add.text(options.position.x, options.position.y, '', {
     ...textStyle(18), backgroundColor: '#18212c',
@@ -282,12 +315,71 @@ export function createInsect(scene: Phaser.Scene, options: {
   return {
     id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,
     position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true, planetIndex: options.planetIndex ?? 0,
-    localUp: options.localUp, insect, body, flash, gangSprite, emissive, gangFacing: 1,
+    localUp: options.localUp, insect, body, flash, gangSprite, emissive, heldWeaponPivot, heldWeapon, heldCharge, heldMuzzle, heldChargeDots,
+    heldWeaponId, heldAimAngle: 0, heldAimInitialized: false, heldRecoilAt: null, gangFacing: 1,
     gangView: { time: 0, active: false, walking: false, charging: false, walkDirection: 0, wingHover: false, victorious: false },
     gangAnimation: null, gangHurtUntil: -1, gangFireUntil: -1, gangTauntUntil: -1,
     marker, label, labelText: '', labelColor: '', labelHp: -1, labelDisplayName: '', labelColorValue: -1,
     landedAt: -1000, tookOffAt: -1000, deadAt: null, respawnable: options.respawnable === true, waitingToRespawn: false, spawnShield: false, spawnViewAt: null,
   };
+}
+
+export function updateHeldWeaponView(
+  actor: InsectActor, weaponId: string | undefined, visible: boolean, species: Species, delta: number, time: number, snap: boolean, chargeRatio: number,
+): void {
+  if (!weaponId || !visible) {
+    actor.heldWeaponPivot.setVisible(false);
+    actor.heldChargeDots.forEach((dot) => dot.setVisible(false));
+    actor.heldAimInitialized = false;
+    return;
+  }
+  const targetAngle = actor.aimAngle - Math.PI / 2;
+  if (!actor.heldAimInitialized || snap) {
+    actor.heldAimAngle = targetAngle;
+    actor.heldAimInitialized = true;
+  } else {
+    const difference = Phaser.Math.Angle.Wrap(targetAngle - actor.heldAimAngle);
+    actor.heldAimAngle += difference * (1 - Math.exp(-20 * Math.max(0, delta) / 1000));
+  }
+  const facing = actor.gangSprite ? actor.gangFacing : Math.sin(actor.aimAngle) >= 0 ? 1 : -1;
+  if (weaponId === 'hopper_kick') {
+    actor.heldWeaponPivot.setVisible(false);
+    actor.heldChargeDots.forEach((dot, index) => {
+      const angle = actor.heldAimAngle + (index - 1) * 0.22;
+      dot.setPosition(Math.cos(angle) * 25, Math.sin(angle) * 25)
+        .setFlipY(facing < 0).setVisible(chargeRatio >= (index + 1) / 3);
+    });
+    return;
+  }
+  actor.heldChargeDots.forEach((dot) => dot.setVisible(false));
+  if (!isHeldWeaponId(weaponId)) {
+    actor.heldWeaponPivot.setVisible(false);
+    actor.heldAimInitialized = false;
+    return;
+  }
+  if (actor.heldWeaponId !== weaponId) {
+    actor.heldWeaponId = weaponId;
+    const grip = heldWeaponSpecs[weaponId].grip;
+    actor.heldWeapon.setTexture(`wheld-${weaponId}`).setDisplaySize(32, 16).setOrigin(grip.x / 32, grip.y / 16);
+    const muzzle = heldWeaponSpecs[weaponId].muzzle;
+    actor.heldCharge.setPosition(2, Math.round((grip.y + muzzle.y) / 2) - grip.y)
+      .setSize(Math.max(1, muzzle.x - grip.x - 4), 2);
+    actor.heldMuzzle.setPosition(muzzle.x - grip.x, muzzle.y - grip.y);
+  }
+  const grip = heldWeaponSpecs[weaponId].grip;
+  const hand = actor.gangSprite ? gangHands[species] ?? { x: 8, y: -22 } : classicHand;
+  const recoil = state.settings.reducedMotion || actor.heldRecoilAt === null
+    ? 0
+    : 2.5 * Phaser.Math.Clamp(1 - (time - actor.heldRecoilAt) / 120, 0, 1);
+  actor.heldWeaponPivot
+    .setPosition(hand.x * facing - recoil * Math.cos(actor.heldAimAngle), hand.y - recoil * Math.sin(actor.heldAimAngle))
+    .setRotation(actor.heldAimAngle).setVisible(true);
+  actor.heldWeapon.setFlipY(facing < 0).setVisible(true);
+  const chargeWidth = Math.max(1, Math.ceil((heldWeaponSpecs[weaponId].muzzle.x - grip.x - 4) * chargeRatio));
+  actor.heldCharge.setSize(chargeWidth, 2).setFlipY(facing < 0).setVisible(chargeRatio > 0);
+  actor.heldMuzzle.setFlipY(facing < 0)
+    .setAlpha(0.55 + (Math.sin(time * 0.02) + 1) * 0.225)
+    .setVisible(chargeRatio >= 1);
 }
 
 export function gangAnimFor(actor: InsectActor, viewCtx: GangViewContext): string {
