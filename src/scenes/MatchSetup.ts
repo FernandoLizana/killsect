@@ -6,6 +6,7 @@ import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { MenuScene } from './menu';
 import { presets } from '../terrain/presets';
 import { baseRadius } from '../planet';
+import { boundsForShape } from '../terrain/shapes';
 import { FEATURED_LEVEL_IDS, getLevelDef, levelDefs } from '../levels/registry';
 import type { LevelDef } from '../levels/LevelDef';
 import { matchRandom } from '../game/Random';
@@ -96,8 +97,11 @@ export class MatchSetup extends MenuScene {
   }
   private createPreview(level: LevelDef): TerrainBitmap[] {
     const extents = level.planets.map((planet) => {
-      const radius = baseRadius[planet.preset] * (planet.radiusScale ?? 1) + 35;
-      return { left: planet.offset.x - radius, right: planet.offset.x + radius, top: planet.offset.y - radius, bottom: planet.offset.y + radius };
+      const shape = planet.shape ?? { kind: 'round' as const };
+      const bounds = shape.kind === 'round' && level.worldHalf === undefined
+        ? { halfWidth: baseRadius[planet.preset] * (planet.radiusScale ?? 1) + 35, halfHeight: baseRadius[planet.preset] * (planet.radiusScale ?? 1) + 35 }
+        : boundsForShape(shape, baseRadius[planet.preset], planet.radiusScale ?? 1);
+      return { left: planet.offset.x - bounds.halfWidth, right: planet.offset.x + bounds.halfWidth, top: planet.offset.y - bounds.halfHeight, bottom: planet.offset.y + bounds.halfHeight };
     });
     const left = Math.min(...extents.map((extent) => extent.left)); const right = Math.max(...extents.map((extent) => extent.right));
     const top = Math.min(...extents.map((extent) => extent.top)); const bottom = Math.max(...extents.map((extent) => extent.bottom));
@@ -106,7 +110,7 @@ export class MatchSetup extends MenuScene {
     return level.planets.map((planet) => new TerrainBitmap(this,
       { x: 530 + (planet.offset.x - centerX) * scale, y: 372 + (planet.offset.y - centerY) * scale },
       state.match.planetSeed + planet.seedOffset, planet.preset, scale, 0.3,
-      { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, radiusScale: planet.radiusScale }));
+      { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, cavePocket: planet.cavePocket, radiusScale: planet.radiusScale, shape: planet.shape }));
   }
   private changeLevel(direction: number): void {
     const index = levelDefs.findIndex((level) => level.id === state.match.levelId);

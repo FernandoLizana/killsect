@@ -43,16 +43,29 @@ export class BlobShadows {
       if (!shadow || !actor) { shadow?.setVisible(false); continue; }
       const planet = terrain.planets[actor.planetIndex];
       if (!planet) { shadow.setVisible(false); continue; }
-      const dx = actor.position.x - planet.center.x;
-      const dy = actor.position.y - planet.center.y;
-      const angle = Math.atan2(dy, dx);
-      const surface = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
-      const height = actor.grounded ? 0 : Math.max(0, Math.hypot(dx, dy) - surface);
+      let x: number;
+      let y: number;
+      let height: number;
+      if (planet.shape.kind === 'round') {
+        const dx = actor.position.x - planet.center.x;
+        const dy = actor.position.y - planet.center.y;
+        const angle = Math.atan2(dy, dx);
+        const surface = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+        height = actor.grounded ? 0 : Math.max(0, Math.hypot(dx, dy) - surface);
+        x = planet.center.x + Math.cos(angle) * surface;
+        y = planet.center.y + Math.sin(angle) * surface;
+      } else {
+        const corePoint = planet.closestCorePoint(actor.position);
+        const outward = planet.outwardAt(actor.position);
+        const surface = planet.expectedSurfaceDistance(actor.position);
+        const radialDistance = Math.hypot(actor.position.x - corePoint.x, actor.position.y - corePoint.y);
+        height = actor.grounded ? 0 : Math.max(0, radialDistance - surface);
+        x = corePoint.x + outward.x * surface;
+        y = corePoint.y + outward.y * surface;
+      }
       const scale = 1 / (1 + height / 110);
       const alpha = 0.35 * Phaser.Math.Clamp(1 - height / 220, 0, 1);
       const width = (actor.gangSprite?.displayWidth ?? 40) * 0.7 * scale;
-      const x = planet.center.x + Math.cos(angle) * surface;
-      const y = planet.center.y + Math.sin(angle) * surface;
       shadow.setPosition(x, y).setRotation(Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2)
         .setDisplaySize(width, Math.max(2, width * 0.25)).setAlpha(alpha).setVisible(alpha > 0);
     }

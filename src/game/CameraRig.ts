@@ -3,7 +3,7 @@ import type { Vec2 } from '../weapons/types';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
-export interface CameraFrame { center: Vec2; bounds: { left: number; top: number; width: number; height: number }; padding: number }
+export interface CameraFrame { center: Vec2; bounds: { left: number; top: number; width: number; height: number }; padding: number; legacyFraming?: boolean }
 
 export class CameraRig {
   readonly fitZoom: number;
@@ -12,6 +12,7 @@ export class CameraRig {
   private impactFocus: { x: number; y: number; until: number } | null = null;
   private pendingShake: { duration: number; intensity: number } | null = null;
   private readonly center: Vec2;
+  private readonly maxZoom: number;
   private base: Vec2 | null = null;
   private snapBase = false;
   private reducedMotion = false;
@@ -21,7 +22,8 @@ export class CameraRig {
   constructor(private readonly camera: Phaser.Cameras.Scene2D.Camera, frame: CameraFrame) {
     this.center = frame.center;
     this.fitZoom = Math.min((WIDTH - 80) / (frame.bounds.width + frame.padding * 2), (HEIGHT - 80 - 90) / (frame.bounds.height + frame.padding * 2));
-    this.zoom = this.fitZoom * 1.3;
+    this.zoom = frame.legacyFraming && this.fitZoom * 1.3 <= 1.4 ? this.fitZoom * 1.3 : Phaser.Math.Clamp(0.95, this.fitZoom, this.fitZoom * 2.5);
+    this.maxZoom = Math.max(this.fitZoom * 2, 1.4);
   }
 
   key(key: string): void {
@@ -29,12 +31,14 @@ export class CameraRig {
       this.framed = !this.framed;
       this.snapBase = true;
     }
-    if (key === '+' || key === '=') { this.zoom = Math.min(this.fitZoom * 2, this.zoom + this.fitZoom * 0.2); this.framed = false; }
-    if (key === '-') { this.zoom = Math.max(this.fitZoom, this.zoom - this.fitZoom * 0.2); this.framed = false; }
+    const zoomStep = (this.maxZoom - this.fitZoom) * 0.2;
+    if (key === '+' || key === '=') { this.zoom = Math.min(this.maxZoom, this.zoom + zoomStep); this.framed = false; }
+    if (key === '-') { this.zoom = Math.max(this.fitZoom, this.zoom - zoomStep); this.framed = false; }
   }
 
   wheel(deltaY: number): void {
-    this.zoom = Phaser.Math.Clamp(this.zoom + (deltaY < 0 ? this.fitZoom * 0.2 : -this.fitZoom * 0.2), this.fitZoom, this.fitZoom * 2);
+    const zoomStep = (this.maxZoom - this.fitZoom) * 0.2;
+    this.zoom = Phaser.Math.Clamp(this.zoom + (deltaY < 0 ? zoomStep : -zoomStep), this.fitZoom, this.maxZoom);
     this.framed = false;
   }
 

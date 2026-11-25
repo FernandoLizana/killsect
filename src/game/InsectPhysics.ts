@@ -23,7 +23,8 @@ export function updateInsectLocalUp(actor: InsectActor, terrain: TerrainWorld): 
   const planet = terrain.planets[actor.planetIndex];
   if (!planet) return;
   if (actor.grounded) planet.normalAt(actor.position, actor.localUp);
-  else actor.localUp.set(actor.position.x - planet.center.x, actor.position.y - planet.center.y).normalize();
+  else if (planet.shape.kind === 'round') actor.localUp.set(actor.position.x - planet.center.x, actor.position.y - planet.center.y).normalize();
+  else planet.outwardAt(actor.position, actor.localUp);
 }
 
 export function stepInsect(
@@ -39,8 +40,8 @@ export function stepInsect(
     const planet = terrain.planets[actor.planetIndex];
     if (!planet) { actor.grounded = false; return; }
     const normal = actor.localUp;
-    const radialUp = position.clone().subtract(planet.center).normalize();
-    if (normal.dot(radialUp) >= 0) {
+    const radialUp = planet.shape.kind === 'round' ? position.clone().subtract(planet.center).normalize() : planet.outwardAt(position);
+    if (planet.shape.kind !== 'round' || normal.dot(radialUp) >= 0) {
       const support = findSurface(position, normal, 2, 3, planet);
       if (support) {
         const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
@@ -49,8 +50,8 @@ export function stepInsect(
         const surface = findSurface(next, normal, 8, 8, planet);
         if (surface) {
           const surfaceUp = planet.normalAt(surface, surfaceNormal);
-          const surfaceRadialUp = surface.clone().subtract(planet.center).normalize();
-          if (surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180)) { position.copy(surface); return; }
+          const surfaceRadialUp = planet.shape.kind === 'round' ? surface.clone().subtract(planet.center).normalize() : planet.outwardAt(surface);
+          if (planet.shape.kind !== 'round' || surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180)) { position.copy(surface); return; }
         }
         velocity.copy(tangent).scale(input.walk * WALK_SPEED);
       }

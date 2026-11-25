@@ -255,7 +255,7 @@ export class Game extends Phaser.Scene {
     this.onlinePlayerId = data.playerId ?? ''; this.onlinePlayerToken = data.playerToken ?? (this.online ? sessionStorage.getItem('killsect.online.token') ?? '' : '');
     this.onlineTeam = this.onlineStart?.roster.find((player) => player.id === this.onlinePlayerId)?.team ?? this.onlineStart?.roster.findIndex((player) => player.id === this.onlinePlayerId) ?? 0;
     this.scores = data.scores ?? [0, 0]; this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false;
-    this.worldHalf = data.worldHalf ?? WORLD_HALF; this.suddenDeathStarted = data.suddenDeathStarted ?? false;
+    this.worldHalf = data.worldHalf ?? this.level.worldHalf ?? WORLD_HALF; this.suddenDeathStarted = data.suddenDeathStarted ?? false;
     this.carriedInventory = data.inventory ? structuredClone(data.inventory) : null;
     this.matchStats = data.stats ?? this.match.teams.map(() => ({ kills: 0, damageDealt: 0 }));
     this.damageSources = {}; this.statusSources = {};
@@ -302,7 +302,8 @@ export class Game extends Phaser.Scene {
     const nebulaColor = this.level.id === 'hollow-world' || this.level.id === 'asteroid-belt' || this.level.id === 'archipelago' ? 0x182c48 :
       this.level.id === 'gravity-well' ? 0x32183e : this.match.planetPreset === 'large' ? 0x332333 : 0x162d31;
     nebula.fillGradientStyle(0x080d1a, nebulaColor, nebulaColor, 0x080d1a, 1);
-    nebula.fillRect(CENTER.x - 3000, CENTER.y - 3000, 6000, 6000);
+    const nebulaHalf = this.level.worldHalf === undefined ? 3000 : this.level.worldHalf * 2;
+    nebula.fillRect(CENTER.x - nebulaHalf, CENTER.y - nebulaHalf, nebulaHalf * 2, nebulaHalf * 2);
     this.worldLayer.add(nebula);
     this.legacyBackdropObjects.push(nebula);
     const levelArt: Record<PlanetPreset, ArtKey> = { small: 'bg-pebble', medium: 'bg-moss-moon', large: 'bg-dust-giant' };
@@ -320,8 +321,8 @@ export class Game extends Phaser.Scene {
       const graphics = this.add.graphics().setScrollFactor(layer.factor);
       this.worldLayer.add(graphics);
       const stars = Array.from({ length: layer.count }, () => ({
-        x: random.between(CENTER.x - WORLD_HALF, CENTER.x + WORLD_HALF),
-        y: random.between(CENTER.y - WORLD_HALF, CENTER.y + WORLD_HALF),
+        x: random.between(CENTER.x - (this.level.worldHalf ?? WORLD_HALF), CENTER.x + (this.level.worldHalf ?? WORLD_HALF)),
+        y: random.between(CENTER.y - (this.level.worldHalf ?? WORLD_HALF), CENTER.y + (this.level.worldHalf ?? WORLD_HALF)),
         radius: random.realInRange(0.8, 2.2),
         alpha: random.realInRange(0.25, 0.75),
         twinkle: random.between(0, 4) === 0,
@@ -337,13 +338,15 @@ export class Game extends Phaser.Scene {
     }] : []);
     this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
       { x: CENTER.x + definition.offset.x, y: CENTER.y + definition.offset.y }, this.roundSeed + definition.seedOffset, definition.preset, 1, 1,
-      { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, radiusScale: definition.radiusScale })), gravityWells);
+      { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape })), gravityWells);
     this.terrain.planets.forEach((planet) => {
       const atmosphere = this.add.graphics();
       const atmosphereColor = planet.preset === 'medium' ? 0x82e0a1 : planet.preset === 'large' ? 0xe7ad65 : 0xb9a99a;
-      atmosphere.lineStyle(36, atmosphereColor, 0.045).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 24);
-      atmosphere.lineStyle(20, atmosphereColor, 0.08).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 12);
-      atmosphere.lineStyle(8, atmosphereColor, 0.14).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 4);
+      if (planet.shape.kind === 'round') {
+        atmosphere.lineStyle(36, atmosphereColor, 0.045).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 24);
+        atmosphere.lineStyle(20, atmosphereColor, 0.08).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 12);
+        atmosphere.lineStyle(8, atmosphereColor, 0.14).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 4);
+      }
       this.worldLayer.add(atmosphere);
       this.worldLayer.add(planet.image);
     });
@@ -370,6 +373,7 @@ export class Game extends Phaser.Scene {
       });
     }
     const spawnRandom = matchRandom(this.roundSeed, 0, 29);
+    const spawnSamples = this.terrain.planets.map((planet) => planet.shape.kind === 'round' && this.level.worldHalf === undefined ? [] : planet.surfaceSamples(360, this.roundSeed));
     const teamSpawnCounts = this.match.teams.map(() => 0);
     spawnTeams.forEach((teamIndex, index) => {
       const team = this.match.teams[teamIndex];
@@ -383,14 +387,27 @@ export class Game extends Phaser.Scene {
         const planet = planets[planetIndex];
         if (!planet) continue;
         for (let attempt = 0; attempt < 48 && !spawn; attempt++) {
-          const angle = spawnRandom() * Math.PI * 2;
-          const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
-          const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 48));
-          const surface = findSurface(start, up, 0, 100, planet);
-          if (!surface) continue;
-          const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
-          if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
-          const localUp = planet.normalAt(surface);
+          let surface: Phaser.Math.Vector2 | null;
+          let localUp: Phaser.Math.Vector2;
+          if (planet.shape.kind === 'round' && this.level.worldHalf === undefined) {
+            const angle = spawnRandom() * Math.PI * 2;
+            const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+            const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 48));
+            surface = findSurface(start, up, 0, 100, planet);
+            if (!surface) continue;
+            const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+            if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
+            localUp = planet.normalAt(surface);
+          } else {
+            const samples = spawnSamples[planetIndex] ?? [];
+            const random = spawnRandom();
+            const fraction = this.level.spawnRules.spreadTeams && attempt < 24
+              ? (index / count + (random - 0.5) / count + 1) % 1 : random;
+            const sample = samples[Math.floor(fraction * samples.length)];
+            if (!sample) continue;
+            surface = new Phaser.Math.Vector2(sample.point.x, sample.point.y);
+            localUp = new Phaser.Math.Vector2(sample.up.x, sample.up.y);
+          }
           const position = surface.clone().add(localUp.clone().scale(2));
           const tooCloseToActor = this.actors.some((actor) => Phaser.Math.Distance.Between(actor.position.x, actor.position.y, position.x, position.y) < this.level.spawnRules.minSeparation);
           const tooCloseToObject = this.objects.bodies.some((body) => Phaser.Math.Distance.Between(body.pos.x, body.pos.y, position.x, position.y) < 70);
@@ -576,18 +593,29 @@ export class Game extends Phaser.Scene {
     const available = (pos: Vec2, gap: number): boolean =>
       this.actors.every((actor) => Math.hypot(actor.position.x - pos.x, actor.position.y - pos.y) >= gap) &&
       this.objects.bodies.every((body) => Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) >= gap);
+    const surfaceSamples = this.terrain.planets.map((planet) => planet.shape.kind === 'round' ? [] : planet.surfaceSamples(360, roundSeed));
     const surfacePoint = (gap: number): Vec2 | null => {
       for (let attempt = 0; attempt < 32; attempt++) {
         const planet = this.terrain.planets[Math.floor(random() * this.terrain.planets.length)];
         if (!planet) continue;
-        const angle = random() * Math.PI * 2;
-        const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
-        const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 35));
-        const surface = findSurface(start, up, 0, 100, planet);
-        if (!surface) continue;
-        const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
-        if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
-        const normal = planet.normalAt(surface);
+        let surface: Phaser.Math.Vector2 | null;
+        let normal: Phaser.Math.Vector2;
+        if (planet.shape.kind === 'round') {
+          const angle = random() * Math.PI * 2;
+          const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+          const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 35));
+          surface = findSurface(start, up, 0, 100, planet);
+          if (!surface) continue;
+          const expected = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+          if (Math.abs(Phaser.Math.Distance.Between(surface.x, surface.y, planet.center.x, planet.center.y) - expected) > 24) continue;
+          normal = planet.normalAt(surface);
+        } else {
+          const samples = surfaceSamples[this.terrain.planets.indexOf(planet)] ?? [];
+          const sample = samples[Math.floor(random() * samples.length)];
+          if (!sample) continue;
+          surface = new Phaser.Math.Vector2(sample.point.x, sample.point.y);
+          normal = new Phaser.Math.Vector2(sample.up.x, sample.up.y);
+        }
         const pos = { x: surface.x + normal.x * 10, y: surface.y + normal.y * 10 };
         if (!available(pos, gap) || !this.isHazardSpawnSafe(pos)) continue;
         return pos;
@@ -668,9 +696,14 @@ export class Game extends Phaser.Scene {
   private getCameraFrame(): CameraFrame {
     let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
     for (const planet of this.terrain.planets) {
-      const radius = planet.gravityRadius + 26 * presets[planet.preset].noise * planet.radiusScale;
-      left = Math.min(left, planet.center.x - radius); right = Math.max(right, planet.center.x + radius);
-      top = Math.min(top, planet.center.y - radius); bottom = Math.max(bottom, planet.center.y + radius);
+      if (planet.shape.kind === 'round') {
+        const radius = planet.gravityRadius + 26 * presets[planet.preset].noise * planet.radiusScale;
+        left = Math.min(left, planet.center.x - radius); right = Math.max(right, planet.center.x + radius);
+        top = Math.min(top, planet.center.y - radius); bottom = Math.max(bottom, planet.center.y + radius);
+      } else {
+        left = Math.min(left, planet.center.x - planet.shapeBounds.halfWidth); right = Math.max(right, planet.center.x + planet.shapeBounds.halfWidth);
+        top = Math.min(top, planet.center.y - planet.shapeBounds.halfHeight); bottom = Math.max(bottom, planet.center.y + planet.shapeBounds.halfHeight);
+      }
     }
     for (const hazard of this.level.hazards ?? []) {
       const x = CENTER.x + (hazard.type === 'gravity-well' ? hazard.offset.x : 0);
@@ -680,8 +713,10 @@ export class Game extends Phaser.Scene {
     }
     if (!Number.isFinite(left)) { left = CENTER.x - WORLD_HALF; right = CENTER.x + WORLD_HALF; top = CENTER.y - WORLD_HALF; bottom = CENTER.y + WORLD_HALF; }
     const padding = this.level.cameraFrame.padding;
-    this.worldHalf = Math.max(this.worldHalf, Math.max(CENTER.x - left, right - CENTER.x, CENTER.y - top, bottom - CENTER.y) + padding + 120);
-    return { center: { x: (left + right) / 2, y: (top + bottom) / 2 }, bounds: { left, top, width: right - left, height: bottom - top }, padding };
+    if (this.level.worldHalf === undefined) {
+      this.worldHalf = Math.max(this.worldHalf, Math.max(CENTER.x - left, right - CENTER.x, CENTER.y - top, bottom - CENTER.y) + padding + 120);
+    }
+    return { center: { x: (left + right) / 2, y: (top + bottom) / 2 }, bounds: { left, top, width: right - left, height: bottom - top }, padding, legacyFraming: this.level.worldHalf === undefined };
   }
 
   private triggerSuddenDeath(): void {
@@ -704,7 +739,8 @@ export class Game extends Phaser.Scene {
   }
 
   private shrinkAtmosphere(): void {
-    this.worldHalf = Math.max(Math.min(this.atmosphereFloor(), this.worldHalf), this.worldHalf - 80);
+    const shrinkSpeed = Math.max(80, Math.ceil((this.level.worldHalf ?? WORLD_HALF) * 0.05));
+    this.worldHalf = Math.max(Math.min(this.atmosphereFloor(), this.worldHalf), this.worldHalf - shrinkSpeed);
     this.drawStaticHazards();
   }
 

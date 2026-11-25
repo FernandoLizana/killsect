@@ -5,6 +5,7 @@ export const LEGACY_LEVEL_IDS = ['small', 'medium', 'large'] as const;
 export const FEATURED_LEVEL_IDS = [
   'pebble-duel', 'twin-moons', 'binary-orbit', 'archipelago',
   'hollow-world', 'gas-giant-edge', 'asteroid-belt', 'gravity-well',
+  'grand-moss', 'long-island', 'peanut', 'clover', 'crescent', 'egg-pair',
 ] as const;
 
 const legacyLevel = (id: typeof LEGACY_LEVEL_IDS[number]): LevelDef => ({
@@ -82,6 +83,39 @@ export const levelDefs: readonly LevelDef[] = [
     spawnRules: { minSeparation: 260, spreadTeams: true }, cameraFrame: { padding: 250 },
     hazards: [{ type: 'gravity-well', offset: { x: 0, y: -600 }, radius: 70, gravityStrength: 1250, softening: 90, killRadius: 42 }],
     backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'grand-moss', nameKey: 'levelGrandMoss', descriptionKey: 'levelGrandMossDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, caveDensity: 0.6, radiusScale: 1.9 }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2600, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'long-island', nameKey: 'levelLongIsland', descriptionKey: 'levelLongIslandDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'medium', seedOffset: 0, radiusScale: 0.75, shape: { kind: 'capsule', length: 1500, rotation: 0 } }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 230 }, worldHalf: 2400, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'peanut', nameKey: 'levelPeanut', descriptionKey: 'levelPeanutDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.5, shape: { kind: 'lobed', lobes: 2, depth: 0.33 } }],
+    spawnRules: { minSeparation: 240, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2500, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'clover', nameKey: 'levelClover', descriptionKey: 'levelCloverDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'medium', seedOffset: 0, radiusScale: 1.6, cavePocket: 0.18, shape: { kind: 'lobed', lobes: 4, depth: 0.22 } }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 250 }, worldHalf: 2500, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'crescent', nameKey: 'levelCrescent', descriptionKey: 'levelCrescentDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.4, shape: { kind: 'bitten', angle: -Math.PI / 2, radius: 0.8, depth: 0.75 } }],
+    spawnRules: { minSeparation: 240, spreadTeams: true }, cameraFrame: { padding: 250 }, worldHalf: 2400, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'egg-pair', nameKey: 'levelEggPair', descriptionKey: 'levelEggPairDesc',
+    planets: [
+      { offset: { x: -620, y: 0 }, preset: 'medium', seedOffset: 0, shape: { kind: 'ellipse', aspect: 1.6, rotation: Math.PI / 6 } },
+      { offset: { x: 620, y: 0 }, preset: 'small', seedOffset: 1301, shape: { kind: 'ellipse', aspect: 1.5, rotation: -40 * Math.PI / 180 } },
+    ],
+    spawnRules: { minSeparation: 240, spreadTeams: true }, cameraFrame: { padding: 240 }, worldHalf: 2600, backgroundArtKey: 'bg-moss-moon',
   },
 ];
 

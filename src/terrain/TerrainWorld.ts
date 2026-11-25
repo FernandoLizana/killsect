@@ -29,10 +29,16 @@ export class TerrainWorld {
     for (let index = 0; index < this.planets.length; index++) {
       const planet = this.planets[index];
       if (hasSolid && !planet.isSolid(pos)) continue;
-      const dx = pos.x - planet.center.x;
-      const dy = pos.y - planet.center.y;
-      const expected = surfaceRadius(Math.atan2(dy, dx), planet.seed, planet.preset, planet.radiusScale);
-      const distance = Math.abs(Math.hypot(dx, dy) - expected);
+      let distance: number;
+      if (planet.shape.kind === 'round') {
+        const dx = pos.x - planet.center.x;
+        const dy = pos.y - planet.center.y;
+        const expected = surfaceRadius(Math.atan2(dy, dx), planet.seed, planet.preset, planet.radiusScale);
+        distance = Math.abs(Math.hypot(dx, dy) - expected);
+      } else {
+        const corePoint = planet.closestCorePoint(pos);
+        distance = Math.abs(Math.hypot(pos.x - corePoint.x, pos.y - corePoint.y) - planet.expectedSurfaceDistance(pos));
+      }
       if (distance < bestDistance) { bestDistance = distance; bestIndex = index; }
     }
     return bestIndex;
@@ -62,8 +68,23 @@ export class TerrainWorld {
     let x = 0;
     let y = 0;
     for (const planet of this.planets) {
-      const dx = planet.center.x - pos.x;
-      const dy = planet.center.y - pos.y;
+      if (planet.shape.kind === 'round') {
+        const dx = planet.center.x - pos.x;
+        const dy = planet.center.y - pos.y;
+        const radius = planet.gravityRadius;
+        const softening = Math.max(8, radius * 0.18);
+        const distanceSquared = dx * dx + dy * dy;
+        const softenedSquared = distanceSquared + softening * softening;
+        const softenedRadiusSquared = radius * radius + softening * softening;
+        const scale = planet.gravityStrength * softenedRadiusSquared * Math.sqrt(softenedRadiusSquared) /
+          (radius * softenedSquared * Math.sqrt(softenedSquared));
+        x += dx * scale;
+        y += dy * scale;
+        continue;
+      }
+      const corePoint = planet.closestCorePoint(pos);
+      const dx = corePoint.x - pos.x;
+      const dy = corePoint.y - pos.y;
       const radius = planet.gravityRadius;
       const softening = Math.max(8, radius * 0.18);
       const distanceSquared = dx * dx + dy * dy;

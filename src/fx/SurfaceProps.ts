@@ -62,6 +62,7 @@ export class SurfaceProps {
     const frames = Object.keys(data.frames);
     if (frames.length === 0) return;
     const random = randomForSeed(planet.seed);
+    const surfaceSamples = planet.shape.kind === 'round' ? null : planet.surfaceSamples(360, planet.seed);
     const targetCount = 6 + Math.floor(random() * 7);
     const emissiveKey = `hd2d2-${sceneId}-props-emissive`;
     const canGlow = this.scene.textures.exists(emissiveKey);
@@ -69,14 +70,26 @@ export class SurfaceProps {
     let attempts = 0;
 
     while (placed < targetCount && attempts < targetCount * 12) {
-      const angle = random() * TAU;
+      let angle = random() * TAU;
       attempts++;
+      const sample = surfaceSamples?.[Math.floor(angle / TAU * surfaceSamples.length)];
+      if (sample) {
+        const corePoint = planet.closestCorePoint(sample.point);
+        angle = Math.atan2(sample.point.y - corePoint.y, sample.point.x - corePoint.x);
+      }
       if (this.isReservedAngle(planet, angle, protectedPositions)) continue;
       const frameName = frames[Math.floor(random() * frames.length)]!;
       const floating = frameName.startsWith('floating_') || frameName.includes('leaf') || frameName.includes('drop');
-      const radius = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
-      const groundRadius = Math.max(planet.coreRadius + 2, radius - 4);
-      const ground = { x: planet.center.x + Math.cos(angle) * groundRadius, y: planet.center.y + Math.sin(angle) * groundRadius };
+      let ground: Vec2;
+      if (planet.shape.kind === 'round') {
+        const radius = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
+        const groundRadius = Math.max(planet.coreRadius + 2, radius - 4);
+        ground = { x: planet.center.x + Math.cos(angle) * groundRadius, y: planet.center.y + Math.sin(angle) * groundRadius };
+      } else {
+        const point = sample?.point ?? planet.center;
+        const sampleUp = sample?.up ?? { x: 0, y: -1 };
+        ground = { x: point.x - sampleUp.x * 4, y: point.y - sampleUp.y * 4 };
+      }
       const up = planet.normalAt(ground, new Phaser.Math.Vector2());
       const offset = floating ? 20 + random() * 40 : 0;
       const x = ground.x + up.x * offset;
@@ -110,8 +123,9 @@ export class SurfaceProps {
 
   private isReservedAngle(planet: TerrainBitmap, angle: number, positions: readonly ProtectedPosition[]): boolean {
     for (const position of positions) {
-      const dx = position.x - planet.center.x;
-      const dy = position.y - planet.center.y;
+      const corePoint = planet.shape.kind === 'round' ? planet.center : planet.closestCorePoint(position);
+      const dx = position.x - corePoint.x;
+      const dy = position.y - corePoint.y;
       const radialDistance = Math.hypot(dx, dy);
       if (radialDistance < planet.coreRadius || radialDistance > planet.gravityRadius + 240) continue;
       if (angleDistance(angle, Math.atan2(dy, dx)) < RESERVED_ANGLE) return true;
@@ -123,8 +137,9 @@ export class SurfaceProps {
     for (const prop of this.props) {
       for (const position of positions) {
         if (position.planetIndex !== undefined && position.planetIndex !== prop.planetIndex) continue;
-        const dx = position.x - prop.planet.center.x;
-        const dy = position.y - prop.planet.center.y;
+        const corePoint = prop.planet.shape.kind === 'round' ? prop.planet.center : prop.planet.closestCorePoint(position);
+        const dx = position.x - corePoint.x;
+        const dy = position.y - corePoint.y;
         const distance = Math.hypot(dx, dy);
         if (distance < prop.planet.coreRadius || distance > prop.planet.gravityRadius + 240) continue;
         if (angleDistance(prop.angle, Math.atan2(dy, dx)) >= RESERVED_ANGLE) continue;
