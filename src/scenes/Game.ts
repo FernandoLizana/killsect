@@ -50,6 +50,7 @@ const STEP = 1 / 120;
 type Actor = InsectActor;
 type Star = { x: number; y: number; radius: number; alpha: number; twinkle: boolean; phase: number };
 type StarLayer = { graphics: Phaser.GameObjects.Graphics; stars: Star[] };
+type WorldObjectView = { image: Phaser.GameObjects.Image; x: number; y: number; up: Vec2; falling: boolean; invalidated: boolean };
 type Replay = { actions: TurnAction[]; failed: boolean; ticks: number };
 type OnlineSnapshot = {
   seq: number; hash: string;
@@ -102,6 +103,7 @@ export class Game extends Phaser.Scene {
   private lightRig!: LightRig;
   private shadowRig!: BlobShadows;
   private objects = new WorldObjects();
+  private readonly objectViews = new Map<number, WorldObjectView>();
   private simParticles = new SimParticles();
   private statuses: Record<string, Status> = {};
   private wind: Vec2 = { x: 0, y: 0 };
@@ -257,6 +259,7 @@ export class Game extends Phaser.Scene {
     this.guardianWindowMs = 0; this.guardianWindowFrames = 0; this.lowFpsMs = 0;
     this.replay = data.replay ?? null;
     this.objects = new WorldObjects();
+    this.clearObjectViews();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
     this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0;
     this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
@@ -323,6 +326,7 @@ export class Game extends Phaser.Scene {
     this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER);
     this.events.once('shutdown', () => this.lightRig.destroy());
     this.terrain.planets.forEach((planet) => this.lightRig.apply(planet.image));
+    this.createWorldObjectTextures();
     this.spawnSchemeWorld(this.roundSeed);
     const propHazards = this.objects.bodies.filter((body) => body.kind === 'antlion_pit').map((body) => body.pos);
     for (const hazard of this.level.hazards ?? []) {
@@ -937,6 +941,7 @@ export class Game extends Phaser.Scene {
     if (snapshot.damageSources) this.damageSources = { ...snapshot.damageSources };
     if (snapshot.statusSources) this.statusSources = { ...snapshot.statusSources };
     this.wind = { ...snapshot.wind }; this.simParticles.restore(snapshot.simParticles); this.objects.restore(snapshot.worldObjects);
+    this.clearObjectViews();
     this.projectiles.restore(snapshot.projectiles, (id) => this.weaponOr(id));
     this.sprayHits = structuredClone(snapshot.sprayHits); this.fireCooldown = { ...snapshot.fireCooldown };
     this.scorches = structuredClone(snapshot.scorches); this.wingEnergy = snapshot.wingEnergy; this.wingActive = snapshot.wingActive;
@@ -1416,7 +1421,110 @@ export class Game extends Phaser.Scene {
 
   private carveTerrain(pos: Vec2, radius: number, excludeMushroomId?: number): void {
     this.terrain.carve(pos, radius);
+    for (const body of this.objects.bodies) {
+      const view = this.objectViews.get(body.id);
+      if (view && body.data.static && !view.falling && Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) <= radius + 12) {
+        view.invalidated = true;
+      }
+    }
     this.triggerMushrooms(pos, radius, excludeMushroomId);
+  }
+
+  private createWorldObjectTextures(): void {
+    const shapes: { key: string; width: number; height: number; draw: (graphics: Phaser.GameObjects.Graphics) => void }[] = [
+      {
+        key: 'obj-mushroom', width: 36, height: 32,
+        draw: (graphics) => {
+          graphics.fillStyle(0xf0dfbb).fillRoundedRect(14, 14, 8, 14, 3);
+          graphics.fillStyle(0xd9564d).fillEllipse(18, 11, 28, 17);
+          graphics.lineStyle(2, 0x372b2a).strokeEllipse(18, 11, 28, 17);
+          graphics.fillStyle(0xffedc9).fillCircle(12, 8, 2).fillCircle(23, 12, 2.5);
+        },
+      },
+      {
+        key: 'obj-crate', width: 32, height: 30,
+        draw: (graphics) => {
+          graphics.fillStyle(0x9a6b3f).fillRoundedRect(3, 3, 26, 24, 4);
+          graphics.lineStyle(3, 0x30271f).strokeRoundedRect(3, 3, 26, 24, 4);
+          graphics.lineStyle(3, 0xe7bf79).lineBetween(7, 13, 25, 13);
+          graphics.lineBetween(16, 5, 16, 25);
+        },
+      },
+      {
+        key: 'obj-pit', width: 32, height: 20,
+        draw: (graphics) => {
+          graphics.fillStyle(0x805b3d).fillEllipse(16, 10, 24, 12);
+          graphics.lineStyle(2, 0x33231f).strokeEllipse(16, 10, 24, 12);
+          graphics.fillStyle(0x2d2925, 0.8).fillEllipse(16, 11, 13, 5);
+        },
+      },
+      {
+        key: 'obj-seed', width: 24, height: 24,
+        draw: (graphics) => {
+          graphics.fillStyle(0xb98a55).fillCircle(12, 12, 8);
+          graphics.lineStyle(2, 0x493729).strokeCircle(12, 12, 8);
+        },
+      },
+    ];
+    for (const shape of shapes) {
+      if (this.textures.exists(shape.key)) continue;
+      const graphics = this.add.graphics();
+      shape.draw(graphics);
+      graphics.generateTexture(shape.key, shape.width, shape.height);
+      graphics.destroy();
+      this.textures.get(shape.key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+  }
+
+  private clearObjectViews(): void {
+    for (const view of this.objectViews.values()) if (view.image.active) view.image.destroy();
+    this.objectViews.clear();
+  }
+
+  private objectSurfaceUp(pos: Vec2): Vec2 {
+    const planet = this.terrain.planets[this.terrain.nearestPlanetIndex(pos)];
+    const radialX = (planet?.center.x ?? CENTER.x) - pos.x;
+    const radialY = (planet?.center.y ?? CENTER.y) - pos.y;
+    const radialLength = Math.hypot(radialX, radialY);
+    const normal = this.terrain.normalAt(pos, new Phaser.Math.Vector2());
+    const normalLength = Math.hypot(normal.x, normal.y);
+    if (!normalLength || !Number.isFinite(normalLength) || (radialLength && normal.x * -radialX + normal.y * -radialY <= 0)) {
+      return radialLength ? { x: -radialX / radialLength, y: -radialY / radialLength } : { x: 0, y: -1 };
+    }
+    return { x: normal.x / normalLength, y: normal.y / normalLength };
+  }
+
+  private drawWorldObjects(): void {
+    const present = new Set<number>();
+    for (const body of this.objects.bodies) {
+      present.add(body.id);
+      let view = this.objectViews.get(body.id);
+      if (!view) {
+        const up = this.objectSurfaceUp(body.pos);
+        const kind = body.kind === 'mushroom' ? 'mushroom' : body.kind === 'crate' ? 'crate' : body.kind === 'antlion_pit' ? 'pit' : 'seed';
+        const image = this.add.image(body.pos.x, body.pos.y, `obj-${kind}`).setOrigin(0.5).setRotation(Math.atan2(up.y, up.x) + Math.PI / 2);
+        this.worldLayer.add(image);
+        this.lightRig.apply(image);
+        view = { image, x: body.pos.x, y: body.pos.y, up, falling: !body.data.static, invalidated: false };
+        this.objectViews.set(body.id, view);
+      } else {
+        const moved = body.pos.x !== view.x || body.pos.y !== view.y;
+        if (!view.falling && (view.invalidated || (body.data.static && moved))) {
+          view.up = this.objectSurfaceUp(body.pos);
+          view.invalidated = false;
+        }
+        if (!body.data.static) view.falling = true;
+        view.x = body.pos.x;
+        view.y = body.pos.y;
+        view.image.setRotation(Math.atan2(view.up.y, view.up.x) + Math.PI / 2);
+      }
+      view.image.setPosition(body.pos.x, body.pos.y);
+    }
+    for (const [id, view] of this.objectViews) {
+      if (present.has(id)) continue;
+      view.image.destroy();
+      this.objectViews.delete(id);
+    }
   }
 
   private triggerMushrooms(pos: Vec2, radius: number, excludeId?: number): void {
@@ -1722,26 +1830,7 @@ export class Game extends Phaser.Scene {
       if (actor.hp > 0 && status?.burn) g.fillStyle(0xff8020, 0.8).fillCircle(actor.position.x + 8, actor.position.y - 32, 5);
     }
     for (const scorch of this.scorches) g.fillStyle(0x64b93c, 0.65).fillCircle(scorch.pos.x, scorch.pos.y, 10);
-    for (const body of this.objects.bodies) {
-      if (body.kind === 'crate') {
-        g.fillStyle(0x9a6b3f).fillRoundedRect(body.pos.x - 13, body.pos.y - 12, 26, 24, 4);
-        g.lineStyle(3, 0x30271f).strokeRoundedRect(body.pos.x - 13, body.pos.y - 12, 26, 24, 4);
-        g.lineStyle(3, 0xe7bf79).lineBetween(body.pos.x - 9, body.pos.y - 2, body.pos.x + 9, body.pos.y - 2);
-        g.lineBetween(body.pos.x, body.pos.y - 10, body.pos.x, body.pos.y + 10);
-      } else if (body.kind === 'mushroom') {
-        g.fillStyle(0xf0dfbb).fillRoundedRect(body.pos.x - 4, body.pos.y - 2, 8, 14, 3);
-        g.fillStyle(0xd9564d).fillEllipse(body.pos.x, body.pos.y - 5, 28, 17);
-        g.lineStyle(2, 0x372b2a).strokeEllipse(body.pos.x, body.pos.y - 5, 28, 17);
-        g.fillStyle(0xffedc9).fillCircle(body.pos.x - 6, body.pos.y - 8, 2).fillCircle(body.pos.x + 5, body.pos.y - 4, 2.5);
-      } else if (body.kind === 'antlion_pit') {
-        g.fillStyle(0x805b3d).fillEllipse(body.pos.x, body.pos.y, 24, 12);
-        g.lineStyle(2, 0x33231f).strokeEllipse(body.pos.x, body.pos.y, 24, 12);
-        g.fillStyle(0x2d2925, 0.8).fillEllipse(body.pos.x, body.pos.y + 1, 13, 5);
-      } else {
-        g.fillStyle(0xb98a55).fillCircle(body.pos.x, body.pos.y, 8);
-        g.lineStyle(2, 0x493729).strokeCircle(body.pos.x, body.pos.y, 8);
-      }
-    }
+    this.drawWorldObjects();
     const normal = active.localUp;
     if (active.hp > 0) {
       const start = active.position.clone().add(normal.clone().scale(30));

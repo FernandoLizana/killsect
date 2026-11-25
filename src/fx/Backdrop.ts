@@ -5,6 +5,8 @@ import { hd2d2Scenes } from './hd2d2Scenes';
 
 const HEIGHT = 1080;
 const WORLD_WIDTH = 1920;
+const BACKDROP_OVERSCAN = 16;
+const MAX_VERTICAL_SHIFT = 40;
 const DEFAULT_PARTICLE_ALPHA: [number, number] = [0.55, 1];
 
 type LayerName = 'sky' | 'far' | 'mid1' | 'mid2' | 'near' | 'front';
@@ -166,7 +168,7 @@ type AnimatedSprite = { image: Phaser.GameObjects.Sprite; name: string; layer: L
 type Overlay = { sprites: [Phaser.GameObjects.Sprite, Phaser.GameObjects.Sprite]; spec: OverlaySpec; frameRate: number; frames: number };
 type EmissiveOverlay = { image: Phaser.GameObjects.TileSprite; layer: 'mid1' | 'mid2'; min: number; max: number; period: number };
 type AmbientParticle = { image: Phaser.GameObjects.Sprite; spec: ParticleSpec; frameRate: number; frames: number; x: number; y: number; vx: number; vy: number; age: number; life: number; phase: number };
-type FogLayer = { image: Phaser.GameObjects.TileSprite; band: FogBand };
+type FogLayer = { image: Phaser.GameObjects.TileSprite; band: FogBand; layer: 'mid1' | 'mid2'; y: number };
 type GodRay = { image: Phaser.GameObjects.Image; spec: RaySpec; index: number };
 
 function ambientTint(color: number): number {
@@ -181,6 +183,7 @@ export class Backdrop {
   private high: boolean;
   private reducedMotion = false;
   private readonly layers = new Map<LayerName, Phaser.GameObjects.TileSprite>();
+  private readonly verticalOffsets = new Map<LayerName, number>();
   private front: Phaser.GameObjects.TileSprite | null = null;
   private readonly clouds: Cloud[] = [];
   private readonly animated: AnimatedSprite[] = [];
@@ -217,7 +220,8 @@ export class Backdrop {
           // The base layer remains usable when its optional normal map is unavailable.
         }
       }
-      const tile = scene.add.tileSprite(0, spec.anchor === null ? 0 : HEIGHT * spec.anchor, spec.width, spec.height, key)
+      const tile = scene.add.tileSprite(-BACKDROP_OVERSCAN / spec.scale, spec.anchor === null ? 0 : HEIGHT * spec.anchor,
+        spec.width + BACKDROP_OVERSCAN * 2 / spec.scale, spec.height, key)
         .setOrigin(0, spec.anchor === null ? 0 : 1)
         .setScale(spec.scale)
         .setTint(!high ? ambientTint(hd2d2Scenes[sceneId].ambient) : spec.name === 'far' ? farTints[sceneId] : 0xffffff);
@@ -230,6 +234,7 @@ export class Backdrop {
         backgroundLayer.add(tile);
       }
       this.layers.set(spec.name, tile);
+      this.verticalOffsets.set(spec.name, 0);
     }
     this.createEmissive(backgroundLayer, sceneId);
     this.createAnimatedLayers(backgroundLayer, sceneId, high);
@@ -268,7 +273,8 @@ export class Backdrop {
       const key = `hd2d2-${sceneId}-${pulse.layer}-emissive`;
       if (!base || !this.scene.textures.exists(key)) continue;
       const spec = layerSpecs.find((layer) => layer.name === pulse.layer)!;
-      const image = this.scene.add.tileSprite(0, base.y, spec.width, spec.height, key).setOrigin(0, 1).setScale(spec.scale)
+      const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / spec.scale, base.y,
+        spec.width + BACKDROP_OVERSCAN * 2 / spec.scale, spec.height, key).setOrigin(0, 1).setScale(spec.scale)
         .setBlendMode(Phaser.BlendModes.ADD);
       image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
       this.addAfter(backgroundLayer, pulse.layer, image);
@@ -297,7 +303,8 @@ export class Backdrop {
     if (sceneId === 'frost') {
       const key = `hd2d2-${sceneId}-fx-aurora`;
       if (this.scene.textures.exists(key)) {
-        const image = this.scene.add.tileSprite(0, HEIGHT * 0.02, 640, 96, key).setOrigin(0, 0).setScale(3)
+        const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / 3, HEIGHT * 0.02,
+          640 + BACKDROP_OVERSCAN * 2 / 3, 96, key).setOrigin(0, 0).setScale(3)
           .setBlendMode(Phaser.BlendModes.ADD).setAlpha(high ? 0.7 : 0.45).setFrame(0);
         image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
         backgroundLayer.addAt(image, backgroundLayer.getIndex(this.layers.get('far')!));
@@ -308,7 +315,8 @@ export class Backdrop {
     const grassName = ({ moss: 'grass_sway', creek: 'reed_sway', dust: 'dry_grass_sway', frost: 'frost_grass_sway' } as const)[sceneId];
     const grassSpec = sceneSpec.sheets.find((sheet) => sheet.name === grassName);
     if (grassSpec && this.scene.textures.exists(`hd2d2-${sceneId}-fx-${grassName}`)) {
-      const image = this.scene.add.tileSprite(0, HEIGHT * 0.99, 960, grassSpec.height, `hd2d2-${sceneId}-fx-${grassName}`)
+      const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / 2, HEIGHT * 0.99,
+        960 + BACKDROP_OVERSCAN, grassSpec.height, `hd2d2-${sceneId}-fx-${grassName}`)
         .setOrigin(0, 1).setScale(2);
       image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
       this.addAfter(backgroundLayer, 'near', image);
@@ -436,11 +444,12 @@ export class Backdrop {
     if (this.scene.textures.exists('hd2d2-common-fog')) {
       for (let index = 0; index < bands.length; index++) {
         const band = bands[index]!;
-        const image = this.scene.add.tileSprite(0, HEIGHT * band.y, WORLD_WIDTH, HEIGHT * band.height, 'hd2d2-common-fog')
+        const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN, HEIGHT * band.y,
+          WORLD_WIDTH + BACKDROP_OVERSCAN * 2, HEIGHT * band.height, 'hd2d2-common-fog')
           .setOrigin(0, 0).setTint(fog.color).setAlpha(high ? fog.alpha : fog.alpha * 0.5);
         const target = index === 0 ? 'mid1' : 'mid2';
         this.addAfter(backgroundLayer, target, image);
-        this.fogLayers.push({ image, band });
+        this.fogLayers.push({ image, band, layer: target, y: HEIGHT * band.y });
       }
     }
 
@@ -463,7 +472,11 @@ export class Backdrop {
     const scroll = this.layers.get(spec.layer)?.tilePositionX ?? 0;
     const left = this.wrap(spec.x * 2 - scroll * 2, WORLD_WIDTH);
     const top = HEIGHT * layerSpec.anchor! - layerSpec.height * layerSpec.scale;
-    return { x: left, y: top + spec.y * 2 };
+    return { x: left, y: top + spec.y * 2 + this.verticalOffset(spec.layer) };
+  }
+
+  private verticalOffset(layer: LayerName): number {
+    return this.verticalOffsets.get(layer) ?? 0;
   }
 
   private wrap(value: number, size: number): number {
@@ -476,14 +489,22 @@ export class Backdrop {
       if (!tile) continue;
       const parallax = spec.parallax * (this.reducedMotion ? 0.5 : 1);
       tile.tilePositionX = Math.round(camera.scrollX * parallax / spec.scale);
-      tile.tilePositionY = Math.round(camera.scrollY * parallax * 0.15 / spec.scale);
+      tile.tilePositionY = 0;
+      const baseY = spec.anchor === null ? 0 : HEIGHT * spec.anchor;
+      const verticalShift = spec.anchor === null ? 0 : Math.max(-MAX_VERTICAL_SHIFT,
+        Math.min(MAX_VERTICAL_SHIFT, -camera.scrollY * parallax * 0.15));
+      tile.y = baseY + verticalShift;
+      this.verticalOffsets.set(spec.name, verticalShift);
     }
     for (let index = 0; index < this.clouds.length; index++) {
       const cloud = this.clouds[index]!;
       const parallax = this.reducedMotion ? 0.01 : 0.02;
       cloud.image.x = this.wrap(cloud.x + cloud.speed * time / 1000 - camera.scrollX * parallax, WORLD_WIDTH + cloud.width) - cloud.width;
     }
-    if (this.grass) this.grass.image.setFrame(Math.floor(time * this.grass.frameRate / 1000) % this.grass.frames);
+    if (this.grass) {
+      this.grass.image.y = HEIGHT * 0.99 + this.verticalOffset('near');
+      this.grass.image.setFrame(Math.floor(time * this.grass.frameRate / 1000) % this.grass.frames);
+    }
     if (this.aurora && this.sceneId === 'frost' && this.high) {
       const motionScale = this.reducedMotion ? 0.5 : 1;
       this.aurora.setFrame(Math.floor(time * 6 * motionScale / 1000) % 8).tilePositionX = Math.round(camera.scrollX * 0.01 * motionScale / 3);
@@ -501,7 +522,8 @@ export class Backdrop {
       const layer = this.layers.get(item.layer);
       if (!layer) continue;
       item.image.tilePositionX = layer.tilePositionX;
-      item.image.tilePositionY = layer.tilePositionY;
+      item.image.tilePositionY = 0;
+      item.image.y = layer.y;
       const pulse = (Math.sin(time * Math.PI * 2 / item.period) + 1) / 2;
       item.image.setAlpha(item.min + (item.max - item.min) * pulse);
     }
@@ -541,6 +563,7 @@ export class Backdrop {
     for (const fog of this.fogLayers) {
       const motionScale = this.reducedMotion ? 0.5 : 1;
       fog.image.tilePositionX = Math.round(time * fog.band.speed * motionScale / 1000 - camera.scrollX * fog.band.parallax * motionScale);
+      fog.image.y = fog.y + this.verticalOffset(fog.layer);
     }
     for (const ray of this.godRays) {
       const phase = time * 0.001 + ray.index;
@@ -553,7 +576,7 @@ export class Backdrop {
       const bob = item.name === 'floating_rock_bob' ? Math.sin(time * 0.001 + item.phase) * 5 : 0;
       const hop = item.hop ? Math.max(0, Math.sin(time * 0.006 + item.phase)) * 9 : 0;
       item.image.x = this.wrap(item.x + item.speed * time / 1000 - scroll, WORLD_WIDTH);
-      item.image.y = item.y + bob - hop;
+      item.image.y = item.y + bob - hop + this.verticalOffset(item.layer);
       const sheet = backdropAssets[this.sceneId].sheets.find((entry) => entry.name === item.name);
       if (sheet) item.image.setFrame(Math.floor(time * sheet.frameRate / 1000 + item.phase) % sheet.frames);
       if (item.speed < 0) item.image.setFlipX(true);

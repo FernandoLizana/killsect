@@ -12,6 +12,8 @@ export class CameraRig {
   private impactFocus: { x: number; y: number; until: number } | null = null;
   private pendingShake: { duration: number; intensity: number } | null = null;
   private readonly center: Vec2;
+  private base: Vec2 | null = null;
+  private snapBase = false;
   private reducedMotion = false;
   private breathing = 0;
   private zoomBreath = 1;
@@ -23,7 +25,10 @@ export class CameraRig {
   }
 
   key(key: string): void {
-    if (key.toLowerCase() === 'z') this.framed = !this.framed;
+    if (key.toLowerCase() === 'z') {
+      this.framed = !this.framed;
+      this.snapBase = true;
+    }
     if (key === '+' || key === '=') { this.zoom = Math.min(this.fitZoom * 2, this.zoom + this.fitZoom * 0.2); this.framed = false; }
     if (key === '-') { this.zoom = Math.max(this.fitZoom, this.zoom - this.fitZoom * 0.2); this.framed = false; }
   }
@@ -35,7 +40,10 @@ export class CameraRig {
 
   holdImpact(pos: Vec2, until: number): void { this.impactFocus = { x: pos.x, y: pos.y, until }; }
   shake(duration: number, intensity: number): void { this.pendingShake = { duration, intensity }; }
-  setReducedMotion(reduced: boolean): void { this.reducedMotion = reduced; }
+  setReducedMotion(reduced: boolean): void {
+    this.reducedMotion = reduced;
+    if (reduced) this.breathing = 0;
+  }
 
   impact(pos: Vec2, radius: number, now: number, reference: Vec2): void {
     this.holdImpact(pos, now + 600);
@@ -55,10 +63,14 @@ export class CameraRig {
     this.zoomBreath = zoomFactor;
     const focus = this.framed ? this.center : projectile ?? (this.impactFocus && now < this.impactFocus.until ? this.impactFocus : active);
     const focusY = this.framed ? this.center.y - 45 / this.camera.zoom : focus.y;
-    this.camera.centerOn(
-      Phaser.Math.Linear(this.camera.midPoint.x, focus.x, 0.08) + offset.x,
-      Phaser.Math.Linear(this.camera.midPoint.y, focusY, 0.08) + offset.y,
-    );
+    if (!this.base || this.snapBase) {
+      this.base = { x: focus.x, y: focusY };
+      this.snapBase = false;
+    } else {
+      this.base.x = Phaser.Math.Linear(this.base.x, focus.x, 0.08);
+      this.base.y = Phaser.Math.Linear(this.base.y, focusY, 0.08);
+    }
+    this.camera.centerOn(this.base.x + offset.x, this.base.y + offset.y);
     if (this.pendingShake) {
       this.camera.shake(this.pendingShake.duration, this.pendingShake.intensity * (this.reducedMotion ? 0.3 : 1));
       this.pendingShake = null;
