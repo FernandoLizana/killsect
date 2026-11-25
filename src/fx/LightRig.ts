@@ -5,8 +5,8 @@ import type { LevelDef } from '../levels/LevelDef';
 import type { ProjectileBody, Vec2 } from '../weapons/types';
 
 type LightKind = 'explosion' | 'muzzle' | 'projectile' | 'flame' | 'glow';
-type LightCandidate = { key: string; kind: LightKind; x: number; y: number; radius: number; intensity: number; color: number; priority: number };
-type FlashEvent = { id: number; kind: 'explosion' | 'muzzle'; x: number; y: number; radius: number; remaining: number };
+type LightCandidate = { x: number; y: number; radius: number; intensity: number; color: number; priority: number };
+type FlashEvent = { kind: 'explosion' | 'muzzle'; x: number; y: number; radius: number; remaining: number };
 
 const priority: Record<LightKind, number> = { explosion: 4, muzzle: 3, projectile: 2, flame: 2, glow: 1 };
 
@@ -17,8 +17,10 @@ export class LightRig {
   private readonly glowPool: Phaser.GameObjects.Image[] = [];
   private readonly litObjects = new Set<Phaser.GameObjects.Image | Phaser.GameObjects.Sprite>();
   private readonly events: FlashEvent[] = [];
+  private readonly candidates: LightCandidate[] = Array.from({ length: 31 }, () => ({ x: 0, y: 0, radius: 0, intensity: 0, color: 0, priority: 0 }));
+  private readonly selected: (LightCandidate | undefined)[] = new Array(12);
+  private candidateCount = 0;
   private readonly sceneId: ReturnType<typeof sceneForLevel>;
-  private nextEventId = 0;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -83,7 +85,7 @@ export class LightRig {
 
   flash(kind: 'explosion' | 'muzzle', pos: Vec2, radius = 0): void {
     const duration = kind === 'explosion' ? 600 : 120;
-    this.events.push({ id: this.nextEventId++, kind, x: pos.x, y: pos.y, radius, remaining: duration });
+    this.events.push({ kind, x: pos.x, y: pos.y, radius, remaining: duration });
     if (this.events.length > 24) this.events.splice(0, this.events.length - 24);
   }
 
@@ -91,49 +93,57 @@ export class LightRig {
     delta: number,
     time: number,
     projectiles: readonly ProjectileBody[],
-    glows: readonly { id: string; pos: Vec2 }[],
-    flames: readonly Vec2[] = [],
-    extraGlows: readonly { id: string; pos: Vec2 }[] = [],
+    glows: readonly Vec2[],
+    flame: Vec2 | undefined,
+    extraGlows: readonly { pos: Vec2 }[] = [],
   ): void {
     for (const event of this.events) event.remaining -= delta;
     for (let index = this.events.length - 1; index >= 0; index--) {
       if ((this.events[index]?.remaining ?? 0) <= 0) this.events.splice(index, 1);
     }
-    const candidates: LightCandidate[] = [];
+    this.candidateCount = 0;
     for (const event of this.events) {
       const duration = event.kind === 'explosion' ? 600 : 120;
       const startIntensity = event.kind === 'explosion' ? 3 : 2.2;
       const remaining = Math.max(0, event.remaining / duration);
-      candidates.push({
-        key: `event-${event.id}`, kind: event.kind, x: event.x, y: event.y,
-        radius: event.kind === 'explosion' ? Math.max(1, event.radius * 3) : 140,
-        intensity: startIntensity * remaining * remaining,
-        color: event.kind === 'explosion' ? 0xffa24a : 0xffd27a,
-        priority: priority[event.kind],
-      });
+      this.addCandidate(
+        event.x, event.y,
+        event.kind === 'explosion' ? Math.max(1, event.radius * 3) : 140,
+        startIntensity * remaining * remaining,
+        event.kind === 'explosion' ? 0xffa24a : 0xffd27a,
+        priority[event.kind],
+      );
     }
-    for (const body of projectiles.slice(0, 2)) {
-      candidates.push({ key: `projectile-${body.id}`, kind: 'projectile', x: body.pos.x, y: body.pos.y, radius: 90, intensity: 1.2, color: 0xffb050, priority: priority.projectile });
+    for (let index = 0; index < Math.min(2, projectiles.length); index++) {
+      const body = projectiles[index]!;
+      this.addCandidate(body.pos.x, body.pos.y, 90, 1.2, 0xffb050, priority.projectile);
     }
-    if (flames[0]) {
-      candidates.push({ key: 'flame-front', kind: 'flame', x: flames[0].x, y: flames[0].y, radius: 90, intensity: 1.4 + Math.sin(time * 0.02) * 0.2, color: 0xff842e, priority: priority.flame });
+    if (flame) {
+      this.addCandidate(flame.x, flame.y, 90, 1.4 + Math.sin(time * 0.02) * 0.2, 0xff842e, priority.flame);
     }
     const glowColor = hd2d2Scenes[this.sceneId].glow;
+    const pulse = 0.78 + 0.22 * Math.sin(time * Math.PI * 2 / 2600);
     for (let index = 0; index < Math.min(2, glows.length); index++) {
       const item = glows[index]!;
-      const pulse = 0.78 + 0.22 * Math.sin(time * Math.PI * 2 / 2600);
-      candidates.push({ key: `glow-${item.id}`, kind: 'glow', x: item.pos.x, y: item.pos.y, radius: 120, intensity: 0.8 * pulse, color: glowColor, priority: priority.glow });
+      this.addCandidate(item.x, item.y, 120, 0.8 * pulse, glowColor, priority.glow);
     }
     for (let index = 0; index < Math.min(2, extraGlows.length); index++) {
       const item = extraGlows[index]!;
-      const pulse = 0.78 + 0.22 * Math.sin(time * Math.PI * 2 / 2600);
-      candidates.push({ key: `glow-${item.id}`, kind: 'glow', x: item.pos.x, y: item.pos.y, radius: 120, intensity: 0.8 * pulse, color: glowColor, priority: priority.glow });
+      this.addCandidate(item.pos.x, item.pos.y, 120, 0.8 * pulse, glowColor, priority.glow);
     }
-    candidates.sort((a, b) => b.priority - a.priority);
     const pool = this.high ? this.lightPool : this.glowPool;
-    const count = Math.min(pool.length, candidates.length);
+    const count = Math.min(pool.length, this.candidateCount);
+    for (let index = 0; index < count; index++) this.selected[index] = undefined;
+    for (let candidateIndex = 0; candidateIndex < this.candidateCount; candidateIndex++) {
+      const candidate = this.candidates[candidateIndex]!;
+      let insertAt = 0;
+      while (insertAt < count && this.selected[insertAt] && this.selected[insertAt]!.priority >= candidate.priority) insertAt++;
+      if (insertAt >= count) continue;
+      for (let index = count - 1; index > insertAt; index--) this.selected[index] = this.selected[index - 1];
+      this.selected[insertAt] = candidate;
+    }
     for (let index = 0; index < pool.length; index++) {
-      const candidate = index < count ? candidates[index] : undefined;
+      const candidate = index < count ? this.selected[index] : undefined;
       if (this.high) {
         const light = this.lightPool[index];
         if (!light) continue;
@@ -153,6 +163,13 @@ export class LightRig {
         }
       }
     }
+  }
+
+  private addCandidate(x: number, y: number, radius: number, intensity: number, color: number, candidatePriority: number): void {
+    const candidate = this.candidates[this.candidateCount++];
+    if (!candidate) return;
+    candidate.x = x; candidate.y = y; candidate.radius = radius; candidate.intensity = intensity;
+    candidate.color = color; candidate.priority = candidatePriority;
   }
 
   destroy(): void {

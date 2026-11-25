@@ -17,6 +17,7 @@ new Phaser.Game({
   width: 1920,
   height: 1080,
   backgroundColor: '#080b14',
+  render: { maxLights: 8 },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   dom: { createContainer: true },
   scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, Game, Pause, Options, HowToPlay, Score],

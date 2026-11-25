@@ -38,6 +38,10 @@ function wrapped(value: number, size: number): number {
   return ((value % size) + size) % size;
 }
 
+function wrappedIndex(value: number, size: number): number {
+  return (size & (size - 1)) === 0 ? value & (size - 1) : wrapped(value, size);
+}
+
 export class TerrainBitmap {
   private readonly size: number;
   private readonly cellSize: number;
@@ -76,11 +80,13 @@ export class TerrainBitmap {
     this.cells = new Uint8Array(this.size * this.size);
     this.details = new Uint8Array(this.cells.length);
     for (let y = 0; y < this.size; y++) {
+      const dy = y * this.cellSize - half;
+      const caveRowNoise = Math.sin(dy * 0.026 - seed * 0.7);
       for (let x = 0; x < this.size; x++) {
-        const dx = x * this.cellSize - half; const dy = y * this.cellSize - half;
+        const dx = x * this.cellSize - half;
         const distance = Math.hypot(dx, dy);
         const surface = surfaceRadius(Math.atan2(dy, dx), seed, preset, this.radiusScale);
-        const noise = (Math.sin(dx * 0.025 + seed) * Math.sin(dy * 0.026 - seed * 0.7) + Math.sin(dx * 0.047 + dy * 0.034 + seed * 0.3)) / 2;
+        const noise = (Math.sin(dx * 0.025 + seed) * caveRowNoise + Math.sin(dx * 0.047 + dy * 0.034 + seed * 0.3)) / 2;
         const cave = distance > this.coreRadius + 10 * this.radiusScale && distance < surface - 45 * this.radiusScale && noise > this.caveDensity;
         if (distance <= surface && !cave) this.cells[y * this.size + x] = 1;
       }
@@ -161,11 +167,13 @@ export class TerrainBitmap {
   restoreCarves(carves: { x: number; y: number; radius: number }[]): void {
     const half = (this.size * this.cellSize - 1) / 2;
     for (let y = 0; y < this.size; y++) {
+      const dy = y * this.cellSize - half;
+      const caveRowNoise = Math.sin(dy * 0.026 - this.seed * 0.7);
       for (let x = 0; x < this.size; x++) {
-        const dx = x * this.cellSize - half; const dy = y * this.cellSize - half;
+        const dx = x * this.cellSize - half;
         const distance = Math.hypot(dx, dy);
         const surface = surfaceRadius(Math.atan2(dy, dx), this.seed, this.preset, this.radiusScale);
-        const noise = (Math.sin(dx * 0.025 + this.seed) * Math.sin(dy * 0.026 - this.seed * 0.7) + Math.sin(dx * 0.047 + dy * 0.034 + this.seed * 0.3)) / 2;
+        const noise = (Math.sin(dx * 0.025 + this.seed) * caveRowNoise + Math.sin(dx * 0.047 + dy * 0.034 + this.seed * 0.3)) / 2;
         const cave = distance > this.coreRadius + 10 * this.radiusScale && distance < surface - 45 * this.radiusScale && noise > this.caveDensity;
         this.cells[y * this.size + x] = distance <= surface && !cave ? 1 : 0;
       }
@@ -218,13 +226,64 @@ export class TerrainBitmap {
 
   private blendDetail(data: Uint8ClampedArray, index: number, detail: number, opacity: number): void {
     if (detail === 1 || detail === 2 || detail === 3) {
-      const color = detail === 1 ? [105, 100, 95] : detail === 2 ? [145, 205, 210] : [102, 165, 96];
-      data[index] = data[index]! * (1 - opacity) + color[0]! * opacity;
-      data[index + 1] = data[index + 1]! * (1 - opacity) + color[1]! * opacity;
-      data[index + 2] = data[index + 2]! * (1 - opacity) + color[2]! * opacity;
+      const red = detail === 1 ? 105 : detail === 2 ? 145 : 102;
+      const green = detail === 1 ? 100 : detail === 2 ? 205 : 165;
+      const blue = detail === 1 ? 95 : detail === 2 ? 210 : 96;
+      data[index] = data[index]! * (1 - opacity) + red * opacity;
+      data[index + 1] = data[index + 1]! * (1 - opacity) + green * opacity;
+      data[index + 2] = data[index + 2]! * (1 - opacity) + blue * opacity;
     } else if (detail === 4) {
       const shade = 1 - opacity * 0.3;
       data[index] = data[index]! * shade; data[index + 1] = data[index + 1]! * shade; data[index + 2] = data[index + 2]! * shade;
+    }
+  }
+
+  private uploadDirtyRect(textureSource: unknown, image: ImageData, x: number, y: number): boolean {
+    const source = textureSource as {
+      renderer?: { gl?: WebGLRenderingContext | WebGL2RenderingContext };
+      glTexture?: { webGLTexture?: WebGLTexture | null; pma?: boolean; flipY?: boolean };
+      flipY?: boolean;
+      width?: number;
+      height?: number;
+    } | undefined;
+    const gl = source?.renderer?.gl;
+    const webGLTexture = source?.glTexture?.webGLTexture;
+    if (!gl || !webGLTexture || gl.isContextLost() || source.glTexture?.flipY || source.flipY) return false;
+    if (source.glTexture?.pma ?? true) {
+      for (let index = 3; index < image.data.length; index += 4) {
+        const alpha = image.data[index];
+        if (alpha !== 0 && alpha !== 255) return false;
+      }
+    }
+
+    let previousTexture: WebGLTexture | null = null;
+    let previousPremultiply = false;
+    let previousFlipY = false;
+    let stateCaptured = false;
+    try {
+      previousTexture = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+      previousPremultiply = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) as boolean;
+      previousFlipY = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
+      stateCaptured = true;
+      gl.bindTexture(gl.TEXTURE_2D, webGLTexture);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, Number(source.glTexture?.pma ?? true));
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, Number(source.glTexture?.flipY ?? source.flipY ?? false));
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      const width = source.width ?? 0; const height = source.height ?? 0;
+      if (width > 0 && height > 0 && (width & (width - 1)) === 0 && (height & (height - 1)) === 0) gl.generateMipmap(gl.TEXTURE_2D);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (stateCaptured) {
+        try {
+          gl.bindTexture(gl.TEXTURE_2D, previousTexture);
+          gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, Number(previousPremultiply));
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, Number(previousFlipY));
+        } catch {
+          // A lost context will be repaired by the next full texture refresh.
+        }
+      }
     }
   }
 
@@ -267,8 +326,8 @@ export class TerrainBitmap {
         let drawn = false;
         let nx = 0; let ny = 0; let nz = 1;
         if (solid) {
-          const innerX = wrapped(u, sceneArt.inner.width);
-          const innerY = wrapped(Math.floor(depth), sceneArt.inner.height);
+          const innerX = wrappedIndex(u, sceneArt.inner.width);
+          const innerY = wrappedIndex(Math.floor(depth), sceneArt.inner.height);
           const sourceIndex = (innerY * sceneArt.inner.width + innerX) * 4;
           const depthShade = Math.max(0.6, 1 - Math.min(420, Math.max(0, depth)) * 0.4 / 420);
           image.data[i] = sceneArt.inner.data[sourceIndex]! * depthShade;
@@ -277,8 +336,8 @@ export class TerrainBitmap {
           image.data[i + 3] = 255;
           drawn = true;
           if (normalImage && sceneArt.innerNormal) {
-            const normalX = wrapped(u, sceneArt.innerNormal.width);
-            const normalY = wrapped(Math.floor(depth), sceneArt.innerNormal.height);
+            const normalX = wrappedIndex(u, sceneArt.innerNormal.width);
+            const normalY = wrappedIndex(Math.floor(depth), sceneArt.innerNormal.height);
             const normalIndex = (normalY * sceneArt.innerNormal.width + normalX) * 4;
             nx = (sceneArt.innerNormal.data[normalIndex]! - 128) / 127;
             ny = (sceneArt.innerNormal.data[normalIndex + 1]! - 128) / 127;
@@ -288,8 +347,8 @@ export class TerrainBitmap {
 
         const crustRow = Math.floor(depth) + crustRows.surfaceRow;
         if (!insideCrater && crustRow >= 0 && crustRow <= crustRows.solidTo && (solid || depth < 0)) {
-          const crustX = wrapped(u, sceneArt.crust.width);
-          const crustY = wrapped(crustRow, sceneArt.crust.height);
+          const crustX = wrappedIndex(u, sceneArt.crust.width);
+          const crustY = wrappedIndex(crustRow, sceneArt.crust.height);
           const sourceIndex = (crustY * sceneArt.crust.width + crustX) * 4;
           const alpha = sceneArt.crust.data[sourceIndex + 3]! / 255;
           if (alpha > 0) {
@@ -305,8 +364,8 @@ export class TerrainBitmap {
               drawn = true;
             }
             if (normalImage && sceneArt.crustNormal) {
-              const normalX = wrapped(u, sceneArt.crustNormal.width);
-              const normalY = wrapped(crustRow, sceneArt.crustNormal.height);
+              const normalX = wrappedIndex(u, sceneArt.crustNormal.width);
+              const normalY = wrappedIndex(crustRow, sceneArt.crustNormal.height);
               const normalIndex = (normalY * sceneArt.crustNormal.width + normalX) * 4;
               const crustNx = (sceneArt.crustNormal.data[normalIndex]! - 128) / 127;
               const crustNy = (sceneArt.crustNormal.data[normalIndex + 1]! - 128) / 127;
@@ -334,10 +393,10 @@ export class TerrainBitmap {
       }
     }
     this.texture.context.putImageData(image, minX, minY);
-    this.texture.refresh();
+    if (!this.uploadDirtyRect(this.texture.source[0], image, minX, minY)) this.texture.refresh();
     if (normalImage && this.normalContext) {
       this.normalContext.putImageData(normalImage, minX, minY);
-      this.texture.dataSource[0]?.update();
+      if (!this.uploadDirtyRect(this.texture.dataSource[0], normalImage, minX, minY)) this.texture.dataSource[0]?.update();
     }
   }
 }

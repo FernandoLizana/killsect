@@ -54,17 +54,25 @@ function loadImage(path: string): Promise<HTMLImageElement | null> {
   });
 }
 
-export async function preloadArt(scene: Phaser.Scene): Promise<void> {
+export function artFileCount(): number {
+  return Object.keys(artFiles).length;
+}
+
+export async function preloadArt(scene: Phaser.Scene, onFileComplete: () => void = () => undefined): Promise<void> {
   await Promise.all(Object.entries(artFiles).map(async ([key, files]) => {
-    for (const file of files) {
-      const image = await loadImage(`/assets/art/${file}`);
-      if (!image) continue;
-      try {
-        scene.textures.addImage(key, image);
-        return;
-      } catch {
-        // Keep trying candidates if the browser supplied an unusable image.
+    try {
+      for (const file of files) {
+        const image = await loadImage(`/assets/art/${file}`);
+        if (!image) continue;
+        try {
+          scene.textures.addImage(key, image);
+          return;
+        } catch {
+          // Keep trying candidates if the browser supplied an unusable image.
+        }
       }
+    } finally {
+      onFileComplete();
     }
   }));
 }

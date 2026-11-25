@@ -16,9 +16,11 @@ export class PostFx {
     private readonly mainCamera: Phaser.Cameras.Scene2D.Camera,
     private readonly backgroundCamera: Phaser.Cameras.Scene2D.Camera,
     high: boolean,
+    reducedMotion = false,
   ) {
     this.webgl = scene.game.renderer.type === Phaser.WEBGL;
     this.high = high;
+    this.reducedMotion = reducedMotion;
     this.apply();
   }
 

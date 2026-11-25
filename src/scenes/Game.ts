@@ -116,13 +116,17 @@ export class Game extends Phaser.Scene {
   private touchFly = false;
   private touchWalk = 0;
   private wingLabel!: Phaser.GameObjects.Text;
+  private hazardGraphics!: Phaser.GameObjects.Graphics;
   private weaponGraphics!: Phaser.GameObjects.Graphics;
   private charging = false;
   private cancelCharge = false;
   private fireHeld = false;
   private chargeMs = 0;
   private walkDirection = 0;
-  private trail: { x: number; y: number; life: number }[] = [];
+  private trailBuffer = Array.from({ length: 512 }, () => ({ x: 0, y: 0, life: 0 }));
+  private trailStart = 0;
+  private trailCount = 0;
+  private readonly glowSources: Vec2[] = [];
   private pendingTurnBanner: string | null = null;
   private pendingRoundBanner: { title: string; outcome: FlowEvent } | null = null;
   private pendingDamageNumbers: { x: number; y: number; amount: number }[] = [];
@@ -160,10 +164,17 @@ export class Game extends Phaser.Scene {
   private hitStop = 0;
   private footstepAt = 0;
   private frameAccumulator = 0;
-  private guardianWindowMs = 0;
-  private guardianWindowFrames = 0;
+  private guardianClock = 0;
+  private guardianIgnoreUntil = Number.POSITIVE_INFINITY;
+  private guardianSamples: { at: number; ms: number }[] = [];
+  private guardianLastCheck = 0;
   private lowFpsMs = 0;
   private autoQualityDowngraded = false;
+  private perfEnabled = false;
+  private perfOverlay: Phaser.GameObjects.Text | null = null;
+  private perfClock = 0;
+  private perfLastUpdate = 0;
+  private perfSamples: { at: number; ms: number }[] = [];
   private tick = 0;
   private simTicks = 0;
   private actions: TurnAction[] = [];
@@ -241,7 +252,7 @@ export class Game extends Phaser.Scene {
     this.damageSources = {}; this.statusSources = {};
     this.jumpHeld = false;
     this.charging = false; this.fireHeld = true; this.cancelCharge = false;
-    this.chargeMs = 0; this.trail = []; this.starLayers = [];
+    this.chargeMs = 0; this.starLayers = [];
     this.actors = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
     this.pendingDamageNumbers = []; this.pendingDeaths = []; this.pendingFlashes = [];
     this.frameAccumulator = 0; this.tick = 0; this.simTicks = 0; this.actions = data.actions ?? [];
@@ -255,8 +266,10 @@ export class Game extends Phaser.Scene {
     this.onlineServerEnded = false;
     this.pendingOnlineTerminal = null;
     this.onlineRecoveryNeedsNextAction = false;
-    this.autoQualityDowngraded = data.performanceLow === true;
-    this.guardianWindowMs = 0; this.guardianWindowFrames = 0; this.lowFpsMs = 0;
+    this.autoQualityDowngraded = state.settings.quality === 'auto' && data.performanceLow === true;
+    this.guardianClock = 0; this.guardianIgnoreUntil = Number.POSITIVE_INFINITY; this.guardianSamples = []; this.guardianLastCheck = 0; this.lowFpsMs = 0;
+    this.perfOverlay = null; this.perfClock = 0; this.perfLastUpdate = 0; this.perfSamples = [];
+    this.trailStart = 0; this.trailCount = 0; this.glowSources.length = 0;
     this.replay = data.replay ?? null;
     this.objects = new WorldObjects();
     this.clearObjectViews();
@@ -423,6 +436,9 @@ export class Game extends Phaser.Scene {
       this.uiLayer.add(button);
     }
     this.startAction();
+    this.hazardGraphics = this.add.graphics();
+    this.worldLayer.add(this.hazardGraphics);
+    this.drawStaticHazards();
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
     this.particles = new Particles();
@@ -471,12 +487,11 @@ export class Game extends Phaser.Scene {
     if (backgroundCameraIndex > 0) cameras.unshift(...cameras.splice(backgroundCameraIndex, 1));
     const sceneId = sceneForLevel(this.level);
     const highQuality = effectiveQuality(this.game) === 'high';
-    this.postFx = new PostFx(this, sceneId, this.cameras.main, backgroundCamera, highQuality);
-    this.postFx.setReducedMotion(state.settings.reducedMotion);
+    this.postFx = new PostFx(this, sceneId, this.cameras.main, backgroundCamera,
+      highQuality && !this.autoQualityDowngraded, state.settings.reducedMotion);
     this.cameraRig.setReducedMotion(state.settings.reducedMotion);
     if (!highQuality) this.backdrop.applyLowTint(hd2d2Scenes[sceneId].grade.highlightTint);
     if (this.autoQualityDowngraded) {
-      this.postFx.setQuality(false);
       this.backdrop.setQuality(false);
       this.lightRig.setQuality(false);
       this.particles.setPerformanceLow();
@@ -486,6 +501,11 @@ export class Game extends Phaser.Scene {
     foregroundCamera.ignore([this.worldLayer, this.uiLayer, backdropLayer]);
     const uiCamera = this.cameras.add(0, 0, WIDTH, HEIGHT);
     uiCamera.ignore([this.worldLayer, backdropLayer, foregroundLayer]);
+    const revealCover = this.add.graphics().fillStyle(0x000000, 1).fillRect(0, 0, WIDTH, HEIGHT).setScrollFactor(0).setDepth(100000);
+    this.uiLayer.add(revealCover);
+    this.armCameraReveal([this.cameras.main, backgroundCamera, foregroundCamera], revealCover);
+    this.perfEnabled = this.perfEnabled || new URLSearchParams(window.location.search).has('perf');
+    if (this.perfEnabled) this.setPerfOverlay(true);
     const zoomKey = (event: KeyboardEvent): void => this.cameraRig.key(event.key);
     const wheel = (_pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void => this.cameraRig.wheel(dy);
     this.input.keyboard!.on('keydown', zoomKey); this.input.on('wheel', wheel);
@@ -499,6 +519,8 @@ export class Game extends Phaser.Scene {
     };
     const resume = (): void => { if (this.hint.text !== t('gameHint')) this.hint.setText(t('gameHint')); this.hint.setVisible(state.settings.showHints); };
     keyboard.on('keydown-ESC', pause);
+    const togglePerf = (): void => this.setPerfOverlay(!this.perfEnabled);
+    if (import.meta.env.DEV) keyboard.on('keydown-F3', togglePerf);
     const replay = (): void => {
       if (this.online || !this.actions.length || this.replay) return;
       this.scene.restart({ match: this.match, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
@@ -506,7 +528,7 @@ export class Game extends Phaser.Scene {
     };
     if (import.meta.env.DEV) keyboard.on('keydown-R', replay);
     this.events.on('resume', resume);
-    this.events.once('shutdown', () => { keyboard.off('keydown-ESC', pause); keyboard.off('keydown-R', replay); this.events.off('resume', resume); });
+    this.events.once('shutdown', () => { keyboard.off('keydown-ESC', pause); keyboard.off('keydown-R', replay); keyboard.off('keydown-F3', togglePerf); this.events.off('resume', resume); });
     this.renderFrame(0, 0);
     if (this.online) {
       this.drawOnlineControls();
@@ -652,6 +674,7 @@ export class Game extends Phaser.Scene {
 
   private shrinkAtmosphere(): void {
     this.worldHalf = Math.max(Math.min(this.atmosphereFloor(), this.worldHalf), this.worldHalf - 80);
+    this.drawStaticHazards();
   }
 
   private announceTurn(name: string): void {
@@ -662,6 +685,7 @@ export class Game extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    this.updatePerfOverlay(delta);
     if (this.replay && !this.ending) {
       for (let i = 0; i < 2000 && this.replay && !this.ending; i++) {
         if (++this.replay.ticks > 1000000) {
@@ -689,19 +713,34 @@ export class Game extends Phaser.Scene {
   private updatePerformanceGuardian(delta: number): void {
     if (this.autoQualityDowngraded || state.settings.quality !== 'auto' || effectiveQuality(this.game) !== 'high' || this.ending) return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-      this.guardianWindowMs = 0; this.guardianWindowFrames = 0; this.lowFpsMs = 0;
+      this.guardianSamples.length = 0; this.guardianLastCheck = 0; this.lowFpsMs = 0;
       return;
     }
-    this.guardianWindowMs += Math.min(delta, 1000);
-    this.guardianWindowFrames++;
-    if (this.guardianWindowMs < 1000) return;
-    const fps = this.guardianWindowFrames * 1000 / this.guardianWindowMs;
-    if (fps < 50) this.lowFpsMs += this.guardianWindowMs;
+    this.guardianClock += Math.max(0, delta);
+    if (this.guardianClock < this.guardianIgnoreUntil) {
+      this.guardianSamples.length = 0; this.lowFpsMs = 0;
+      return;
+    }
+    this.guardianSamples.push({ at: this.guardianClock, ms: delta });
+    while (this.guardianSamples.length > 1 && this.guardianSamples[1]!.at <= this.guardianClock - 5000) this.guardianSamples.shift();
+    const firstSample = this.guardianSamples[0];
+    if (!firstSample || this.guardianClock - firstSample.at < 5000) return;
+    if (!this.guardianLastCheck) {
+      this.guardianLastCheck = this.guardianClock;
+      return;
+    }
+    const elapsed = this.guardianClock - this.guardianLastCheck;
+    if (elapsed < 250) return;
+    this.guardianLastCheck = this.guardianClock;
+    const frameTimes = this.guardianSamples.map((sample) => sample.ms).sort((a, b) => a - b);
+    const middle = Math.floor(frameTimes.length / 2);
+    const medianMs = frameTimes.length % 2 ? frameTimes[middle]! : (frameTimes[middle - 1]! + frameTimes[middle]!) / 2;
+    if (medianMs > 22) this.lowFpsMs += elapsed;
     else this.lowFpsMs = 0;
-    this.guardianWindowMs = 0; this.guardianWindowFrames = 0;
-    if (this.lowFpsMs < 4000) return;
+    if (this.lowFpsMs < 6000) return;
 
     this.autoQualityDowngraded = true;
+    console.info('[perf] auto quality → low', medianMs);
     this.postFx.setQuality(false);
     this.lightRig.setQuality(false);
     this.backdrop.setQuality(false);
@@ -712,6 +751,58 @@ export class Game extends Phaser.Scene {
     }).setOrigin(0.5).setDepth(10000);
     this.uiLayer.add(toast);
     this.tweens.add({ targets: toast, alpha: 0, delay: 2600, duration: 450, onComplete: () => toast.destroy() });
+  }
+
+  private suspendPerformanceGuardian(duration: number): void {
+    this.guardianIgnoreUntil = Math.max(this.guardianIgnoreUntil, this.guardianClock + duration);
+    this.guardianSamples.length = 0;
+    this.guardianLastCheck = 0;
+    this.lowFpsMs = 0;
+  }
+
+  private armCameraReveal(cameras: Phaser.Cameras.Scene2D.Camera[], cover: Phaser.GameObjects.Graphics): void {
+    let renderedFrames = 0;
+    const onPostRender = (): void => {
+      if (++renderedFrames < 2) return;
+      this.game.events.off(Phaser.Core.Events.POST_RENDER, onPostRender);
+      this.guardianIgnoreUntil = this.guardianClock;
+      this.suspendPerformanceGuardian(3000);
+      cameras.forEach((camera) => camera.fadeIn(350, 0, 0, 0));
+      this.tweens.add({ targets: cover, alpha: 0, duration: 350, onComplete: () => cover.destroy() });
+    };
+    this.game.events.on(Phaser.Core.Events.POST_RENDER, onPostRender);
+    this.events.once('shutdown', () => this.game.events.off(Phaser.Core.Events.POST_RENDER, onPostRender));
+  }
+
+  private setPerfOverlay(enabled: boolean): void {
+    this.perfEnabled = enabled;
+    if (!enabled) {
+      this.perfOverlay?.destroy();
+      this.perfOverlay = null;
+      this.perfSamples.length = 0;
+      return;
+    }
+    if (this.perfOverlay?.active || !this.uiLayer) return;
+    this.perfOverlay = this.add.text(WIDTH - 24, 20, 'FPS -- · AVG -- ms · MAX -- ms', {
+      fontFamily: 'monospace', fontSize: '18px', color: '#e5eaf2', backgroundColor: '#101a28', padding: { x: 10, y: 7 },
+    }).setOrigin(1, 0).setScrollFactor(0).setDepth(90000);
+    this.uiLayer.add(this.perfOverlay);
+  }
+
+  private updatePerfOverlay(delta: number): void {
+    if (!this.perfOverlay?.active) return;
+    this.perfClock += Math.max(0, delta);
+    this.perfSamples.push({ at: this.perfClock, ms: delta });
+    while (this.perfSamples.length && this.perfSamples[0]!.at < this.perfClock - 1000) this.perfSamples.shift();
+    if (this.perfClock - this.perfLastUpdate < 250) return;
+    this.perfLastUpdate = this.perfClock;
+    let total = 0; let maximum = 0;
+    for (const sample of this.perfSamples) {
+      total += sample.ms;
+      maximum = Math.max(maximum, sample.ms);
+    }
+    const average = this.perfSamples.length ? total / this.perfSamples.length : 0;
+    this.perfOverlay.setText(`FPS ${average ? Math.round(1000 / average) : 0} · AVG ${average.toFixed(1)} ms · MAX ${maximum.toFixed(1)} ms`);
   }
 
   private drawOnlineControls(): void {
@@ -936,6 +1027,7 @@ export class Game extends Phaser.Scene {
     this.flow.settledMs = snapshot.flow.settledMs; this.flow.endWaitMs = snapshot.flow.endWaitMs;
     this.flow.killRepeatAvailable = snapshot.flow.killRepeatAvailable; this.flow.killRepeatSpent = snapshot.flow.killRepeatSpent; this.flow.repeatShotActive = snapshot.flow.repeatShotActive;
     this.suddenDeathStarted = snapshot.suddenDeathStarted; this.worldHalf = snapshot.worldHalf;
+    this.drawStaticHazards();
     this.inventory = structuredClone(snapshot.inventory); this.statuses = structuredClone(snapshot.statuses);
     if (snapshot.matchStats) this.matchStats = structuredClone(snapshot.matchStats);
     if (snapshot.damageSources) this.damageSources = { ...snapshot.damageSources };
@@ -1683,12 +1775,14 @@ export class Game extends Phaser.Scene {
     }
     this.shadowRig.update(this.actors, this.terrain);
     this.surfaceProps.update(delta, time);
-    const glowSources = this.objects.bodies
-      .filter((body) => body.kind === 'mushroom' || (body.kind === 'crate' && body.data.crateType === 'health'))
-      .slice(0, 2)
-      .map((body) => ({ id: String(body.id), pos: body.pos }));
+    this.glowSources.length = 0;
+    for (const body of this.objects.bodies) {
+      if (body.kind !== 'mushroom' && !(body.kind === 'crate' && body.data.crateType === 'health')) continue;
+      this.glowSources.push(body.pos);
+      if (this.glowSources.length === 2) break;
+    }
     const flame = this.simParticles.pool.find((particle) => particle?.kind === 'fire');
-    this.lightRig.update(delta, time, this.projectiles.bodies, glowSources, flame ? [flame] : [], this.surfaceProps.glowSources);
+    this.lightRig.update(delta, time, this.projectiles.bodies, this.glowSources, flame ?? undefined, this.surfaceProps.glowSources);
     this.postFx.update(delta);
     const liveInput = this.liveInput.read();
     const canBreathe = this.projectiles.bodies.length === 0 && !this.charging && this.walkDirection === 0 && this.touchWalk === 0
@@ -1697,7 +1791,8 @@ export class Game extends Phaser.Scene {
     this.backgroundCamera.setScroll(breathingOffset.x * 0.3, breathingOffset.y * 0.3);
     if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind);
-    this.wingLabel.setText(this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '');
+    const wingText = this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '';
+    if (this.wingLabel.text !== wingText) this.wingLabel.setText(wingText);
     this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode);
     this.drawWeapons(delta, active);
     this.drawAtmosphere();
@@ -1767,6 +1862,7 @@ export class Game extends Phaser.Scene {
     }
     if (this.pendingRoundBanner) {
       const { title, outcome } = this.pendingRoundBanner; this.pendingRoundBanner = null;
+      this.suspendPerformanceGuardian(2000);
       this.hud.roundBanner(title, this.uiLayer);
       this.time.delayedCall(1800, () => {
         if (outcome.type === 'match') this.endMatch(outcome.winner, true);
@@ -1803,20 +1899,6 @@ export class Game extends Phaser.Scene {
   private drawWeapons(delta: number, active: Actor): void {
     const g = this.weaponGraphics;
     g.clear();
-    for (const hazard of this.level.hazards ?? []) {
-      if (hazard.type === 'gravity-well') {
-        const x = CENTER.x + hazard.offset.x; const y = CENTER.y + hazard.offset.y;
-        g.fillStyle(0x281638, 0.78).fillCircle(x, y, hazard.radius);
-        g.lineStyle(4, 0xc07bff, 0.88).strokeCircle(x, y, hazard.radius + 3);
-        g.lineStyle(2, 0x7d4ca8, 0.65).strokeCircle(x, y, hazard.radius + 14);
-      } else {
-        g.lineStyle(6, 0xff627e, 0.58).strokeCircle(CENTER.x, CENTER.y, hazard.radius);
-        g.lineStyle(2, 0xffb3bc, 0.44).strokeCircle(CENTER.x, CENTER.y, hazard.radius - 9);
-      }
-    }
-    if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') {
-      g.lineStyle(8, 0xff796a, 0.55).strokeRect(CENTER.x - this.worldHalf, CENTER.y - this.worldHalf, this.worldHalf * 2, this.worldHalf * 2);
-    }
     if (this.wingActive && active.hp > 0 && this.wingEnergy > 0) {
       const up = active.localUp, tangent = new Phaser.Math.Vector2(-up.y, up.x);
       const center = active.position.clone().add(up.clone().scale(18));
@@ -1848,19 +1930,55 @@ export class Game extends Phaser.Scene {
       }
     }
     for (const body of this.projectiles.bodies) {
-      if (this.weapon.projectile.trail) this.trail.push({ ...body.pos, life: 200 });
+      if (this.weapon.projectile.trail) this.addTrail(body.pos);
       g.fillStyle(0xff9b3d, 0.1).fillCircle(body.pos.x, body.pos.y, body.radius * 4);
       g.fillStyle(0xffc45f, 0.2).fillCircle(body.pos.x, body.pos.y, body.radius * 2.4);
       g.fillStyle(0xa8652a).fillEllipse(body.pos.x, body.pos.y, body.radius * 2, body.radius * 2.5);
       g.fillStyle(0x70421e).fillEllipse(body.pos.x, body.pos.y - body.radius * 0.6, body.radius * 2, body.radius);
     }
-    for (const dot of this.trail) {
+    for (let index = 0; index < this.trailCount; index++) {
+      const dot = this.trailBuffer[(this.trailStart + index) % this.trailBuffer.length]!;
       dot.life -= delta;
       g.fillStyle(0xffa34f, Math.max(0, dot.life / 200));
       g.fillCircle(dot.x, dot.y, 3);
     }
-    this.trail = this.trail.filter((dot) => dot.life > 0);
+    while (this.trailCount && this.trailBuffer[this.trailStart]!.life <= 0) {
+      this.trailStart = (this.trailStart + 1) % this.trailBuffer.length;
+      this.trailCount--;
+    }
     this.particles.draw(g, delta, this.gravityAt, this.terrain);
+  }
+
+  private addTrail(pos: Vec2): void {
+    if (this.trailCount === this.trailBuffer.length) {
+      const old = this.trailBuffer;
+      this.trailBuffer = Array.from({ length: old.length * 2 }, (_, index) =>
+        index < old.length ? old[(this.trailStart + index) % old.length]! : { x: 0, y: 0, life: 0 });
+      this.trailStart = 0;
+    }
+    const index = (this.trailStart + this.trailCount) % this.trailBuffer.length;
+    const dot = this.trailBuffer[index]!;
+    dot.x = pos.x; dot.y = pos.y; dot.life = 200;
+    this.trailCount++;
+  }
+
+  private drawStaticHazards(): void {
+    const g = this.hazardGraphics;
+    g.clear();
+    for (const hazard of this.level.hazards ?? []) {
+      if (hazard.type === 'gravity-well') {
+        const x = CENTER.x + hazard.offset.x; const y = CENTER.y + hazard.offset.y;
+        g.fillStyle(0x281638, 0.78).fillCircle(x, y, hazard.radius);
+        g.lineStyle(4, 0xc07bff, 0.88).strokeCircle(x, y, hazard.radius + 3);
+        g.lineStyle(2, 0x7d4ca8, 0.65).strokeCircle(x, y, hazard.radius + 14);
+      } else {
+        g.lineStyle(6, 0xff627e, 0.58).strokeCircle(CENTER.x, CENTER.y, hazard.radius);
+        g.lineStyle(2, 0xffb3bc, 0.44).strokeCircle(CENTER.x, CENTER.y, hazard.radius - 9);
+      }
+    }
+    if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') {
+      g.lineStyle(8, 0xff796a, 0.55).strokeRect(CENTER.x - this.worldHalf, CENTER.y - this.worldHalf, this.worldHalf * 2, this.worldHalf * 2);
+    }
   }
 
   private drawStars(time: number): void {

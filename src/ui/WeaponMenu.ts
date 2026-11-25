@@ -8,6 +8,10 @@ export class WeaponMenu {
   private opened = false;
   private readonly controls: Phaser.GameObjects.Text[] = [];
   private readonly confirm: Phaser.GameObjects.Text;
+  private buttonText = '';
+  private readonly slotTexts: string[] = [];
+  private readonly slotAlphas: number[] = [];
+  private readonly controlColors: string[] = [];
 
   constructor(scene: Phaser.Scene, layer: Phaser.GameObjects.Layer, weapons: WeaponDef[], select: (id: string) => void, configure: (value: number | 'low' | 'high') => void, confirm: () => void) {
     this.button = scene.add.text(35, 155, t('weapons'), { fontSize: '28px', backgroundColor: '#253d55', padding: { x: 16, y: 12 } }).setInteractive({ useHandCursor: true });
@@ -36,17 +40,35 @@ export class WeaponMenu {
 
   close(): boolean { const wasOpen = this.opened; this.opened = false; this.refresh(); return wasOpen; }
   update(weapons: WeaponDef[], inventory: Record<string, { ammo: number | 'infinite'; delay: number }>, selected: WeaponDef, fuseMs: number, bounce: string): void {
-    this.button.setText(`${t('weapons')}: ${t(selected.nameKey)}`);
+    const buttonText = `${t('weapons')}: ${t(selected.nameKey)}`;
+    if (this.buttonText !== buttonText) {
+      this.buttonText = buttonText;
+      this.button.setText(buttonText);
+    }
     weapons.forEach((weapon, i) => {
       const item = inventory[weapon.id];
-      this.slots[i].setText(`${t(weapon.nameKey)}\n${t('ammo')}: ${item.ammo === 'infinite' ? '∞' : item.ammo} · ${t('delay')}: ${item.delay}`);
-      this.slots[i].setAlpha(item.ammo === 0 || item.delay > 0 ? 0.5 : 1);
+      const slotText = `${t(weapon.nameKey)}\n${t('ammo')}: ${item.ammo === 'infinite' ? '∞' : item.ammo} · ${t('delay')}: ${item.delay}`;
+      if (this.slotTexts[i] !== slotText) {
+        this.slotTexts[i] = slotText;
+        this.slots[i]!.setText(slotText);
+      }
+      const alpha = item.ammo === 0 || item.delay > 0 ? 0.5 : 1;
+      if (this.slotAlphas[i] !== alpha) {
+        this.slotAlphas[i] = alpha;
+        this.slots[i]!.setAlpha(alpha);
+      }
     });
     this.controls.forEach((control, i) => {
-      control.setVisible(selected.kind === 'thrown' && (i >= 5 || !!selected.fuse?.selectable));
-      control.setColor((i < 5 ? (i + 1) * 1000 === fuseMs : (i === 5 ? 'low' : 'high') === bounce) ? '#ffe080' : '#ffffff');
+      const visible = selected.kind === 'thrown' && (i >= 5 || !!selected.fuse?.selectable);
+      if (control.visible !== visible) control.setVisible(visible);
+      const color = (i < 5 ? (i + 1) * 1000 === fuseMs : (i === 5 ? 'low' : 'high') === bounce) ? '#ffe080' : '#ffffff';
+      if (this.controlColors[i] !== color) {
+        this.controlColors[i] = color;
+        control.setColor(color);
+      }
     });
-    this.confirm.setVisible(selected.id === 'skip' || selected.id === 'wings');
+    const confirmVisible = selected.id === 'skip' || selected.id === 'wings';
+    if (this.confirm.visible !== confirmVisible) this.confirm.setVisible(confirmVisible);
   }
   private refresh(): void { this.slots.forEach((slot) => slot.setVisible(this.opened)); }
 }

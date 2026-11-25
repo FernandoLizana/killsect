@@ -1,11 +1,15 @@
 import Phaser from 'phaser';
-import { state } from '../config/matchConfig';
-import { preloadArt } from '../assets/art';
+import { effectiveQuality, state } from '../config/matchConfig';
+import { artFileCount, preloadArt } from '../assets/art';
 import { prepareGangAssets, queueGangAssets } from '../assets/gangSprites';
 import { bazooka } from '../weapons/bazooka';
 import { gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings } from '../weapons/arsenal';
 import { WeaponRegistry } from '../weapons/registry';
-import { backdropAssets } from '../fx/Backdrop';
+import { backdropAssets, prepareBackdropNormalMaps } from '../fx/Backdrop';
+import { PostFx } from '../fx/PostFx';
+import { hd2d2Scenes as hd2d2Art, sceneForLevel } from '../fx/hd2d2Scenes';
+import { getLevelDef } from '../levels/registry';
+import { t } from '../i18n';
 
 const hd2d2Scenes = ['moss', 'creek', 'dust', 'frost'] as const;
 const backdropLayers = ['sky', 'far', 'mid1', 'mid2', 'near', 'front'] as const;
@@ -30,18 +34,23 @@ function loadOptionalImage(path: string): Promise<HTMLImageElement | null> {
   });
 }
 
-async function loadOptionalJson(path: string): Promise<Record<string, unknown> | null> {
+async function loadOptionalJson(path: string, onComplete: () => void): Promise<Record<string, unknown> | null> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetch(path);
+    const response = await fetch(path, { signal: controller.signal });
     if (!response.ok) return null;
     const data: unknown = await response.json();
     return data && typeof data === 'object' ? data as Record<string, unknown> : null;
   } catch {
     return null;
+  } finally {
+    window.clearTimeout(timeout);
+    onComplete();
   }
 }
 
-async function preloadHd2d2(scene: Phaser.Scene): Promise<void> {
+function hd2d2Files(): { files: [string, string][]; sheets: Map<string, { frameWidth: number; frameHeight: number; endFrame: number }> } {
   const files: [string, string][] = hd2d2Scenes.flatMap((id): [string, string][] => [
     [`hd2d2-terrain-${id}-inner`, `/assets/hd2d2/scenes/${id}/terrain_inner.png`],
     [`hd2d2-terrain-${id}-inner-n`, `/assets/hd2d2/scenes/${id}/terrain_inner_n.png`],
@@ -78,8 +87,17 @@ async function preloadHd2d2(scene: Phaser.Scene): Promise<void> {
       sheets.set(`hd2d2-${id}-fx-${sheet.name}`, { frameWidth: sheet.width, frameHeight: sheet.height, endFrame: sheet.frames - 1 });
     }
   }
+  return { files, sheets };
+}
+
+function hd2d2FileCount(): number {
+  return hd2d2Files().files.length + hd2d2Scenes.length;
+}
+
+async function preloadHd2d2(scene: Phaser.Scene, onFileComplete: () => void): Promise<void> {
+  const { files, sheets } = hd2d2Files();
   await Promise.all(files.map(async ([key, path]) => {
-    const image = await loadOptionalImage(path);
+    const image = await loadOptionalImage(path).finally(onFileComplete);
     if (!image || scene.textures.exists(key)) return;
     try {
       const config = sheets.get(key);
@@ -94,7 +112,7 @@ async function preloadHd2d2(scene: Phaser.Scene): Promise<void> {
     const [image, normal, data, emissive] = await Promise.all([
       Promise.resolve(scene.textures.exists(`hd2d2-${id}-props-image`) ? scene.textures.get(`hd2d2-${id}-props-image`).getSourceImage() as HTMLImageElement : null),
       Promise.resolve(scene.textures.exists(`hd2d2-${id}-props-normal`) ? scene.textures.get(`hd2d2-${id}-props-normal`).getSourceImage() as HTMLImageElement : null),
-      loadOptionalJson(`/assets/hd2d2/scenes/${id}/props.json`),
+      loadOptionalJson(`/assets/hd2d2/scenes/${id}/props.json`, onFileComplete),
       Promise.resolve(scene.textures.exists(`hd2d2-${id}-props-emissive-image`) ? scene.textures.get(`hd2d2-${id}-props-emissive-image`).getSourceImage() as HTMLImageElement : null),
     ]);
     if (!image || !data || !data.frames || scene.textures.exists(`hd2d2-${id}-props`)) return;
@@ -112,6 +130,98 @@ async function preloadHd2d2(scene: Phaser.Scene): Promise<void> {
   }));
 }
 
+async function waitForFonts(): Promise<void> {
+  if (!document.fonts) return;
+  let timeout = 0;
+  await Promise.race([
+    document.fonts.ready.then(() => undefined),
+    new Promise<void>((resolve) => { timeout = window.setTimeout(resolve, 2000); }),
+  ]);
+  window.clearTimeout(timeout);
+}
+
+async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObjects.GameObject[]): Promise<void> {
+  if (scene.game.renderer.type !== Phaser.WEBGL || effectiveQuality(scene.game) !== 'high') return;
+  const sceneId = sceneForLevel(getLevelDef(state.match.levelId));
+  const keys = Object.keys(scene.textures.list).filter((key) => key.startsWith('hd2d2-'));
+  const warmLayer = scene.add.layer();
+  scene.cameras.main.ignore(warmLayer);
+  const images: Phaser.GameObjects.Image[] = [];
+  let backgroundCamera: Phaser.Cameras.Scene2D.Camera | null = null;
+  let mainCamera: Phaser.Cameras.Scene2D.Camera | null = null;
+  let warmLight: Phaser.GameObjects.Light | null = null;
+  const heatKey = 'hd2d2-common-heat-noise-scroll';
+  const hadHeatTexture = scene.textures.exists(heatKey);
+  try {
+    for (const key of keys) {
+      const image = scene.add.image(1, 1, key).setAlpha(0.01).setDisplaySize(1, 1);
+      images.push(image);
+      warmLayer.add(image);
+    }
+    backgroundCamera = scene.cameras.add(0, 0, 1920, 1080);
+    mainCamera = scene.cameras.add(0, 0, 1920, 1080);
+    backgroundCamera.ignore(loadingObjects);
+    mainCamera.ignore(loadingObjects);
+    const cameras = scene.cameras.cameras;
+    for (const camera of [backgroundCamera, mainCamera]) {
+      const index = cameras.indexOf(camera);
+      if (index > 0) cameras.unshift(...cameras.splice(index, 1));
+    }
+    const art = hd2d2Art[sceneId];
+    try {
+      const lightManager = scene.lights.enable();
+      lightManager.setAmbientColor(art.ambient);
+      warmLight = lightManager.addLight(960, 540, 1800, art.sun.color, art.sun.intensity);
+      const litKey = `hd2d2-${sceneId}-mid1`;
+      if (scene.textures.exists(litKey)) {
+        const litImage = scene.add.image(960, 540, litKey).setAlpha(0.01).setPipeline('Light2D');
+        images.push(litImage);
+        warmLayer.add(litImage);
+      }
+    } catch {
+      // The texture and post-processing warm-up still helps if Light2D is unavailable.
+    }
+    new PostFx(scene, sceneId, mainCamera, backgroundCamera, true, state.settings.reducedMotion);
+    await new Promise<void>((resolve) => {
+      let rendered = 0;
+      const finish = (): void => {
+        scene.game.events.off(Phaser.Core.Events.POST_RENDER, onPostRender);
+        window.clearTimeout(timeout);
+        resolve();
+      };
+      const onPostRender = (): void => {
+        rendered++;
+        if (rendered === 1 && sceneId !== 'dust' && !state.settings.reducedMotion) {
+          try {
+            new PostFx(scene, 'dust', mainCamera!, backgroundCamera!, true, state.settings.reducedMotion);
+          } catch {
+            finish();
+          }
+          return;
+        }
+        if (rendered >= 2) finish();
+      };
+      const timeout = window.setTimeout(finish, 1400);
+      scene.game.events.on(Phaser.Core.Events.POST_RENDER, onPostRender);
+    });
+  } catch {
+    // Warm-up failures must never block the first scene.
+  } finally {
+    images.forEach((image) => image.destroy());
+    warmLayer.destroy();
+    if (warmLight) scene.lights.removeLight(warmLight);
+    if (backgroundCamera) {
+      backgroundCamera.resetPostPipeline();
+      scene.cameras.remove(backgroundCamera);
+    }
+    if (mainCamera) {
+      mainCamera.resetPostPipeline();
+      scene.cameras.remove(mainCamera);
+    }
+    if (!hadHeatTexture && scene.textures.exists(heatKey)) scene.textures.remove(heatKey);
+  }
+}
+
 export class Boot extends Phaser.Scene {
   constructor() { super('Boot'); }
   preload(): void { queueGangAssets(this); }
@@ -121,6 +231,31 @@ export class Boot extends Phaser.Scene {
     this.registry.set('weapons', weapons);
     this.sound.volume = state.settings.volume / 100;
     const firstScene = new URLSearchParams(window.location.search).has('room') ? 'OnlineLobby' : 'Title';
-    void Promise.all([preloadArt(this), preloadHd2d2(this)]).then(() => this.scene.start(firstScene)).catch(() => this.scene.start(firstScene));
+    const background = this.add.rectangle(960, 540, 1920, 1080, 0x080b14);
+    const title = this.add.text(960, 420, 'KILLSECT', { fontFamily: 'sans-serif', fontSize: '64px', color: '#e5eaf2', letterSpacing: 8 }).setOrigin(0.5);
+    const loading = this.add.text(960, 510, t('loading'), { fontFamily: 'sans-serif', fontSize: '30px', color: '#aab6c8' }).setOrigin(0.5);
+    const percentage = this.add.text(960, 610, '0%', { fontFamily: 'sans-serif', fontSize: '22px', color: '#e5eaf2' }).setOrigin(0.5);
+    const progressBar = this.add.graphics();
+    const loadingObjects: Phaser.GameObjects.GameObject[] = [background, title, loading, percentage, progressBar];
+    const total = artFileCount() + hd2d2FileCount();
+    let completed = 0;
+    const updateProgress = (): void => {
+      completed++;
+      const progress = Math.min(1, completed / total);
+      percentage.setText(`${Math.round(progress * 100)}%`);
+      progressBar.clear().fillStyle(0x263449).fillRoundedRect(760, 560, 400, 12, 6)
+        .fillStyle(0x83d8c0).fillRoundedRect(760, 560, 400 * progress, 12, 6);
+    };
+    progressBar.fillStyle(0x263449).fillRoundedRect(760, 560, 400, 12, 6);
+    const startFirstScene = async (): Promise<void> => {
+      prepareBackdropNormalMaps(this);
+      await waitForFonts();
+      await prewarmHd2d2(this, loadingObjects);
+      this.scene.start(firstScene);
+    };
+    void Promise.all([
+      preloadArt(this, updateProgress),
+      preloadHd2d2(this, updateProgress),
+    ]).then(startFirstScene).catch(startFirstScene);
   }
 }
