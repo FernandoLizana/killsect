@@ -8,6 +8,7 @@ import { sfx } from '../audio/Sfx';
 import { trimHex, type TeamProfile, type VoiceId } from '../profile/playerProfile';
 import { onlineRequest } from '../online/api';
 import { MenuScene } from './menu';
+import { FONT_TITLE } from '../ui/theme';
 
 export interface ScoreEntry {
   teamIndex: number;
@@ -43,12 +44,12 @@ export class Score extends MenuScene {
     this.playlistOffset = data.playlistOffset ?? 0; this.playlistAnchorId = data.playlistAnchorId ?? data.match.levelId;
   }
   create(): void { super.create(); void this.postScores(); }
-  protected back(): void { this.scene.start('MainMenu'); }
+  protected back(): void { this.startScene('MainMenu'); }
   protected render(): void {
     this.background('bg-victory', 0);
     const team = this.match.teams[this.winner];
     if (team) sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
-    this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff');
+    this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff', FONT_TITLE);
     if (team && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
       this.add.sprite(1560, 690, `hd2d2-${team.species}`, `${team.species}_victory_0`)
         .setOrigin(0.5, 63 / 64).setScale(GANG_SCALE).play(`${team.species}-victory`);
@@ -58,7 +59,7 @@ export class Score extends MenuScene {
     this.text(960, 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
     this.text(960, 575, t(getLevelDef(this.levelId).nameKey as TextKey), 30, '#72e0cb');
     this.scoreStatus = this.text(960, 625, t('scoreSaving'), 24, '#a7c7d8');
-    if (!this.online) this.button(960, 750, 400, 80, t('rematch'), () => this.scene.start('Game', {
+    if (!this.online) this.button(960, 750, 400, 80, t('rematch'), () => this.startScene('Game', {
       match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
     }));
     this.button(960, 850, 400, 80, t('menu'), () => this.back());

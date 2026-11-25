@@ -1,22 +1,46 @@
 import Phaser from 'phaser';
 import { sfx } from '../audio/Sfx';
 import { artKey, type ArtKey } from '../assets/art';
+import { state } from '../config/matchConfig';
+import { FONT_UI, palette, textStyle } from '../ui/theme';
 
-type Item = { x: number; y: number; panel: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void };
+type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void };
+
+function drawFrame(graphics: Phaser.GameObjects.Graphics, x: number, y: number, width: number, height: number, button = false, active = false): void {
+  const left = Math.round(x - width / 2); const top = Math.round(y - height / 2);
+  graphics.clear();
+  graphics.fillStyle(0x000000, 0.3).fillRect(left + 6, top + 7, width, height);
+  graphics.fillStyle(button ? 0x3f6b3a : 0x0b1220, button ? 1 : 0.86).fillRect(left, top, width, height);
+  graphics.lineStyle(3, 0x5a3d2b).strokeRect(left, top, width, height);
+  graphics.lineStyle(1, active ? 0xffcf6b : 0x9cae8c, button ? 0.9 : 0.72)
+    .strokeRect(left + 5, top + 5, width - 10, height - 10);
+  const trim = active ? 0x8fd16a : 0x527a48;
+  graphics.fillStyle(trim).fillRect(left + 10, top + 2, 20, 3).fillRect(left + 2, top + 10, 3, 20)
+    .fillRect(left + width - 30, top + height - 5, 20, 3).fillRect(left + width - 5, top + height - 30, 3, 20);
+  if (!button) {
+    graphics.fillStyle(0x8fd16a).fillRect(left + 14, top + 13, 7, 2).fillRect(left + 16, top + 11, 2, 7)
+      .fillRect(left + width - 21, top + height - 15, 7, 2).fillRect(left + width - 18, top + height - 18, 2, 7);
+  }
+}
+
 export abstract class MenuScene extends Phaser.Scene {
   protected layer!: Phaser.GameObjects.Container;
   private items: Item[] = [];
   private selected = 0;
+  private transitionPending = false;
   protected abstract render(): void;
   protected abstract back(): void;
   protected initialSelection(): number { return 0; }
   create(): void {
     if (this.scene.key !== 'Pause' && this.scene.key !== 'Options') sfx.setMusic('menu');
-    this.items = []; this.selected = 0;
+    this.items = []; this.selected = 0; this.transitionPending = false;
     this.layer = this.add.container();
     this.render();
     if (this.items.length) this.select(Math.min(this.initialSelection(), this.items.length - 1));
-    if (this.scene.key !== 'Pause') this.cameras.main.fadeIn(240, 0, 0, 0);
+    this.layer.setAlpha(0).setY(state.settings.reducedMotion ? 0 : 24);
+    this.tweens.add({
+      targets: this.layer, alpha: 1, y: 0, duration: 220, ease: 'Sine.Out',
+    });
     const keyboard = this.input.keyboard!;
     const handleKey = (event: KeyboardEvent): void => {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(event.target.tagName))) return;
@@ -43,10 +67,18 @@ export abstract class MenuScene extends Phaser.Scene {
   protected refresh(): void {
     const selected = this.selected;
     for (const item of this.items) {
-      this.tweens.killTweensOf(item.panel); this.tweens.killTweensOf(item.label); this.tweens.killTweensOf(item.hit);
+      this.tweens.killTweensOf(item.container);
     }
     this.layer.removeAll(true); this.items = []; this.selected = selected; this.render();
     if (this.items.length) this.select(Math.min(this.selected, this.items.length - 1));
+  }
+  protected startScene(key: string, data?: object): void {
+    this.fadeOut(() => this.scene.start(key, data));
+  }
+  protected fadeOut(action: () => void): void {
+    if (this.transitionPending) return;
+    this.transitionPending = true;
+    this.tweens.add({ targets: this.layer, alpha: 0, duration: 160, ease: 'Sine.In', onComplete: action });
   }
   protected background(key: ArtKey = 'bg-title', dimAlpha = 0.5): boolean {
     const resolved = artKey(this, key);
@@ -75,29 +107,40 @@ export abstract class MenuScene extends Phaser.Scene {
     this.layer.add(image);
     return image;
   }
-  protected text(x: number, y: number, value: string, size = 32, color = '#e5eaf2'): Phaser.GameObjects.Text {
-    const text = this.add.text(x, y, value, { fontFamily: 'sans-serif', fontSize: `${size}px`, color, align: 'center' }).setOrigin(0.5);
+  protected text(x: number, y: number, value: string, size = 32, color = '#e5eaf2', fontFamily = FONT_UI): Phaser.GameObjects.Text {
+    const text = this.add.text(Math.round(x), Math.round(y), value, { ...textStyle(size, { color, fontFamily, shadow: true }), align: 'center' }).setOrigin(0.5);
     this.layer.add(text); return text;
   }
   protected panel(x: number, y: number, w: number, h: number): void {
-    const g = this.add.graphics(); g.fillStyle(0x111c2c, 0.96); g.fillRoundedRect(x - w / 2, y - h / 2, w, h, 18); g.lineStyle(2, 0x52667c); g.strokeRoundedRect(x - w / 2, y - h / 2, w, h, 18); this.layer.add(g);
+    const g = this.add.graphics(); drawFrame(g, x, y, w, h); this.layer.add(g);
   }
-  protected button(x: number, y: number, w: number, h: number, label: string, action: () => void, hover?: () => void): void {
-    const panel = this.add.graphics(); this.layer.add(panel);
-    const text = this.text(x, y, label, h > 100 ? 38 : 28);
-    const hit = this.add.zone(x, y, w, h).setInteractive({ useHandCursor: true }); this.layer.add(hit);
-    const item = { x, y, panel, label: text, hit, action }; const index = this.items.push(item) - 1;
-    this.paint(item, index === this.selected);
+  protected button(x: number, y: number, w: number, h: number, label: string, action: () => void, hover?: () => void): Phaser.GameObjects.Container {
+    const container = this.add.container(x, y); this.layer.add(container);
+    const glow = this.textures.exists('hd2d2-common-glow')
+      ? this.add.image(0, 0, 'hd2d2-common-glow').setDisplaySize(w * 1.4, h * 1.4).setAlpha(0).setBlendMode(Phaser.BlendModes.ADD)
+      : null;
+    if (glow) container.add(glow);
+    const panel = this.add.graphics(); container.add(panel);
+    const text = this.add.text(0, 0, label, { ...textStyle(h > 100 ? 38 : 28, { shadow: true }), align: 'center' }).setOrigin(0.5);
+    container.add(text);
+    const hit = this.add.zone(0, 0, w, h).setInteractive({ useHandCursor: true }); container.add(hit);
+    const item: Item = { x, y, container, panel, glow, label: text, hit, action, hover };
+    const index = this.items.push(item) - 1;
     panel.setData('w', w); panel.setData('h', h); this.paint(item, index === this.selected);
     hit.on('pointerover', () => this.select(index));
-    hit.on('pointerdown', () => { sfx.play('click'); action(); });
-    panel.setData('hover', hover);
+    hit.on('pointerdown', () => {
+      sfx.play('click');
+      if (!state.settings.reducedMotion) this.tweens.add({ targets: container, scaleY: 0.94, duration: 70, yoyo: true, ease: 'Sine.InOut' });
+      action();
+    });
+    return container;
   }
   private paint(item: Item, active: boolean): void {
     const w = item.panel.getData('w') as number | undefined; const h = item.panel.getData('h') as number | undefined;
     if (!w || !h) return;
-    item.panel.clear().fillStyle(active ? 0x263e50 : 0x162435).fillRoundedRect(item.x - w / 2, item.y - h / 2, w, h, 14);
-    item.panel.lineStyle(active ? 3 : 2, active ? 0x72e0cb : 0x52667c).strokeRoundedRect(item.x - w / 2, item.y - h / 2, w, h, 14);
+    drawFrame(item.panel, 0, 0, w, h, true, active);
+    item.label.setColor(active ? palette.amber : palette.text);
+    item.glow?.setAlpha(active ? 0.25 : 0);
   }
   private select(index: number): void {
     const changed = index !== this.selected;
@@ -106,12 +149,11 @@ export abstract class MenuScene extends Phaser.Scene {
     if (changed) {
       this.items.forEach((item, i) => {
         const active = i === index;
-        this.tweens.killTweensOf(item.panel); this.tweens.killTweensOf(item.label); this.tweens.killTweensOf(item.hit);
-        this.tweens.add({ targets: item.panel, y: active ? -2 : 0, duration: 100, ease: 'Sine.Out' });
-        this.tweens.add({ targets: item.label, y: active ? item.y - 2 : item.y, duration: 100, ease: 'Sine.Out' });
-        this.tweens.add({ targets: item.hit, y: active ? item.y - 2 : item.y, duration: 100, ease: 'Sine.Out' });
+        this.tweens.killTweensOf(item.container);
+        const lift = active && !state.settings.reducedMotion ? 2 : 0;
+        this.tweens.add({ targets: item.container, y: item.y - lift, scale: active && !state.settings.reducedMotion ? 1.04 : 1, duration: 100, ease: 'Sine.Out' });
       });
     }
-    (this.items[index].panel.getData('hover') as (() => void) | undefined)?.();
+    this.items[index]?.hover?.();
   }
 }

@@ -1,9 +1,9 @@
 import { state } from './config/matchConfig';
 
 const strings = {
-  press: ['Pulsa cualquier tecla', 'Press any key'], local: ['Partida local', 'Local match'], how: ['Cómo jugar', 'How to play'], options: ['Opciones', 'Options'], credits: ['Créditos', 'Credits'], exit: ['Salir', 'Exit'],
+  press: ['Pulsa cualquier tecla', 'Press any key'], tapStart: ['Toca para empezar', 'Tap to start'], local: ['Partida local', 'Local match'], how: ['Cómo jugar', 'How to play'], options: ['Opciones', 'Options'], credits: ['Créditos', 'Credits'], exit: ['Salir', 'Exit'],
   localDesc: ['Configura una partida local.', 'Set up a local match.'], howDesc: ['Descubre los controles.', 'Learn the controls.'], optionsDesc: ['Ajusta tu experiencia.', 'Adjust your experience.'], creditsDesc: ['Sobre Killsect.', 'About Killsect.'],
-  creditsText: ['Killsect · creado con Phaser', 'Killsect · made with Phaser'], close: ['Cerrar', 'Close'], setup: ['Preparar partida', 'Match setup'], planet: ['Planeta', 'Planet'], random: ['Aleatorio', 'Random'], small: ['Pequeño', 'Small'], medium: ['Mediano', 'Medium'], large: ['Grande', 'Large'], seed: ['Semilla', 'Seed'],
+  creditsText: ['Killsect · creado con Phaser\nFuentes: Pixelify Sans y Silkscreen (SIL Open Font License)', 'Killsect · made with Phaser\nFonts: Pixelify Sans and Silkscreen (SIL Open Font License)'], close: ['Cerrar', 'Close'], setup: ['Preparar partida', 'Match setup'], planet: ['Planeta', 'Planet'], random: ['Aleatorio', 'Random'], small: ['Pequeño', 'Small'], medium: ['Mediano', 'Medium'], large: ['Grande', 'Large'], seed: ['Semilla', 'Seed'],
   levelPebbleDuel: ['Duelo de guijarros', 'Pebble Duel'], levelPebbleDuelDesc: ['Un mundo pequeño con gravedad intensa.', 'A small world with strong gravity.'],
   levelTwinMoons: ['Lunas gemelas', 'Twin Moons'], levelTwinMoonsDesc: ['Dos lunas cercanas para saltar entre ellas.', 'Two close moons with jumpable space between them.'],
   levelBinaryOrbit: ['Órbita binaria', 'Binary Orbit'], levelBinaryOrbitDesc: ['Un gigante ligero y una roca diminuta de gravedad intensa.', 'A low-gravity giant paired with a tiny high-gravity rock.'],

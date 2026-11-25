@@ -3,6 +3,7 @@ import { state, type Species } from '../config/matchConfig';
 import { hasGang } from '../assets/gangSprites';
 import { getSpeciesDef } from './species';
 import type { AccessoryId, TombstoneId } from '../profile/playerProfile';
+import { textStyle } from '../ui/theme';
 
 export const GANG_SCALE = 1.4;
 
@@ -271,7 +272,7 @@ export function createInsect(scene: Phaser.Scene, options: {
   }
   const marker = scene.add.graphics().fillStyle(options.color).fillTriangle(-7, 0, 7, 0, 0, -12).setVisible(false);
   const label = scene.add.text(options.position.x, options.position.y, '', {
-    fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', backgroundColor: '#18212c',
+    ...textStyle(18), backgroundColor: '#18212c',
   }).setOrigin(0.5);
   return {
     id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,

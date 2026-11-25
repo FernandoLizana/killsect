@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import type { MatchConfig } from '../config/matchConfig';
 import { t } from '../i18n';
+import { textStyle } from './theme';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -13,9 +14,9 @@ export class Hud {
   private lastWindAngle = Number.NaN;
 
   constructor(private readonly scene: Phaser.Scene, layer: Phaser.GameObjects.Layer) {
-    this.turnLabel = scene.add.text(960, 35, '', { fontFamily: 'sans-serif', fontSize: '30px', color: '#ffffff' }).setOrigin(0.5).setDepth(11);
+    this.turnLabel = scene.add.text(960, 35, '', textStyle(30)).setOrigin(0.5).setDepth(11);
     layer.add(this.turnLabel);
-    this.windLabel = scene.add.text(960, 82, '', { fontSize: '22px', color: '#ffffff' }).setOrigin(0.5).setDepth(11);
+    this.windLabel = scene.add.text(960, 82, '', textStyle(22)).setOrigin(0.5).setDepth(11);
     layer.add(this.windLabel);
     this.graphics = scene.add.graphics().setDepth(10);
     layer.add(this.graphics);
@@ -45,7 +46,7 @@ export class Hud {
 
   turnBanner(name: string, layer: Phaser.GameObjects.Layer): void {
     const banner = this.scene.add.text(-200, HEIGHT / 2, name, {
-      fontFamily: 'sans-serif', fontSize: '38px', color: '#ffffff', backgroundColor: '#142435',
+      ...textStyle(38), backgroundColor: '#142435',
     }).setOrigin(0.5).setDepth(20);
     layer.add(banner);
     this.scene.tweens.add({ targets: banner, x: WIDTH / 2, duration: 350, ease: 'Cubic.Out', onComplete: () => {
@@ -57,7 +58,7 @@ export class Hud {
 
   roundBanner(text: string, layer: Phaser.GameObjects.Layer): void {
     const banner = this.scene.add.text(WIDTH / 2, HEIGHT / 2, text, {
-      fontFamily: 'sans-serif', fontSize: '64px', color: '#ffffff', backgroundColor: '#142435',
+      ...textStyle(64), backgroundColor: '#142435',
     }).setOrigin(0.5).setDepth(20);
     layer.add(banner);
   }

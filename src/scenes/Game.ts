@@ -30,6 +30,7 @@ import { hd2d2Scenes, sceneForLevel } from '../fx/hd2d2Scenes';
 import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
 import { isTouchDevice } from '../ui/device';
+import { textStyle } from '../ui/theme';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
 import { hitscan } from '../weapons/hitscan';
@@ -414,7 +415,7 @@ export class Game extends Phaser.Scene {
     this.turns = new TurnManager(this.actors, (this.round - 1) % 2);
     this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs, this.roundMs);
     this.hud = new Hud(this, this.uiLayer);
-    this.handoffBanner = this.add.text(WIDTH / 2, 135, '', { fontFamily: 'sans-serif', fontSize: '38px', color: '#ffffff', backgroundColor: '#182b3d', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
+    this.handoffBanner = this.add.text(WIDTH / 2, 135, '', { ...textStyle(38), backgroundColor: '#182b3d', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
     this.uiLayer.add(this.handoffBanner);
     this.atmosphereGraphics = this.add.graphics(); this.uiLayer.add(this.atmosphereGraphics);
     this.liveKeys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as KeyBindings;
@@ -450,7 +451,7 @@ export class Game extends Phaser.Scene {
     };
     this.input.on('pointerdown', touchPointer);
     this.events.once('shutdown', () => this.input.off('pointerdown', touchPointer));
-    this.wingLabel = this.add.text(1630, 120, '', { fontSize: '24px', color: '#ffffff' });
+    this.wingLabel = this.add.text(1630, 120, '', textStyle(24));
     this.uiLayer.add(this.wingLabel);
     this.startAction();
     this.hazardGraphics = this.add.graphics();
@@ -474,11 +475,7 @@ export class Game extends Phaser.Scene {
       sfx.play('explosion', radius);
     }, { carve: (pos, radius) => this.carveTerrain(pos, radius) },
     { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom());
-    this.hint = this.add.text(35, 35, this.gameHintText(), {
-      fontFamily: 'sans-serif',
-      fontSize: '28px',
-      color: '#e5eaf2',
-    });
+    this.hint = this.add.text(35, 35, this.gameHintText(), textStyle(28));
     this.hint.setWordWrapWidth(WIDTH - 70);
     this.uiLayer.add(this.hint);
     this.hint.setVisible(state.settings.showHints);
@@ -781,7 +778,7 @@ export class Game extends Phaser.Scene {
     this.backdrop.setQuality(false);
     this.particles.setPerformanceLow();
     const toast = this.add.text(WIDTH / 2, 78, t('qualityReduced'), {
-      fontFamily: 'sans-serif', fontSize: '24px', color: '#ffffff', backgroundColor: '#182736',
+      ...textStyle(24), backgroundColor: '#182736',
       padding: { x: 18, y: 12 }, align: 'center',
     }).setOrigin(0.5).setDepth(10000);
     this.uiLayer.add(toast);
@@ -819,7 +816,7 @@ export class Game extends Phaser.Scene {
     }
     if (this.perfOverlay?.active || !this.uiLayer) return;
     this.perfOverlay = this.add.text(WIDTH - 24, 20, 'FPS -- · AVG -- ms · MAX -- ms', {
-      fontFamily: 'monospace', fontSize: '18px', color: '#e5eaf2', backgroundColor: '#101a28', padding: { x: 10, y: 7 },
+      ...textStyle(18), backgroundColor: '#101a28', padding: { x: 10, y: 7 },
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(90000);
     this.uiLayer.add(this.perfOverlay);
   }
@@ -841,16 +838,15 @@ export class Game extends Phaser.Scene {
   }
 
   private drawOnlineControls(): void {
-    this.onlineStatus = this.add.text(35, 125, '', { fontFamily: 'sans-serif', fontSize: '27px', color: '#72e0cb', backgroundColor: '#101a28', padding: { x: 14, y: 10 } });
-    this.onlineExitButton = this.add.text(WIDTH - 35, 125, t('leaveOnline'), { fontFamily: 'sans-serif', fontSize: '24px', color: '#ffffff', backgroundColor: '#20354b', padding: { x: 18, y: 12 } }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
-    this.onlineExitButton.on('pointerdown', () => this.requestOnlineExit());
-    this.onlineConfirmText = this.add.text(WIDTH / 2, 850, t('confirmLeave'), { fontFamily: 'sans-serif', fontSize: '30px', color: '#ffffff', backgroundColor: '#101a28', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
-    this.onlineConfirmButton = this.add.text(790, 930, t('confirm'), { fontFamily: 'sans-serif', fontSize: '26px', color: '#ffffff', backgroundColor: '#a43e4b', padding: { x: 24, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
-    this.onlineCancelButton = this.add.text(1130, 930, t('cancel'), { fontFamily: 'sans-serif', fontSize: '26px', color: '#ffffff', backgroundColor: '#20354b', padding: { x: 24, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
-    this.onlineDesyncText = this.add.text(35, 92, '', { fontFamily: 'sans-serif', fontSize: '21px', color: '#ffd36e', backgroundColor: '#1e1a12', padding: { x: 10, y: 7 } }).setVisible(false);
-    this.onlineDisconnectTitle = this.add.text(WIDTH / 2, 360, t('opponentDisconnected'), { fontFamily: 'sans-serif', fontSize: '44px', color: '#ffd36e', backgroundColor: '#101a28', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
-    this.onlineWinButton = this.add.text(790, 455, t('abandonWin'), { fontFamily: 'sans-serif', fontSize: '26px', color: '#ffffff', backgroundColor: '#27755d', padding: { x: 22, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
-    this.onlineDisconnectButton = this.add.text(1130, 455, t('leaveOnline'), { fontFamily: 'sans-serif', fontSize: '26px', color: '#ffffff', backgroundColor: '#20354b', padding: { x: 22, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
+    this.onlineStatus = this.add.text(35, 125, '', { ...textStyle(27, { color: '#72e0cb' }), backgroundColor: '#101a28', padding: { x: 14, y: 10 } });
+    this.onlineExitButton = this.add.text(WIDTH - 35, 125, t('leaveOnline'), { ...textStyle(24), backgroundColor: '#20354b', padding: { x: 18, y: 12 } }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
+    this.onlineConfirmText = this.add.text(WIDTH / 2, 850, t('confirmLeave'), { ...textStyle(30), backgroundColor: '#101a28', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
+    this.onlineConfirmButton = this.add.text(790, 930, t('confirm'), { ...textStyle(26), backgroundColor: '#a43e4b', padding: { x: 24, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
+    this.onlineCancelButton = this.add.text(1130, 930, t('cancel'), { ...textStyle(26), backgroundColor: '#20354b', padding: { x: 24, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
+    this.onlineDesyncText = this.add.text(35, 92, '', { ...textStyle(21, { color: '#ffd36e' }), backgroundColor: '#1e1a12', padding: { x: 10, y: 7 } }).setVisible(false);
+    this.onlineDisconnectTitle = this.add.text(WIDTH / 2, 360, t('opponentDisconnected'), { ...textStyle(44, { color: '#ffd36e' }), backgroundColor: '#101a28', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
+    this.onlineWinButton = this.add.text(790, 455, t('abandonWin'), { ...textStyle(26), backgroundColor: '#27755d', padding: { x: 22, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
+    this.onlineDisconnectButton = this.add.text(1130, 455, t('leaveOnline'), { ...textStyle(26), backgroundColor: '#20354b', padding: { x: 22, y: 14 } }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
     this.onlineConfirmButton.on('pointerdown', () => this.exitOnline());
     this.onlineCancelButton.on('pointerdown', () => this.requestOnlineExit());
     this.onlineWinButton.on('pointerdown', () => { void this.winByAbandonment(); });
@@ -931,7 +927,7 @@ export class Game extends Phaser.Scene {
     this.uiLayer.add(controls);
     const addButton = (x: number, y: number, size: number, label: string, callback: () => void, pointerOut?: () => void): Phaser.GameObjects.Text => {
       const button = this.add.text(x, y, label, {
-        fontFamily: 'sans-serif', fontSize: size >= 130 ? '25px' : '28px', color: '#ffffff',
+        ...textStyle(size >= 130 ? 25 : 28),
         backgroundColor: '#253d55', align: 'center', fixedWidth: size, fixedHeight: size,
         padding: { x: 8, y: 8 },
       }).setOrigin(0.5).setInteractive({ useHandCursor: true });
@@ -1112,7 +1108,7 @@ export class Game extends Phaser.Scene {
       actor.localUp.set(saved.localUp.x, saved.localUp.y); actor.deadAt = saved.deadAt;
       actor.marker.setVisible(actor.hp > 0);
       if (actor.hp > 0 && !actor.label.active) {
-        actor.label = this.add.text(0, 0, actor.labelText, { fontFamily: 'sans-serif', fontSize: '18px', color: actor.labelColor }).setOrigin(0.5, 1);
+        actor.label = this.add.text(0, 0, actor.labelText, { ...textStyle(18, { color: actor.labelColor }) }).setOrigin(0.5, 1);
         this.worldLayer.add(actor.label);
       } else if (actor.hp <= 0 && actor.label.active) actor.label.destroy();
     }
@@ -1994,7 +1990,7 @@ export class Game extends Phaser.Scene {
       this.tweens.add({ targets: tombstone, scale: 1, alpha: 1, duration: 320, ease: 'Back.Out' });
     }
     for (const item of this.pendingDamageNumbers.splice(0)) {
-      const text = this.add.text(item.x, item.y, `-${item.amount}`, { fontSize: '26px', color: '#ffffff' });
+      const text = this.add.text(item.x, item.y, `-${item.amount}`, textStyle(26));
       this.worldLayer.add(text);
       this.tweens.add({ targets: text, y: text.y - 50, alpha: 0, duration: 700, onComplete: () => text.destroy() });
     }

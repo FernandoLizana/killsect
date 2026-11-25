@@ -2,18 +2,21 @@ import Phaser from 'phaser';
 import { saveSettings, state } from '../config/matchConfig';
 import { t } from '../i18n';
 import { MenuScene } from './menu';
+import { FONT_TITLE } from '../ui/theme';
 
 export class Options extends MenuScene {
   private caller = 'MainMenu';
   constructor() { super('Options'); }
   init(data: { caller?: string }): void { this.caller = data.caller ?? 'MainMenu'; }
   protected back(): void {
-    saveSettings();
-    if (this.caller === 'Pause') { this.scene.stop(); this.scene.resume('Pause'); }
-    else this.scene.start(this.caller);
+    this.fadeOut(() => {
+      saveSettings();
+      if (this.caller === 'Pause') { this.scene.stop(); this.scene.resume('Pause'); }
+      else this.scene.start(this.caller);
+    });
   }
   protected render(): void {
-    this.background(); this.text(960, 80, t('options'), 64, '#72e0cb'); this.panel(960, 550, 1100, 820);
+    this.background(); this.text(960, 80, t('options'), 64, '#72e0cb', FONT_TITLE); this.panel(960, 550, 1100, 820);
     this.text(720, 210, t('volume'), 34);
     this.button(810, 290, 65, 60, '−', () => this.setVolume(state.settings.volume - 10));
     this.button(1110, 290, 65, 60, '+', () => this.setVolume(state.settings.volume + 10));

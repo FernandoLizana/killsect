@@ -3,6 +3,7 @@ import { onlineRequest } from '../online/api';
 import { profileState } from '../profile/playerProfile';
 import { getSpeciesDef, SPECIES_IDS, type SpeciesId } from '../game/species';
 import { MenuScene } from './menu';
+import { FONT_TITLE } from '../ui/theme';
 
 interface LeaderboardEntry {
   playerName: string;
@@ -27,10 +28,10 @@ export class Leaderboard extends MenuScene {
     void this.loadLeaderboard();
   }
 
-  protected back(): void { this.scene.start('MainMenu'); }
+  protected back(): void { this.startScene('MainMenu'); }
 
   protected render(): void {
-    this.background(); this.text(960, 82, t('ranking'), 62, '#72e0cb');
+    this.background(); this.text(960, 82, t('ranking'), 62, '#72e0cb', FONT_TITLE);
     this.panel(960, 530, 1770, 770);
     if (this.loading) this.text(960, 520, t('loading'), 34);
     else if (this.error) this.text(960, 520, t('leaderboardError'), 30, '#ffb2a5');

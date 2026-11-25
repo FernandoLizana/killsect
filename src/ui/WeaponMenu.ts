@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { t } from '../i18n';
 import type { WeaponDef } from '../weapons/types';
 import type { WeaponIconId } from './weaponIcons';
+import { textStyle } from './theme';
 
 type Stock = { ammo: number | 'infinite'; delay: number };
 type Card = {
@@ -52,7 +53,7 @@ export class WeaponMenu {
   ) {
     this.buttonBackground = scene.add.graphics();
     this.buttonIcon = scene.add.image(0, 0, 'wicon-bazooka');
-    this.buttonLabel = scene.add.text(0, 0, '', { fontFamily: 'sans-serif', fontSize: '24px', color: '#ffffff' }).setOrigin(0, 0);
+    this.buttonLabel = scene.add.text(0, 0, '', textStyle(24)).setOrigin(0, 0);
     this.buttonZone = scene.add.zone(0, 0, 10, 10).setInteractive({ useHandCursor: true });
     this.buttonZone.setData('weaponMenuButton', true);
     layer.add([this.buttonBackground, this.buttonIcon, this.buttonLabel, this.buttonZone]);
@@ -64,9 +65,9 @@ export class WeaponMenu {
     background.fillStyle(0x111c2c, 0.97).fillRoundedRect(-380, -325, 760, 650, 18);
     background.lineStyle(2, 0x52667c).strokeRoundedRect(-380, -325, 760, 650, 18);
     this.panel.add(background);
-    this.title = scene.add.text(-330, -310, t('weapons'), { fontFamily: 'sans-serif', fontSize: '34px', color: '#72e0cb' }).setOrigin(0, 0.5);
-    this.keyHint = scene.add.text(330, -310, t('weaponPanelHint'), { fontFamily: 'sans-serif', fontSize: '20px', color: '#aab6c8' }).setOrigin(1, 0.5);
-    this.description = scene.add.text(0, 180, '', { fontFamily: 'sans-serif', fontSize: '20px', color: '#d8e4ed', align: 'center', fixedWidth: 700 }).setOrigin(0.5);
+    this.title = scene.add.text(-330, -310, t('weapons'), { ...textStyle(34, { color: '#72e0cb' }) }).setOrigin(0, 0.5);
+    this.keyHint = scene.add.text(330, -310, t('weaponPanelHint'), { ...textStyle(20, { color: '#aab6c8' }) }).setOrigin(1, 0.5);
+    this.description = scene.add.text(0, 180, '', { ...textStyle(20, { color: '#d8e4ed' }), align: 'center', fixedWidth: 700 }).setOrigin(0.5);
     this.panel.add([this.title, this.keyHint, this.description]);
 
     weapons.forEach((weapon, index) => this.createCard(weapon, index));
@@ -74,7 +75,7 @@ export class WeaponMenu {
     controlValues.forEach((value, index) => {
       const label = typeof value === 'number' ? `⌛ ${value}s` : `${value === 'low' ? '↘' : '↗'} ${t(value)}`;
       const text = scene.add.text(-294 + index * 84, 235, label, {
-        fontFamily: 'sans-serif', fontSize: '18px', color: '#ffffff', backgroundColor: '#253d55',
+        ...textStyle(18), backgroundColor: '#253d55',
         padding: { x: 5, y: 9 }, align: 'center', fixedWidth: 78, fixedHeight: 48,
       }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
       text.on('pointerover', () => text.setBackgroundColor('#557b99'));
@@ -84,7 +85,7 @@ export class WeaponMenu {
       this.controls.push({ text, color: '', visible: false });
     });
     this.confirm = scene.add.text(0, 290, t('accept'), {
-      fontFamily: 'sans-serif', fontSize: '25px', color: '#ffffff', backgroundColor: '#253d55', padding: { x: 18, y: 10 },
+      ...textStyle(25), backgroundColor: '#253d55', padding: { x: 18, y: 10 },
     }).setOrigin(0.5).setInteractive({ useHandCursor: true }).setVisible(false);
     this.confirm.on('pointerover', () => this.confirm.setBackgroundColor('#557b99'));
     this.confirm.on('pointerout', () => this.confirm.setBackgroundColor('#253d55'));
@@ -177,15 +178,15 @@ export class WeaponMenu {
     const icon = this.scene.add.image(x, y - 25, `wicon-${weapon.id}`).setDisplaySize(64, 64);
     icon.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
     const name = this.scene.add.text(x, y + 36, t(weapon.nameKey), {
-      fontFamily: 'sans-serif', fontSize: '17px', color: '#ffffff', align: 'center', fixedWidth: 150, fixedHeight: 42,
+      ...textStyle(17), align: 'center', fixedWidth: 150, fixedHeight: 42,
       wordWrap: { width: 148, useAdvancedWrap: true },
     }).setOrigin(0.5);
     const ammo = this.scene.add.text(x + 69, y - 69, '0', {
-      fontFamily: 'sans-serif', fontSize: '16px', color: '#fff2c9', backgroundColor: '#18251e', padding: { x: 5, y: 2 },
+      ...textStyle(16, { color: '#fff2c9' }), backgroundColor: '#18251e', padding: { x: 5, y: 2 },
     }).setOrigin(1, 0);
     const lockOverlay = this.scene.add.graphics().setVisible(false);
     const lock = this.scene.add.text(x, y - 25, '', {
-      fontFamily: 'sans-serif', fontSize: '16px', color: '#ffffff', backgroundColor: '#101a28', padding: { x: 4, y: 3 },
+      ...textStyle(16), backgroundColor: '#101a28', padding: { x: 4, y: 3 },
     }).setOrigin(0.5).setVisible(false);
     const card: Card = { weapon, zone, background, icon, name, ammo, lockOverlay, lock, selectable: false, focused: false, state: '' };
     this.cards.push(card);

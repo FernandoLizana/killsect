@@ -7,6 +7,7 @@ import { getLevelDef, levelDefs } from '../levels/registry';
 import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
 import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex } from '../profile/playerProfile';
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
+import { FONT_TITLE, FONT_UI } from '../ui/theme';
 
 const CODE_KEY = 'killsect.online.room';
 const TOKEN_KEY = 'killsect.online.token';
@@ -43,6 +44,8 @@ export class OnlineLobby extends Phaser.Scene {
   private closed = false;
   private draftLevelId: string | null = null;
   private draftPlaylist: boolean | null = null;
+  private initialRender = true;
+  private transitionPending = false;
   private readonly onInput = (event: Event): void => {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
     if (input.name === 'playerName') {
@@ -98,6 +101,7 @@ export class OnlineLobby extends Phaser.Scene {
 
   create(): void {
     this.closed = false;
+    this.initialRender = true; this.transitionPending = false;
     this.draftLevelId = null; this.draftPlaylist = null;
     this.name = profileState.playerName || sessionStorage.getItem(NAME_KEY) || '';
     const root = document.createElement('div');
@@ -341,7 +345,7 @@ export class OnlineLobby extends Phaser.Scene {
   }
 
   private enterMatch(): void {
-    if (!this.room || !this.startPayload) return;
+    if (!this.room || !this.startPayload || this.transitionPending) return;
     const scheme = sanitizeScheme(this.startPayload.scheme);
     const match = {
       ...structuredClone(defaultMatch), scheme, planetSeed: this.startPayload.planetSeed,
@@ -375,11 +379,11 @@ export class OnlineLobby extends Phaser.Scene {
       }
     }
     applySchemeToMatch(match, scheme);
-    this.scene.start('Game', {
-      online: true, roomCode: this.room.code, playerToken: this.playerToken, startPayload: this.startPayload,
+    this.fadeOut(() => this.scene.start('Game', {
+      online: true, roomCode: this.room!.code, playerToken: this.playerToken, startPayload: this.startPayload!,
       playerId: this.playerId,
       match, scheme,
-    });
+    }));
   }
 
   private async copyLink(): Promise<void> {
@@ -391,10 +395,17 @@ export class OnlineLobby extends Phaser.Scene {
   }
 
   private async leaveAndReturn(): Promise<void> {
+    if (this.transitionPending) return;
     if (this.room && this.playerToken) void onlineRequest(`/api/rooms/${this.room.code}/leave`, { playerToken: this.playerToken }).catch(() => undefined);
     sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
     const url = new URL(window.location.href); url.searchParams.delete('room'); window.history.replaceState({}, '', url.toString());
-    this.scene.start('MainMenu');
+    this.fadeOut(() => this.scene.start('MainMenu'));
+  }
+
+  private fadeOut(action: () => void): void {
+    if (this.transitionPending) return;
+    this.transitionPending = true;
+    this.tweens.add({ targets: this.dom, alpha: 0, duration: 160, ease: 'Sine.In', onComplete: action });
   }
 
   private updateMessage(): void {
@@ -426,17 +437,22 @@ export class OnlineLobby extends Phaser.Scene {
     const profileExpanded = this.root.querySelector<HTMLDetailsElement>('details.profile-settings')?.open ?? false;
     const schemeExpanded = this.root.querySelector<HTMLDetailsElement>('details.scheme-settings')?.open ?? false;
     const style = `<style>
-      #online-lobby,#online-lobby *{font-family:inherit}
-      #online-lobby{width:1920px;height:1080px;box-sizing:border-box;overflow:hidden;background:rgba(5,10,19,.94);color:#e5eaf2;font:26px sans-serif;display:flex;align-items:center;justify-content:center}
-      #online-lobby .online-panel{box-sizing:border-box;width:min(1580px,96%);max-height:1000px;overflow:auto;margin:auto;background:#111c2c;border:2px solid #52667c;border-radius:22px;padding:36px 48px;text-align:center}
-      #online-lobby .online-panel h1{font-size:52px;color:#72e0cb;margin:0 0 18px}#online-lobby .online-panel h2{font-size:34px;margin:12px 0}
-      #online-lobby .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left}#online-lobby .online-box{border:1px solid #52667c;border-radius:16px;padding:24px;background:#162435}
-      #online-lobby .online-box label{display:block;font-size:21px;margin:8px 0 4px}#online-lobby .online-box input,#online-lobby .online-box select{box-sizing:border-box;width:100%;height:64px;border-radius:10px;border:2px solid #52667c;background:#080f1c;color:#fff;font-size:24px;padding:10px 14px}#online-lobby .online-box input[type=checkbox]{width:30px;height:30px;vertical-align:middle}
-      #online-lobby .profile-editor>label{display:block}#online-lobby .profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}#online-lobby .profile-team{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:1px solid #52667c;border-radius:12px;padding:12px}#online-lobby .profile-team legend{color:#72e0cb}#online-lobby .profile-team label{font-size:17px}#online-lobby .profile-team input,#online-lobby .profile-team select{height:52px!important;font-size:18px!important;padding:7px!important}#online-lobby .profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}#online-lobby .profile-insects strong{grid-column:1/-1}#online-lobby .profile-insects .online-btn{font-size:18px;min-height:56px}#online-lobby .profile-settings{margin-top:18px}#online-lobby .profile-settings summary{font-size:23px;cursor:pointer;padding:12px}
-      #online-lobby .scheme-settings{margin:18px 0;text-align:left}#online-lobby .scheme-settings summary{font-size:23px;cursor:pointer;padding:14px;color:#72e0cb}#online-lobby .scheme-editor section{margin:12px 0;padding:12px;border:1px solid #34485c;border-radius:12px}#online-lobby .scheme-editor h3{margin:8px 0;color:#72e0cb}#online-lobby .scheme-presets{display:flex;gap:10px;flex-wrap:wrap}#online-lobby .scheme-presets button,#online-lobby .scheme-row button{min-height:56px;border:2px solid #52667c;border-radius:10px;background:#20354b;color:white;font-size:18px;padding:8px 12px;cursor:pointer}#online-lobby .scheme-presets button{flex:1}#online-lobby .scheme-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px;border-bottom:1px solid #34485c}#online-lobby .scheme-row button{min-width:170px}#online-lobby .scheme-weapon{margin:8px 0;padding:8px 12px;border:1px solid #34485c;border-radius:10px}#online-lobby .scheme-weapon strong{color:#eacb8d}
-      #online-lobby .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}#online-lobby .online-btn,#online-lobby .room-card{border:2px solid #52667c;border-radius:14px;background:#20354b;color:#fff;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}#online-lobby .online-btn:hover,#online-lobby .room-card:hover{border-color:#72e0cb;background:#263e50}#online-lobby .online-btn:disabled{opacity:.55}
+      @keyframes lobby-enter{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
+      @keyframes lobby-fade{from{opacity:0}to{opacity:1}}
+      #online-lobby,#online-lobby *{font-family:${FONT_UI}}
+      #online-lobby{width:1920px;height:1080px;box-sizing:border-box;overflow:hidden;background:rgba(11,18,32,.94);color:#eef3e6;font:26px ${FONT_UI};display:flex;align-items:center;justify-content:center}
+      #online-lobby .online-panel{box-sizing:border-box;width:min(1580px,96%);max-height:1000px;overflow:auto;margin:auto;background:#0b1220;border:3px solid #5a3d2b;border-radius:8px;padding:36px 48px;text-align:center}
+      #online-lobby .online-panel-enter{animation:${state.settings.reducedMotion ? 'lobby-fade 220ms ease-out both' : 'lobby-enter 220ms ease-out both'}}
+      #online-lobby .online-panel h1,#online-lobby .online-panel h2{font-family:${FONT_TITLE};color:#72e0cb}#online-lobby .online-panel h1{font-size:52px;margin:0 0 18px}#online-lobby .online-panel h2{font-size:34px;margin:12px 0}
+      #online-lobby .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left}#online-lobby .online-box{border:2px solid #5a3d2b;border-radius:6px;padding:24px;background:#162435}
+      #online-lobby .online-box label{display:block;font-size:21px;margin:8px 0 4px}#online-lobby .online-box input,#online-lobby .online-box select{box-sizing:border-box;width:100%;height:64px;border-radius:4px;border:2px solid #5a3d2b;background:#0b1220;color:#eef3e6;font-size:24px;padding:10px 14px}#online-lobby .online-box input[type=checkbox]{width:30px;height:30px;vertical-align:middle;accent-color:#8fd16a}
+      #online-lobby .profile-editor>label{display:block}#online-lobby .profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}#online-lobby .profile-team{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:2px solid #5a3d2b;border-radius:4px;padding:12px}#online-lobby .profile-team legend{color:#72e0cb}#online-lobby .profile-team label{font-size:17px}#online-lobby .profile-team input,#online-lobby .profile-team select{height:52px!important;font-size:18px!important;padding:7px!important}#online-lobby .profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}#online-lobby .profile-insects strong{grid-column:1/-1}#online-lobby .profile-insects .online-btn{font-size:18px;min-height:56px}#online-lobby .profile-settings{margin-top:18px}#online-lobby .profile-settings summary{font-size:23px;cursor:pointer;padding:12px}
+      #online-lobby .scheme-settings{margin:18px 0;text-align:left}#online-lobby .scheme-settings summary{font-size:23px;cursor:pointer;padding:14px;color:#72e0cb}#online-lobby .scheme-editor section{margin:12px 0;padding:12px;border:1px solid #34485c;border-radius:4px}#online-lobby .scheme-editor h3{margin:8px 0;color:#72e0cb}#online-lobby .scheme-presets{display:flex;gap:10px;flex-wrap:wrap}#online-lobby .scheme-presets button,#online-lobby .scheme-row button{min-height:56px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:18px;padding:8px 12px;cursor:pointer}#online-lobby .scheme-presets button{flex:1}#online-lobby .scheme-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px;border-bottom:1px solid #34485c}#online-lobby .scheme-row button{min-width:170px}#online-lobby .scheme-weapon{margin:8px 0;padding:8px 12px;border:1px solid #34485c;border-radius:4px}#online-lobby .scheme-weapon strong{color:#ffcf6b}
+      #online-lobby .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}#online-lobby .online-btn,#online-lobby .room-card{border:3px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}#online-lobby .online-btn:hover,#online-lobby .room-card:hover,#online-lobby .scheme-presets button:hover,#online-lobby .scheme-row button:hover{border-color:#8fd16a;background:#527c45}#online-lobby button:focus-visible,#online-lobby input:focus-visible,#online-lobby select:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}#online-lobby .online-btn:disabled{opacity:.55}
       #online-lobby .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}#online-lobby .room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}#online-lobby .room-card strong{font-size:24px}
       #online-lobby .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}#online-lobby .online-notice{color:#a7f2ce;margin:10px}#online-lobby .room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}#online-lobby .player-row{padding:10px;border-bottom:1px solid #52667c}#online-lobby .player-row span{margin-left:10px;color:#9be6d6}#online-lobby .small-note{font-size:20px;color:#bcc8d8}#online-lobby .online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
+      @media(max-width:900px){#online-lobby .online-grid{grid-template-columns:1fr}#online-lobby .online-panel{padding:20px 24px}#online-lobby .room-list{grid-template-columns:1fr}#online-lobby .room-code{font-size:54px;letter-spacing:8px}#online-lobby .online-panel h1{font-size:38px}}
+      @media(max-height:700px){#online-lobby .online-panel{max-height:94%;padding-top:16px;padding-bottom:16px}#online-lobby .online-box{padding:14px}#online-lobby .online-buttons{margin:12px 0}}
     </style>`;
     const message = this.error || this.notice;
     let content: string;
@@ -444,7 +460,9 @@ export class OnlineLobby extends Phaser.Scene {
     else if (this.room?.status === 'finished') content = `<section class="online-box"><h2>${escapeHtml(t('matchEnded'))}</h2><div class="online-buttons"><button class="online-btn" data-action="back">${escapeHtml(t('menu'))}</button></div></section>`;
     else if (this.room) content = this.roomHtml();
     else content = this.browseHtml();
-    this.root.innerHTML = `${style}<main class="online-panel"><h1>${escapeHtml(t('onlineTitle'))}</h1>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    const enterClass = this.initialRender ? ' online-panel-enter' : '';
+    this.root.innerHTML = `${style}<main class="online-panel${enterClass}"><h1>${escapeHtml(t('onlineTitle'))}</h1>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    this.initialRender = false;
     this.root.scrollTop = rootScroll;
     const nextPanel = this.root.querySelector<HTMLElement>('.online-panel');
     if (nextPanel) nextPanel.scrollTop = panelScroll;

@@ -12,6 +12,7 @@ import { matchRandom } from '../game/Random';
 import { getSpeciesDef, SPECIES_IDS } from '../game/species';
 import { profileState, saveProfile, trimHex } from '../profile/playerProfile';
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
+import { FONT_TITLE, FONT_UI } from '../ui/theme';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
 
@@ -38,11 +39,11 @@ export class MatchSetup extends MenuScene {
   protected back(): void {
     if (this.showingProfile) { this.showingProfile = false; this.refresh(); return; }
     if (this.showingOptions) { this.showingOptions = false; this.refresh(); return; }
-    saveProfile(); saveMatch(); this.scene.start('MainMenu');
+    this.fadeOut(() => { saveProfile(); saveMatch(); this.scene.start('MainMenu'); });
   }
   protected initialSelection(): number { return 18; }
   protected render(): void {
-    this.background(); this.text(960, 100, t('setup'), 64, '#72e0cb');
+    this.background(); this.text(960, 100, t('setup'), 64, '#72e0cb', FONT_TITLE);
     if (this.showingProfile) { this.renderProfileEditor(); return; }
     if (this.showingOptions) { this.renderSchemeEditor(); return; }
     this.panel(530, 445, 720, 570); this.panel(1390, 445, 840, 570); this.panel(960, 830, 1580, 150);
@@ -89,7 +90,9 @@ export class MatchSetup extends MenuScene {
     this.button(230, 1000, 220, 75, t('back'), () => this.back());
     this.button(650, 1000, 320, 75, t('profile'), () => { this.showingProfile = true; this.refresh(); });
     this.button(1130, 1000, 370, 75, t('schemeEditor'), () => { this.showingOptions = true; this.refresh(); });
-    this.button(1660, 1000, 350, 90, t('start'), () => { saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match: structuredClone(state.match), scheme: structuredClone(state.scheme) }); });
+    this.button(1660, 1000, 350, 90, t('start'), () => this.fadeOut(() => {
+      saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match: structuredClone(state.match), scheme: structuredClone(state.scheme) });
+    }));
   }
   private createPreview(level: LevelDef): TerrainBitmap[] {
     const extents = level.planets.map((planet) => {
@@ -122,12 +125,13 @@ export class MatchSetup extends MenuScene {
   private renderProfileEditor(): void {
     this.panel(960, 555, 1660, 950);
     const dom = this.add.dom(960, 540).createFromHTML(`<style>
-      .profile-modal{box-sizing:border-box;width:1560px;height:870px;overflow:auto;background:#111c2c;color:#e5eaf2;font:24px sans-serif;padding:28px;border:2px solid #52667c;border-radius:20px}
-      .profile-modal h2{text-align:center;color:#72e0cb;margin:0 0 16px}.profile-editor>label,.profile-team label{display:flex;flex-direction:column;gap:6px;font-size:19px;text-align:left}
-      .profile-editor input,.profile-editor select{box-sizing:border-box;width:100%;height:54px;border:2px solid #52667c;border-radius:9px;background:#080f1c;color:white;font-size:21px;padding:8px 12px}
-      .profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}.profile-team{display:grid;grid-template-columns:1fr 1fr;gap:12px;border:1px solid #52667c;border-radius:14px;padding:16px}.profile-team legend{font-size:23px;color:#72e0cb}
-      .profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:9px}.profile-insects strong{grid-column:1/-1}.profile-insects button,.profile-close{min-height:56px;border:2px solid #52667c;border-radius:12px;background:#20354b;color:white;font-size:21px}
-      .profile-close{display:block;width:220px;margin:18px auto 0;background:#263e50;border-color:#72e0cb}
+      .profile-modal{box-sizing:border-box;width:1560px;height:870px;overflow:auto;background:#0b1220;color:#eef3e6;font:24px ${FONT_UI};padding:28px;border:3px solid #5a3d2b;border-radius:6px}
+      .profile-modal h2{text-align:center;color:#72e0cb;font-family:${FONT_TITLE};margin:0 0 16px}.profile-editor>label,.profile-team label{display:flex;flex-direction:column;gap:6px;font-size:19px;text-align:left}
+      .profile-editor input,.profile-editor select{box-sizing:border-box;width:100%;height:54px;border:2px solid #5a3d2b;border-radius:4px;background:#0b1220;color:#eef3e6;font-size:21px;padding:8px 12px}
+      .profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}.profile-team{display:grid;grid-template-columns:1fr 1fr;gap:12px;border:2px solid #5a3d2b;border-radius:4px;padding:16px}.profile-team legend{font-size:23px;color:#72e0cb}
+      .profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:9px}.profile-insects strong{grid-column:1/-1}.profile-insects button,.profile-close{min-height:56px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:21px;cursor:pointer}
+      .profile-insects button:hover,.profile-close:hover{border-color:#8fd16a}.profile-modal button:focus-visible,.profile-modal input:focus-visible,.profile-modal select:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}
+      .profile-close{display:block;width:220px;margin:18px auto 0}
     </style><main class="profile-modal"><h2>${t('profile')}</h2>${profileEditorHtml(profileState)}<button class="profile-close" type="button" data-profile-close>${t('profileDone')}</button></main>`).setOrigin(0.5);
     this.layer.add(dom);
     const root = dom.node as HTMLElement;
@@ -155,11 +159,12 @@ export class MatchSetup extends MenuScene {
   private renderSchemeEditor(): void {
     this.panel(960, 555, 1660, 950);
     const dom = this.add.dom(960, 540).createFromHTML(`<style>
-      .scheme-modal{box-sizing:border-box;width:1560px;height:870px;overflow:auto;background:#111c2c;color:#e5eaf2;font:22px sans-serif;padding:24px;border:2px solid #52667c;border-radius:20px}
-      .scheme-modal h2{text-align:center;color:#72e0cb;margin:0 0 16px}.scheme-modal h3{color:#72e0cb;margin:20px 0 8px}
-      .scheme-presets{display:flex;gap:12px;position:sticky;top:0;background:#111c2c;padding:8px;z-index:2}.scheme-presets button,.scheme-row button{min-height:54px;border:2px solid #52667c;border-radius:10px;background:#20354b;color:white;font-size:19px;padding:8px 14px;cursor:pointer}
-      .scheme-presets button{flex:1;min-height:62px;font-size:22px}.scheme-row{display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #34485c;padding:7px 4px}.scheme-row span{font-size:18px}.scheme-row button{min-width:220px}.scheme-weapon{border:1px solid #34485c;border-radius:10px;padding:8px 14px;margin:8px 0}.scheme-weapon strong{color:#eacb8d}
-      .scheme-close{display:block;margin:20px auto 0;min-width:230px;min-height:60px;border:2px solid #72e0cb;border-radius:12px;background:#263e50;color:white;font-size:22px}
+      .scheme-modal{box-sizing:border-box;width:1560px;height:870px;overflow:auto;background:#0b1220;color:#eef3e6;font:22px ${FONT_UI};padding:24px;border:3px solid #5a3d2b;border-radius:6px}
+      .scheme-modal h2,.scheme-modal h3{text-align:center;color:#72e0cb;font-family:${FONT_TITLE};margin:0 0 16px}.scheme-modal h3{margin:20px 0 8px}
+      .scheme-presets{display:flex;gap:12px;position:sticky;top:0;background:#0b1220;padding:8px;z-index:2}.scheme-presets button,.scheme-row button{min-height:54px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:19px;padding:8px 14px;cursor:pointer}
+      .scheme-presets button{flex:1;min-height:62px;font-size:22px}.scheme-row{display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #34485c;padding:7px 4px}.scheme-row span{font-size:18px}.scheme-row button{min-width:220px}.scheme-weapon{border:1px solid #34485c;border-radius:4px;padding:8px 14px;margin:8px 0}.scheme-weapon strong{color:#ffcf6b}
+      .scheme-modal button:hover{border-color:#8fd16a}.scheme-modal button:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}
+      .scheme-close{display:block;margin:20px auto 0;min-width:230px;min-height:60px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:22px}
     </style><main class="scheme-modal"><h2>${t('schemeEditor')}</h2>${schemeEditorHtml(state.scheme)}<button class="scheme-close" type="button" data-scheme-close>${t('profileDone')}</button></main>`).setOrigin(0.5);
     this.layer.add(dom);
     const root = dom.node as HTMLElement;

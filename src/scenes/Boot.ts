@@ -11,6 +11,7 @@ import { hd2d2Scenes as hd2d2Art, sceneForLevel } from '../fx/hd2d2Scenes';
 import { getLevelDef } from '../levels/registry';
 import { t } from '../i18n';
 import { createWeaponIconTextures, weaponIconIds, type WeaponIconId } from '../ui/weaponIcons';
+import { textStyle } from '../ui/theme';
 
 const hd2d2Scenes = ['moss', 'creek', 'dust', 'frost'] as const;
 const backdropLayers = ['sky', 'far', 'mid1', 'mid2', 'near', 'front'] as const;
@@ -144,10 +145,13 @@ async function waitForFonts(): Promise<void> {
   if (!document.fonts) return;
   let timeout = 0;
   await Promise.race([
-    document.fonts.ready.then(() => undefined),
-    new Promise<void>((resolve) => { timeout = window.setTimeout(resolve, 2000); }),
-  ]);
-  window.clearTimeout(timeout);
+    Promise.all([
+      document.fonts.load('700 64px "Silkscreen"'),
+      document.fonts.load('400 32px "Pixelify Sans"'),
+      document.fonts.load('700 32px "Pixelify Sans"'),
+    ]).then(() => undefined).catch(() => undefined),
+    new Promise<void>((resolve) => { timeout = window.setTimeout(resolve, 2500); }),
+  ]).finally(() => window.clearTimeout(timeout));
 }
 
 async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObjects.GameObject[]): Promise<void> {
@@ -242,9 +246,9 @@ export class Boot extends Phaser.Scene {
     this.sound.volume = state.settings.volume / 100;
     const firstScene = new URLSearchParams(window.location.search).has('room') ? 'OnlineLobby' : 'Title';
     const background = this.add.rectangle(960, 540, 1920, 1080, 0x080b14);
-    const title = this.add.text(960, 420, 'KILLSECT', { fontFamily: 'sans-serif', fontSize: '64px', color: '#e5eaf2', letterSpacing: 8 }).setOrigin(0.5);
-    const loading = this.add.text(960, 510, t('loading'), { fontFamily: 'sans-serif', fontSize: '30px', color: '#aab6c8' }).setOrigin(0.5);
-    const percentage = this.add.text(960, 610, '0%', { fontFamily: 'sans-serif', fontSize: '22px', color: '#e5eaf2' }).setOrigin(0.5);
+    const title = this.add.text(960, 420, 'KILLSECT', { ...textStyle(64, { title: true, shadow: true }), letterSpacing: 8 }).setOrigin(0.5);
+    const loading = this.add.text(960, 510, t('loading'), textStyle(30, { shadow: true })).setOrigin(0.5);
+    const percentage = this.add.text(960, 610, '0%', textStyle(22)).setOrigin(0.5);
     const progressBar = this.add.graphics();
     const loadingObjects: Phaser.GameObjects.GameObject[] = [background, title, loading, percentage, progressBar];
     const total = artFileCount() + hd2d2FileCount() + weaponIconIds.length;

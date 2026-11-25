@@ -225,6 +225,7 @@ export class Backdrop {
     sceneId: Hd2d2SceneId,
     backgroundLayer: Phaser.GameObjects.Layer,
     foregroundLayer: Phaser.GameObjects.Layer,
+    lighting = true,
   ) {
     this.sceneId = sceneId;
     this.available = layerSpecs.every(({ name }) => scene.textures.exists(`hd2d2-${sceneId}-${name}`));
@@ -235,14 +236,14 @@ export class Backdrop {
     for (const spec of layerSpecs) {
       const key = `hd2d2-${sceneId}-${spec.name}`;
       const texture = scene.textures.get(key);
-      attachNormalMap(scene, sceneId, spec, texture, high);
+      if (lighting) attachNormalMap(scene, sceneId, spec, texture, high);
       const tile = scene.add.tileSprite(-BACKDROP_OVERSCAN / spec.scale, spec.anchor === null ? 0 : HEIGHT * spec.anchor,
         spec.width + BACKDROP_OVERSCAN * 2 / spec.scale, spec.height, key)
         .setOrigin(0, spec.anchor === null ? 0 : 1)
         .setScale(spec.scale)
         .setTint(!high ? ambientTint(hd2d2Scenes[sceneId].ambient) : spec.name === 'far' ? farTints[sceneId] : 0xffffff);
       tile.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
-      if (high && spec.lit) tile.setPipeline('Light2D');
+      if (lighting && high && spec.lit) tile.setPipeline('Light2D');
       if (spec.name === 'front') {
         foregroundLayer.add(tile);
         this.front = tile;
