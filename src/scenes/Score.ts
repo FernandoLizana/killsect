@@ -4,6 +4,7 @@ import { state, type MatchConfig } from '../config/matchConfig';
 import { hasGang } from '../assets/gangSprites';
 import { GANG_SCALE } from '../game/Insect';
 import { getLevelDef } from '../levels/registry';
+import { getSpeciesDef } from '../game/species';
 import { sfx } from '../audio/Sfx';
 import { trimHex, type TeamProfile, type VoiceId } from '../profile/playerProfile';
 import { onlineRequest } from '../online/api';
@@ -24,6 +25,8 @@ export interface ScoreEntry {
 export class Score extends MenuScene {
   private match!: MatchConfig;
   private scores!: number[];
+  private killCounts: number[] = [];
+  private topKillerName = '';
   private winner!: number;
   private online = false;
   private insectNames: string[][] = [];
@@ -37,8 +40,9 @@ export class Score extends MenuScene {
   private playlistOffset = 0;
   private playlistAnchorId = '';
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
+    this.killCounts = data.killCounts ?? []; this.topKillerName = data.topKillerName ?? '';
     this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.scoreEntries = data.scoreEntries ?? [];
     this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId ?? data.match.levelId; this.schemeId = data.schemeId;
     this.playlistOffset = data.playlistOffset ?? 0; this.playlistAnchorId = data.playlistAnchorId ?? data.match.levelId;
@@ -50,15 +54,21 @@ export class Score extends MenuScene {
     const team = this.match.teams[this.winner];
     if (team) sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
     this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff', FONT_TITLE);
-    if (team && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
+    const showPodium = this.match.teams.length > 2;
+    if (!showPodium && team && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
       this.add.sprite(1560, 690, `hd2d2-${team.species}`, `${team.species}_victory_0`)
         .setOrigin(0.5, 63 / 64).setScale(GANG_SCALE).play(`${team.species}-victory`);
     }
-    this.text(960, 440, this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   '), 38);
+    if (showPodium) { this.renderPodium(); return; }
+    const scoreText = this.match.mode === 'deathmatch'
+      ? this.match.teams.map((item, i) => `${item.name}: ${this.killCounts[i] ?? 0} ${t('kills')}`).join('   ·   ')
+      : this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   ');
+    this.text(960, 440, scoreText, this.match.mode === 'deathmatch' ? 34 : 38);
     this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem));
-    this.text(960, 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
-    this.text(960, 575, t(getLevelDef(this.levelId).nameKey as TextKey), 30, '#72e0cb');
-    this.scoreStatus = this.text(960, 625, t('scoreSaving'), 24, '#a7c7d8');
+    if (this.match.mode === 'deathmatch') this.text(960, 515, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 26);
+    this.text(960, this.match.mode === 'deathmatch' ? 565 : 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
+    this.text(960, this.match.mode === 'deathmatch' ? 615 : 575, t(getLevelDef(this.levelId).nameKey as TextKey), 30, '#72e0cb');
+    this.scoreStatus = this.text(960, this.match.mode === 'deathmatch' ? 665 : 625, t('scoreSaving'), 24, '#a7c7d8');
     if (!this.online) this.button(960, 750, 400, 80, t('rematch'), () => this.startScene('Game', {
       match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
     }));
@@ -79,6 +89,32 @@ export class Score extends MenuScene {
     } catch {
       if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaveError'));
     }
+  }
+
+  private renderPodium(): void {
+    const ranking = this.match.teams.map((team, teamIndex) => ({ team, teamIndex, score: (this.match.mode === 'deathmatch' ? this.killCounts : this.scores)[teamIndex] ?? 0 }))
+      .sort((left, right) => Number(right.teamIndex === this.winner) - Number(left.teamIndex === this.winner) || right.score - left.score || left.teamIndex - right.teamIndex).slice(0, 3);
+    const positions = [{ x: 960, y: 440, base: 575 }, { x: 480, y: 475, base: 605 }, { x: 1440, y: 500, base: 625 }];
+    const podium = this.add.graphics();
+    this.layer.add(podium);
+    ranking.forEach(({ team, score }, rank) => {
+      const position = positions[rank]!;
+      this.image(getSpeciesDef(team.species).portraitKey, position.x, position.y, 100, 100);
+      this.text(position.x, position.y + 72, `${rank + 1}. ${team.name} · ${score}`, 24, `#${team.color.toString(16).padStart(6, '0')}`);
+      podium.fillStyle(team.color, 0.8).fillRect(position.x - 100, position.base, 200, 54);
+    });
+    const stats = this.match.teams.map((team, teamIndex) => {
+      const entry = this.scoreEntries.find((item) => item.teamIndex === teamIndex);
+      return `${team.name}: ${t('rounds')} ${entry?.roundsWon ?? this.scores[teamIndex] ?? 0} · ${t('kills')} ${entry?.kills ?? 0} · ${t('damage')} ${entry?.damageDealt ?? 0}`;
+    }).join('\n');
+    this.text(960, 715, stats, 19);
+    if (this.match.mode === 'deathmatch') this.text(960, 785, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 22);
+    this.text(960, 820, t(getLevelDef(this.levelId).nameKey as TextKey), 28, '#72e0cb');
+    this.scoreStatus = this.text(960, 860, t('scoreSaving'), 22, '#a7c7d8');
+    if (!this.online) this.button(960, 945, 400, 72, t('rematch'), () => this.startScene('Game', {
+      match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
+    }));
+    this.button(960, 1030, 400, 72, t('menu'), () => this.back());
   }
 
   private drawEmblem(x: number, y: number, emblem: TeamProfile['emblem']): void {

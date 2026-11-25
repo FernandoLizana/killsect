@@ -348,9 +348,9 @@ export class OnlineLobby extends Phaser.Scene {
     if (!this.room || !this.startPayload || this.transitionPending) return;
     const scheme = sanitizeScheme(this.startPayload.scheme);
     const match = {
-      ...structuredClone(defaultMatch), scheme, planetSeed: this.startPayload.planetSeed,
+      ...structuredClone(defaultMatch), mode: 'classic' as const, scheme, planetSeed: this.startPayload.planetSeed,
       levelId: this.startPayload.levelId, playlist: this.startPayload.playlist ?? false, planetPreset: levelPreset(this.startPayload.levelId),
-      teams: this.startPayload.roster.map((player, index) => {
+      teams: this.startPayload.roster.slice(0, 2).map((player, index) => {
         const profile = teamFromPayload(player.profile);
         return {
           ...structuredClone(defaultMatch.teams[index] ?? defaultMatch.teams[0]),

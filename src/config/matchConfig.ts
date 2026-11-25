@@ -4,7 +4,16 @@ import { applySchemeToMatch, loadScheme, sanitizeScheme, type SchemeDef } from '
 import { getLevelDef, isLevelId } from '../levels/registry';
 export type PlanetPreset = 'small' | 'medium' | 'large';
 export type Species = SpeciesId;
+export type MatchMode = 'classic' | 'deathmatch' | 'ffa';
+export const teamDefaults: { name: string; color: number; insects: number; species: Species }[] = [
+  { name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' },
+  { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' },
+  { name: 'Nova', color: 0x7ab8ff, insects: 2, species: 'ladybug' },
+  { name: 'Cometa', color: 0xd98cff, insects: 2, species: 'mantis' },
+];
 export interface MatchConfig {
+  mode: MatchMode;
+  killTarget: 5 | 10 | 15;
   planetSeed: number;
   planetPreset: PlanetPreset;
   levelId: string;
@@ -24,8 +33,8 @@ export interface Settings {
 }
 
 export const defaultMatch: MatchConfig = {
-  planetSeed: 173, planetPreset: 'medium', levelId: 'medium', playlist: false,
-  teams: [{ name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' }, { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' }],
+  mode: 'classic', killTarget: 10, planetSeed: 173, planetPreset: 'medium', levelId: 'medium', playlist: false,
+  teams: teamDefaults.slice(0, 2).map((team) => ({ ...team })),
   hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft', scheme: loadScheme(),
 };
 function prefersReducedMotion(): boolean {
@@ -70,12 +79,16 @@ export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {
 export function loadMatch(scheme = loadScheme()): MatchConfig {
   const data = record(read('killsect.match'));
   const teams = Array.isArray(data.teams) ? data.teams : [];
+  const mode = choice(data.mode, ['classic', 'deathmatch', 'ffa'] as const, 'classic');
+  const teamCount = mode === 'classic' ? 2 : Math.max(2, Math.min(4, teams.length || 2));
   const legacyPreset = choice(data.planetPreset, ['small', 'medium', 'large'] as const, defaultMatch.planetPreset);
   const levelId = typeof data.levelId === 'string' && isLevelId(data.levelId) ? data.levelId : legacyPreset;
   return {
+    mode, killTarget: choice(data.killTarget, [5, 10, 15] as const, defaultMatch.killTarget),
     planetSeed: typeof data.planetSeed === 'number' && Number.isSafeInteger(data.planetSeed) ? data.planetSeed : defaultMatch.planetSeed,
     planetPreset: getLevelDef(levelId).planets[0]?.preset ?? legacyPreset, levelId, playlist: data.playlist === true,
-    teams: defaultMatch.teams.map((fallback, i) => {
+    teams: Array.from({ length: teamCount }, (_, i) => {
+      const fallback = teamDefaults[i]!;
       const team = record(teams[i]);
       return {
         name: typeof team.name === 'string' && team.name.trim() && team.name.length <= 24 ? team.name : fallback.name,
@@ -87,7 +100,9 @@ export function loadMatch(scheme = loadScheme()): MatchConfig {
     hp: choice(data.hp, [50, 100, 150, 200] as const, defaultMatch.hp),
     turnTimeSec: choice(data.turnTimeSec, [20, 30, 45, 60, 90] as const, defaultMatch.turnTimeSec),
     winsRequired: choice(data.winsRequired, [1, 2, 3] as const, defaultMatch.winsRequired),
-    matchTimeSec: choice(data.matchTimeSec, [90, 150, 300, 0] as const, defaultMatch.matchTimeSec),
+    matchTimeSec: mode === 'deathmatch'
+      ? choice(data.matchTimeSec, [150, 300] as const, defaultMatch.matchTimeSec === 0 ? 150 : defaultMatch.matchTimeSec)
+      : choice(data.matchTimeSec, [90, 150, 300, 0] as const, defaultMatch.matchTimeSec),
     wind: choice(data.wind, ['off', 'soft', 'strong'] as const, scheme.wind), scheme: sanitizeScheme(scheme),
   };
 }

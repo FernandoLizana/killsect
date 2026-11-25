@@ -41,6 +41,11 @@ export interface InsectActor {
   landedAt: number;
   tookOffAt: number;
   deadAt: number | null;
+  respawnable: boolean;
+  waitingToRespawn: boolean;
+  spawnShield: boolean;
+  spawnViewAt: number | null;
+  tombstoneView?: Phaser.GameObjects.Graphics;
 }
 
 export interface GangViewContext {
@@ -240,7 +245,7 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
 
 export function createInsect(scene: Phaser.Scene, options: {
   id: string; team: number; hp: number; species: Species; color: number; displayName: string; accessory: AccessoryId; tombstone: TombstoneId;
-  position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2; planetIndex?: number;
+  position: Phaser.Math.Vector2; localUp: Phaser.Math.Vector2; planetIndex?: number; respawnable?: boolean;
 }): InsectActor {
   const body = scene.add.graphics();
   drawSpecies(body, options.species, options.color, options.color, options.accessory);
@@ -281,7 +286,7 @@ export function createInsect(scene: Phaser.Scene, options: {
     gangView: { time: 0, active: false, walking: false, charging: false, walkDirection: 0, wingHover: false, victorious: false },
     gangAnimation: null, gangHurtUntil: -1, gangFireUntil: -1, gangTauntUntil: -1,
     marker, label, labelText: '', labelColor: '', labelHp: -1, labelDisplayName: '', labelColorValue: -1,
-    landedAt: -1000, tookOffAt: -1000, deadAt: null,
+    landedAt: -1000, tookOffAt: -1000, deadAt: null, respawnable: options.respawnable === true, waitingToRespawn: false, spawnShield: false, spawnViewAt: null,
   };
 }
 
@@ -305,12 +310,8 @@ export function gangAnimFor(actor: InsectActor, viewCtx: GangViewContext): strin
 export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0, wingHover = false, victorious = false): void {
   const deathProgress = actor.deadAt === null ? 0 : Phaser.Math.Clamp((time - actor.deadAt) / 520, 0, 1);
   if (deathProgress >= 1) {
-    if (actor.gangSprite && time - (actor.deadAt ?? time) < 700) {
-      actor.insect.setAlpha(0);
-      actor.marker.setVisible(false);
-      return;
-    }
-    actor.insect.destroy();
+    if (!actor.respawnable && !(actor.gangSprite && time - (actor.deadAt ?? time) < 700)) actor.insect.destroy();
+    else actor.insect.setAlpha(0);
     actor.marker.setVisible(false);
     return;
   }
@@ -362,8 +363,11 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   }
   const rotation = Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2;
   const tumble = actor.deadAt === null ? 0 : (Number(actor.id) % 2 ? -1 : 1) * deathProgress * Math.PI * 2;
+  const spawnProgress = actor.spawnViewAt === null ? 1 : Phaser.Math.Clamp((time - actor.spawnViewAt) / 350, 0, 1);
   actor.insect.setPosition(actor.position.x + actor.localUp.x * 25, actor.position.y + actor.localUp.y * 25)
-    .setRotation(rotation + tumble).setAlpha(actor.deadAt === null ? 1 : 1 - deathProgress);
+    .setRotation(rotation + tumble).setScale(actor.spawnViewAt === null ? 1 : 0.72 + spawnProgress * 0.28)
+    .setAlpha(actor.deadAt === null ? spawnProgress : 1 - deathProgress);
+  if (spawnProgress >= 1) actor.spawnViewAt = null;
   if (actor.deadAt !== null) {
     actor.marker.setVisible(false);
     return;

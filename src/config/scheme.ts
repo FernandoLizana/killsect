@@ -139,11 +139,11 @@ export function applySchemePreset(id: Exclude<SchemePresetId, 'custom'>): Scheme
   return sanitizeScheme(PRESETS[id]);
 }
 
-export function applySchemeToMatch<T extends { hp: number; turnTimeSec: number; winsRequired: number; matchTimeSec: number; wind?: 'off' | 'soft' | 'strong'; teams: { insects: number }[] }>(match: T, scheme: SchemeDef): T {
+export function applySchemeToMatch<T extends { mode?: string; hp: number; turnTimeSec: number; winsRequired: number; matchTimeSec: number; wind?: 'off' | 'soft' | 'strong'; teams: { insects: number }[] }>(match: T, scheme: SchemeDef): T {
   match.hp = scheme.startingHp;
   match.turnTimeSec = scheme.turnTimeSec;
   match.winsRequired = scheme.winsRequired;
-  match.matchTimeSec = scheme.roundTimeSec;
+  match.matchTimeSec = match.mode === 'deathmatch' && scheme.roundTimeSec < 150 ? 150 : scheme.roundTimeSec;
   match.wind = scheme.wind;
   match.teams.forEach((team) => { team.insects = scheme.insectsPerTeam; });
   return match;
