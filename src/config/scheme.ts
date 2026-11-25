@@ -19,6 +19,7 @@ export interface SchemeDef {
   retreatTimeSec: 0 | 2 | 3 | 5;
   roundTimeSec: 90 | 150 | 300 | 0;
   suddenDeath: SuddenDeathMode;
+  levelMotion: 'on' | 'off';
   wind: 'off' | 'soft' | 'strong' | 'gale';
   damagePct: 50 | 75 | 100 | 150 | 200;
   fallDamage: boolean;
@@ -59,7 +60,7 @@ const weaponDefaults: Record<SchemeWeaponId, SchemeWeapon> = {
 
 export const DEFAULT_SCHEME: SchemeDef = {
   id: 'classic', startingHp: 100, insectsPerTeam: 2, winsRequired: 2, turnTimeSec: 45,
-  retreatTimeSec: 3, roundTimeSec: 150, suddenDeath: 'atmosphere', wind: 'soft', damagePct: 100, fallDamage: true,
+  retreatTimeSec: 3, roundTimeSec: 150, suddenDeath: 'atmosphere', levelMotion: 'on', wind: 'soft', damagePct: 100, fallDamage: true,
   insectOrder: 'rotation', placement: 'fair-random', crates: 'normal', crateWeights: { weapon: 60, utility: 25, health: 15 },
   crateHealth: 25, antlionPits: 3, dummyPits: false, pitDelay: 1, mushrooms: 2,
   ammoBetweenRounds: 'reset', startingAmmo: 'scheme', fuseChoice: 'free', onlineMode: 'classic', killTarget: 10, superWeapons: 'crates-only', arsenalPreset: 'classic',
@@ -139,6 +140,7 @@ export function sanitizeScheme(value: unknown): SchemeDef {
     retreatTimeSec: choice(data.retreatTimeSec, [0, 2, 3, 5] as const, DEFAULT_SCHEME.retreatTimeSec),
     roundTimeSec: choice(data.roundTimeSec, [90, 150, 300, 0] as const, DEFAULT_SCHEME.roundTimeSec),
     suddenDeath: choice(data.suddenDeath, ['atmosphere', 'oneHp', 'plague', 'off'] as const, DEFAULT_SCHEME.suddenDeath),
+    levelMotion: choice(data.levelMotion, ['on', 'off'] as const, DEFAULT_SCHEME.levelMotion),
     wind: choice(data.wind, ['off', 'soft', 'strong', 'gale'] as const, DEFAULT_SCHEME.wind),
     damagePct: choice(data.damagePct, [50, 75, 100, 150, 200] as const, DEFAULT_SCHEME.damagePct),
     fallDamage: typeof data.fallDamage === 'boolean' ? data.fallDamage : DEFAULT_SCHEME.fallDamage,

@@ -6,6 +6,8 @@ export const FEATURED_LEVEL_IDS = [
   'pebble-duel', 'twin-moons', 'binary-orbit', 'archipelago',
   'hollow-world', 'gas-giant-edge', 'asteroid-belt', 'gravity-well',
   'grand-moss', 'long-island', 'peanut', 'clover', 'crescent', 'egg-pair',
+  'prado-plano', 'islas-flotantes', 'cavernas',
+  'marea-creciente', 'lunas-errantes', 'nucleo-acido',
 ] as const;
 
 const legacyLevel = (id: typeof LEGACY_LEVEL_IDS[number]): LevelDef => ({
@@ -116,6 +118,71 @@ export const levelDefs: readonly LevelDef[] = [
       { offset: { x: 620, y: 0 }, preset: 'small', seedOffset: 1301, shape: { kind: 'ellipse', aspect: 1.5, rotation: -40 * Math.PI / 180 } },
     ],
     spawnRules: { minSeparation: 240, spreadTeams: true }, cameraFrame: { padding: 240 }, worldHalf: 2600, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'prado-plano', nameKey: 'levelFlatMeadow', descriptionKey: 'levelFlatMeadowDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3600, height: 1600 }, waterLevel: 1480,
+    terrain: [{ kind: 'ground', from: 0, to: 3600, base: 910, hills: 110, roughness: 8 }],
+    spawnRules: { minSeparation: 150, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'islas-flotantes', nameKey: 'levelFloatingIsles', descriptionKey: 'levelFloatingIslesDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 4000, height: 1800 }, waterLevel: 1630,
+    terrain: [
+      { kind: 'island', x: 420, y: 920, width: 660, thickness: 250 },
+      { kind: 'island', x: 1190, y: 660, width: 650, thickness: 210 },
+      { kind: 'island', x: 2030, y: 1040, width: 860, thickness: 300 },
+      { kind: 'island', x: 2850, y: 730, width: 650, thickness: 230 },
+      { kind: 'island', x: 3620, y: 940, width: 650, thickness: 240 },
+    ],
+    spawnRules: { minSeparation: 120, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-pebble',
+  },
+  {
+    id: 'cavernas', nameKey: 'levelCaverns', descriptionKey: 'levelCavernsDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3200, height: 1800 }, waterLevel: 1650,
+    terrain: [
+      { kind: 'ground', from: 0, to: 3200, base: 670, hills: 65, roughness: 7 },
+      { kind: 'island', x: 1600, y: 400, width: 1100, thickness: 150 },
+      { kind: 'cave', x: 430, y: 1140, rx: 260, ry: 210 },
+      { kind: 'cave', x: 1130, y: 1290, rx: 300, ry: 240 },
+      { kind: 'cave', x: 1980, y: 1130, rx: 330, ry: 220 },
+      { kind: 'cave', x: 2750, y: 1320, rx: 280, ry: 220 },
+    ],
+    spawnRules: { minSeparation: 150, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-frost-rock',
+  },
+  {
+    id: 'marea-creciente', nameKey: 'levelRisingTide', descriptionKey: 'levelRisingTideDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3600, height: 1600 }, waterLevel: 1450,
+    terrain: [
+      { kind: 'ground', from: 0, to: 700, base: 1040, hills: 15, roughness: 3 },
+      { kind: 'ground', from: 700, to: 1400, base: 910, hills: 15, roughness: 3 },
+      { kind: 'ground', from: 1400, to: 2200, base: 770, hills: 15, roughness: 3 },
+      { kind: 'ground', from: 2200, to: 2900, base: 910, hills: 15, roughness: 3 },
+      { kind: 'ground', from: 2900, to: 3600, base: 1040, hills: 15, roughness: 3 },
+      { kind: 'island', x: 900, y: 620, width: 380, thickness: 100 },
+      { kind: 'island', x: 2700, y: 620, width: 380, thickness: 100 },
+    ],
+    motion: [{ kind: 'rising-liquid', liquid: 'water', startTurn: 4, every: 2, step: 80, max: 900 }],
+    spawnRules: { minSeparation: 150, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-pebble',
+  },
+  {
+    id: 'lunas-errantes', nameKey: 'levelWanderingMoons', descriptionKey: 'levelWanderingMoonsDesc',
+    planets: [
+      { offset: { x: 0, y: 0 }, preset: 'medium', seedOffset: 0 },
+      { offset: { x: -850, y: -160 }, preset: 'small', seedOffset: 1901, radiusScale: 0.65 },
+      { offset: { x: 850, y: 160 }, preset: 'small', seedOffset: 2003, radiusScale: 0.65 },
+    ],
+    motion: [
+      { kind: 'drift', planetIndex: 1, startTurn: 2, every: 2, path: [{ x: 0, y: -90 }, { x: 100, y: -90 }, { x: 100, y: 0 }, { x: 0, y: 0 }] },
+      { kind: 'drift', planetIndex: 2, startTurn: 2, every: 2, path: [{ x: 0, y: 90 }, { x: -100, y: 90 }, { x: -100, y: 0 }, { x: 0, y: 0 }] },
+    ],
+    spawnRules: { minSeparation: 200, spreadTeams: true }, cameraFrame: { padding: 280 }, worldHalf: 2400, backgroundArtKey: 'bg-frost-rock',
+  },
+  {
+    id: 'nucleo-acido', nameKey: 'levelAcidCore', descriptionKey: 'levelAcidCoreDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.6, cavePocket: 0.2, shape: { kind: 'lobed', lobes: 3, depth: 0.24 } }],
+    motion: [{ kind: 'rising-liquid', liquid: 'acid', startTurn: 3, every: 3, step: 110, max: 1500 }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2500, backgroundArtKey: 'bg-dust-giant',
   },
 ];
 

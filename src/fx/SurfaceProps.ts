@@ -3,7 +3,6 @@ import { surfaceRadius } from '../planet';
 import type { TerrainBitmap } from '../terrain/TerrainBitmap';
 import type { Vec2 } from '../weapons/types';
 import type { LightRig } from './LightRig';
-import { sceneForPreset } from './hd2d2Scenes';
 
 type PropFrame = { pivot?: { x: number; y: number } };
 type PropsData = { frames?: Record<string, PropFrame> };
@@ -50,19 +49,21 @@ export class SurfaceProps {
     planets: readonly TerrainBitmap[],
     private readonly lightRig: LightRig,
     protectedPositions: readonly ProtectedPosition[] = [],
+    waterLevel?: number,
   ) {
-    planets.forEach((planet, planetIndex) => this.createPlanetProps(planet, planetIndex, protectedPositions));
+    planets.forEach((planet, planetIndex) => this.createPlanetProps(planet, planetIndex, protectedPositions, waterLevel));
   }
 
-  private createPlanetProps(planet: TerrainBitmap, planetIndex: number, protectedPositions: readonly ProtectedPosition[]): void {
-    const sceneId = sceneForPreset(planet.preset);
+  private createPlanetProps(planet: TerrainBitmap, planetIndex: number, protectedPositions: readonly ProtectedPosition[], waterLevel?: number): void {
+    const sceneId = planet.artScene;
     const key = `hd2d2-${sceneId}-props`;
     const data = this.scene.registry.get(`hd2d2-${sceneId}-props-data`) as PropsData | undefined;
     if (!this.scene.textures.exists(key) || !data?.frames) return;
     const frames = Object.keys(data.frames);
     if (frames.length === 0) return;
     const random = randomForSeed(planet.seed);
-    const surfaceSamples = planet.shape.kind === 'round' ? null : planet.surfaceSamples(360, planet.seed);
+    const surfaceSamples = planet.isFlat ? planet.surfaceSamples(360, planet.seed, waterLevel)
+      : planet.shape.kind === 'round' ? null : planet.surfaceSamples(360, planet.seed);
     const targetCount = 6 + Math.floor(random() * 7);
     const emissiveKey = `hd2d2-${sceneId}-props-emissive`;
     const canGlow = this.scene.textures.exists(emissiveKey);
@@ -73,15 +74,19 @@ export class SurfaceProps {
       let angle = random() * TAU;
       attempts++;
       const sample = surfaceSamples?.[Math.floor(angle / TAU * surfaceSamples.length)];
+      if (planet.isFlat && !sample) continue;
       if (sample) {
         const corePoint = planet.closestCorePoint(sample.point);
         angle = Math.atan2(sample.point.y - corePoint.y, sample.point.x - corePoint.x);
       }
-      if (this.isReservedAngle(planet, angle, protectedPositions)) continue;
+      if (!planet.isFlat && this.isReservedAngle(planet, angle, protectedPositions)) continue;
+      if (planet.isFlat && sample && protectedPositions.some((position) => Math.hypot(position.x - sample.point.x, position.y - sample.point.y) < 70)) continue;
       const frameName = frames[Math.floor(random() * frames.length)]!;
       const floating = frameName.startsWith('floating_') || frameName.includes('leaf') || frameName.includes('drop');
       let ground: Vec2;
-      if (planet.shape.kind === 'round') {
+      if (planet.isFlat) {
+        ground = sample?.point ?? planet.center;
+      } else if (planet.shape.kind === 'round') {
         const radius = surfaceRadius(angle, planet.seed, planet.preset, planet.radiusScale);
         const groundRadius = Math.max(planet.coreRadius + 2, radius - 4);
         ground = { x: planet.center.x + Math.cos(angle) * groundRadius, y: planet.center.y + Math.sin(angle) * groundRadius };
@@ -137,6 +142,14 @@ export class SurfaceProps {
     for (const prop of this.props) {
       for (const position of positions) {
         if (position.planetIndex !== undefined && position.planetIndex !== prop.planetIndex) continue;
+        if (prop.planet.isFlat) {
+          if (Math.hypot(position.x - prop.ground.x, position.y - prop.ground.y) >= 70) continue;
+          prop.hidden = true;
+          prop.image.setVisible(false);
+          prop.emissive?.setVisible(false);
+          if (prop.glow) { prop.glow.pos.x = -10000; prop.glow.pos.y = -10000; }
+          break;
+        }
         const corePoint = prop.planet.shape.kind === 'round' ? prop.planet.center : prop.planet.closestCorePoint(position);
         const dx = position.x - corePoint.x;
         const dy = position.y - corePoint.y;
@@ -149,6 +162,16 @@ export class SurfaceProps {
         if (prop.glow) { prop.glow.pos.x = -10000; prop.glow.pos.y = -10000; }
         break;
       }
+    }
+  }
+
+  translatePlanet(planetIndex: number, dx: number, dy: number): void {
+    for (const prop of this.props) {
+      if (prop.planetIndex !== planetIndex) continue;
+      prop.ground.x += dx; prop.ground.y += dy;
+      prop.image.x += dx; prop.image.y += dy;
+      if (prop.emissive) { prop.emissive.x += dx; prop.emissive.y += dy; }
+      if (prop.glow && !prop.hidden) { prop.glow.pos.x += dx; prop.glow.pos.y += dy; }
     }
   }
 

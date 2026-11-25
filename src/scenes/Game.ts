@@ -5,9 +5,10 @@ import { artKey, type ArtKey } from '../assets/art';
 import { t } from '../i18n';
 import { baseRadius, surfaceRadius } from '../planet';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
-import { TerrainWorld, type TerrainCarve } from '../terrain/TerrainWorld';
+import { TerrainWorld, type FlatWorldState, type TerrainCarve } from '../terrain/TerrainWorld';
 import { getLevelDef, playlistLevelId } from '../levels/registry';
 import type { LevelDef } from '../levels/LevelDef';
+import { dueMotions, type LevelMotionState } from '../levels/motion';
 import { ProjectileSystem, type ProjectileSnapshot } from '../weapons/projectile-system';
 import { WeaponRegistry } from '../weapons/registry';
 import type { Vec2, WeaponDef } from '../weapons/types';
@@ -74,7 +75,7 @@ type OnlineSnapshot = {
   actorKills?: Record<string, number>;
   statusSources?: Record<string, number>;
   statusActorSources?: Record<string, string>;
-  suddenDeathStarted: boolean; worldHalf: number;
+  suddenDeathStarted: boolean; worldHalf: number; flatWaterLevel?: number; levelMotion?: LevelMotionState;
 };
 type PendingSnapshot = { seq: number; hash: string; state: OnlineSnapshot };
 type TeamMatchStats = { kills: number; damageDealt: number };
@@ -82,6 +83,8 @@ type TeamMatchStats = { kills: number; damageDealt: number };
 export class Game extends Phaser.Scene {
   private match!: MatchConfig;
   private level!: LevelDef;
+  private levelMotion: LevelMotionState = { turn: -1, steps: [], offsets: [], acidRadius: 0 };
+  private motionWarning!: Phaser.GameObjects.Text;
   private respawnSamples: { point: Vec2; up: Vec2; planetIndex: number }[] = [];
   private schemeSurfaceSamples: { point: Vec2; up: Vec2 }[][] = [];
   private roundSeedBase = 0;
@@ -175,6 +178,10 @@ export class Game extends Phaser.Scene {
   private worldHalf = WORLD_HALF;
   private handoffBanner!: Phaser.GameObjects.Text;
   private atmosphereGraphics!: Phaser.GameObjects.Graphics;
+  private waterGraphics: Phaser.GameObjects.Graphics | null = null;
+  private waterCameraX = Number.NaN;
+  private waterCameraY = Number.NaN;
+  private waterCameraZoom = Number.NaN;
   private roundMs = 0;
   private worldLayer!: Phaser.GameObjects.Layer;
   private uiLayer!: Phaser.GameObjects.Layer;
@@ -274,8 +281,10 @@ export class Game extends Phaser.Scene {
     this.jumpHeld = false;
     this.menuInputLatch = false;
     this.charging = false; this.fireHeld = true; this.cancelCharge = false;
-    this.chargeMs = 0; this.starLayers = [];
+    this.chargeMs = 0; this.starLayers = []; this.waterGraphics = null;
+    this.waterCameraX = Number.NaN; this.waterCameraY = Number.NaN; this.waterCameraZoom = Number.NaN;
     this.actors = []; this.respawnSamples = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
+    this.levelMotion = { turn: -1, steps: (this.level.motion ?? []).map(() => 0), offsets: this.level.planets.map(() => ({ x: 0, y: 0 })), acidRadius: 0 };
     this.pendingDamageNumbers = []; this.pendingDeaths = []; this.pendingFlashes = [];
     this.frameAccumulator = 0; this.tick = 0; this.simTicks = 0; this.actions = data.actions ?? [];
     this.onlineLastSeq = this.actions.length - 1; this.onlineReplayAction = null; this.pendingOnlineActions = data.pendingOnlineActions ?? [];
@@ -329,12 +338,14 @@ export class Game extends Phaser.Scene {
       this.legacyBackdropObjects.push(background);
     }
     const random = new Phaser.Math.RandomDataGenerator(['stars']);
+    const starHalfX = this.level.gravity?.kind === 'flat' ? (this.level.bounds?.width ?? WORLD_HALF * 2) / 2 : this.level.worldHalf ?? WORLD_HALF;
+    const starHalfY = this.level.gravity?.kind === 'flat' ? (this.level.bounds?.height ?? WORLD_HALF * 2) / 2 : this.level.worldHalf ?? WORLD_HALF;
     for (const layer of [{ factor: 0.12, count: 100 }, { factor: 0.36, count: 72 }, { factor: 0.72, count: 48 }]) {
       const graphics = this.add.graphics().setScrollFactor(layer.factor);
       this.worldLayer.add(graphics);
       const stars = Array.from({ length: layer.count }, () => ({
-        x: random.between(CENTER.x - (this.level.worldHalf ?? WORLD_HALF), CENTER.x + (this.level.worldHalf ?? WORLD_HALF)),
-        y: random.between(CENTER.y - (this.level.worldHalf ?? WORLD_HALF), CENTER.y + (this.level.worldHalf ?? WORLD_HALF)),
+        x: random.between(CENTER.x - starHalfX, CENTER.x + starHalfX),
+        y: random.between(CENTER.y - starHalfY, CENTER.y + starHalfY),
         radius: random.realInRange(0.8, 2.2),
         alpha: random.realInRange(0.25, 0.75),
         twinkle: random.between(0, 4) === 0,
@@ -348,15 +359,27 @@ export class Game extends Phaser.Scene {
       center: { x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y }, radius: hazard.radius,
       gravityStrength: hazard.gravityStrength, softening: hazard.softening,
     }] : []);
-    this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
-      { x: CENTER.x + definition.offset.x, y: CENTER.y + definition.offset.y }, this.roundSeed + definition.seedOffset, definition.preset, 1, 1,
-      { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape })), gravityWells);
-    if (this.match.mode === 'deathmatch') this.respawnSamples = this.terrain.planets.flatMap((planet, planetIndex) => planet.surfaceSamples(360, this.roundSeed)
-      .map((sample) => ({ point: sample.point, up: sample.up, planetIndex })));
+    if (this.level.gravity?.kind === 'flat') {
+      const bounds = this.level.bounds ?? { width: 1600, height: 900 };
+      const flatBounds = { left: CENTER.x - bounds.width / 2, top: CENTER.y - bounds.height / 2, ...bounds };
+      const waterLevel = flatBounds.top + (this.level.waterLevel ?? bounds.height);
+      const flatWorld: FlatWorldState = { bounds: flatBounds, waterLevel, gravityStrength: this.level.gravity.strength };
+      const terrain = new TerrainBitmap(this, CENTER, this.roundSeed, this.match.planetPreset, 1, 1,
+        { gravityStrength: this.level.gravity.strength, flat: { bounds, pieces: this.level.terrain ?? [] }, artScene: sceneForLevel(this.level) });
+      this.terrain = new TerrainWorld([terrain], gravityWells, flatWorld);
+    } else {
+      this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
+        { x: CENTER.x + definition.offset.x, y: CENTER.y + definition.offset.y }, this.roundSeed + definition.seedOffset, definition.preset, 1, 1,
+        { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape })), gravityWells);
+    }
+    if (this.match.mode === 'deathmatch') this.respawnSamples = this.level.gravity?.kind === 'flat'
+      ? this.terrain.surfaceSamples(360, this.roundSeed).map(({ point, up, planetIndex }) => ({ point, up, planetIndex }))
+      : this.terrain.planets.flatMap((planet, planetIndex) => planet.surfaceSamples(360, this.roundSeed)
+        .map((sample) => ({ point: sample.point, up: sample.up, planetIndex })));
     this.terrain.planets.forEach((planet) => {
       const atmosphere = this.add.graphics();
       const atmosphereColor = planet.preset === 'medium' ? 0x82e0a1 : planet.preset === 'large' ? 0xe7ad65 : 0xb9a99a;
-      if (planet.shape.kind === 'round') {
+      if (!planet.isFlat && planet.shape.kind === 'round') {
         atmosphere.lineStyle(36, atmosphereColor, 0.045).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 24);
         atmosphere.lineStyle(20, atmosphereColor, 0.08).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 12);
         atmosphere.lineStyle(8, atmosphereColor, 0.14).strokeCircle(planet.center.x, planet.center.y, planet.gravityRadius + 4);
@@ -364,6 +387,7 @@ export class Game extends Phaser.Scene {
       this.worldLayer.add(atmosphere);
       this.worldLayer.add(planet.image);
     });
+    if (this.level.gravity?.kind === 'flat') this.drawFlatWater();
     this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER);
     this.events.once('shutdown', () => this.lightRig.destroy());
     this.terrain.planets.forEach((planet) => this.lightRig.apply(planet.image));
@@ -373,7 +397,7 @@ export class Game extends Phaser.Scene {
     for (const hazard of this.level.hazards ?? []) {
       if (hazard.type === 'gravity-well') propHazards.push({ x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y });
     }
-    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards);
+    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards, this.terrain.waterLevel);
     const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
@@ -388,7 +412,9 @@ export class Game extends Phaser.Scene {
     }
     const spawnRandom = matchRandom(this.roundSeed, 0, 29);
     const spreadTeams = this.level.spawnRules.spreadTeams || (this.match.teams.length > 2 && this.terrain.planets.length === 1);
-    const spawnSamples = this.terrain.planets.map((planet) => planet.shape.kind === 'round' && this.level.worldHalf === undefined && this.match.teams.length === 2 ? [] : planet.surfaceSamples(360, this.roundSeed));
+    const spawnSamples = this.terrain.planets.map((planet) => this.level.gravity?.kind === 'flat'
+      ? planet.surfaceSamples(360, this.roundSeed, this.terrain.waterLevel)
+      : planet.shape.kind === 'round' && this.level.worldHalf === undefined && this.match.teams.length === 2 ? [] : planet.surfaceSamples(360, this.roundSeed));
     const teamSpawnCounts = this.match.teams.map(() => 0);
     spawnTeams.forEach((teamIndex, index) => {
       const team = this.match.teams[teamIndex];
@@ -404,7 +430,16 @@ export class Game extends Phaser.Scene {
         for (let attempt = 0; attempt < 48 && !spawn; attempt++) {
           let surface: Phaser.Math.Vector2 | null;
           let localUp: Phaser.Math.Vector2;
-          if (planet.shape.kind === 'round' && this.level.worldHalf === undefined && this.match.teams.length === 2) {
+          if (this.level.gravity?.kind === 'flat') {
+            const samples = spawnSamples[planetIndex] ?? [];
+            const random = spawnRandom();
+            const teamFraction = (teamIndex + (teamSlot + 0.5) / team.insects) / this.match.teams.length;
+            const fraction = spreadTeams && attempt < 24 ? (teamFraction + (random - 0.5) * 0.08 / this.match.teams.length + 1) % 1 : random;
+            const sample = samples[Math.floor(fraction * samples.length)];
+            if (!sample) continue;
+            surface = new Phaser.Math.Vector2(sample.point.x, sample.point.y);
+            localUp = new Phaser.Math.Vector2(sample.up.x, sample.up.y);
+          } else if (planet.shape.kind === 'round' && this.level.worldHalf === undefined && this.match.teams.length === 2) {
             const angle = spawnRandom() * Math.PI * 2;
             const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
             const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 48));
@@ -436,7 +471,8 @@ export class Game extends Phaser.Scene {
       }
       const planet = planets[preferredPlanet] ?? planets[0];
       const fallbackUp = new Phaser.Math.Vector2(0, -1);
-      const position = spawn?.position ?? new Phaser.Math.Vector2(planet?.center.x ?? CENTER.x, (planet?.center.y ?? CENTER.y) - (planet?.gravityRadius ?? baseRadius[this.match.planetPreset]) - 30);
+      const fallbackSample = this.level.gravity?.kind === 'flat' ? spawnSamples[0]?.[index % Math.max(1, spawnSamples[0]?.length ?? 0)] : undefined;
+      const position = spawn?.position ?? (fallbackSample ? new Phaser.Math.Vector2(fallbackSample.point.x, fallbackSample.point.y - 2) : new Phaser.Math.Vector2(planet?.center.x ?? CENTER.x, (planet?.center.y ?? CENTER.y) - (planet?.gravityRadius ?? baseRadius[this.match.planetPreset]) - 30));
       const localUp = spawn?.localUp ?? fallbackUp;
       const actor = createInsect(this, {
         id: String(index), team: teamIndex, hp: this.match.hp, species: team.species, color: team.color,
@@ -492,6 +528,8 @@ export class Game extends Phaser.Scene {
     this.events.once('shutdown', () => this.input.off('pointerdown', touchPointer));
     this.wingLabel = this.add.text(1630, 120, '', textStyle(24));
     this.uiLayer.add(this.wingLabel);
+    this.motionWarning = this.add.text(WIDTH / 2, 195, '', textStyle(22)).setOrigin(0.5).setVisible(false);
+    this.uiLayer.add(this.motionWarning);
     this.startAction();
     this.hazardGraphics = this.add.graphics();
     this.worldLayer.add(this.hazardGraphics);
@@ -505,7 +543,10 @@ export class Game extends Phaser.Scene {
       solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
       actorHitTest: (pos, radius) => this.actorHitTest(pos, radius),
       hazardAt: (pos, radius) => this.gravityWellNormalAt(pos, radius),
-    }, (pos) => Math.abs(pos.x - CENTER.x) <= this.worldHalf && Math.abs(pos.y - CENTER.y) <= this.worldHalf,
+    }, (pos) => this.terrain.isFlat && this.terrain.flatWorld
+      ? pos.x >= this.terrain.flatWorld.bounds.left - 400 && pos.x <= this.terrain.flatWorld.bounds.left + this.terrain.flatWorld.bounds.width + 400 &&
+        pos.y <= this.terrain.flatWorld.waterLevel
+      : Math.abs(pos.x - CENTER.x) <= this.worldHalf && Math.abs(pos.y - CENTER.y) <= this.worldHalf,
     (pos, radius) => {
       this.cameraRig.impact(pos, radius, this.time.now, this.actors[this.turns.active]?.position ?? pos);
       this.particles.impact(pos, radius);
@@ -523,10 +564,16 @@ export class Game extends Phaser.Scene {
     const cameraMarginY = HEIGHT / this.cameraRig.fitZoom / 2;
     if (background) {
       const source = this.textures.get(background.texture.key).getSourceImage();
-      const scale = Math.max(2 * (this.worldHalf + cameraMarginX) / source.width, 2 * (this.worldHalf + cameraMarginY) / source.height);
+      const scale = this.terrain.isFlat && this.terrain.flatWorld
+        ? Math.max((this.terrain.flatWorld.bounds.width + 2 * cameraMarginX) / source.width, (this.terrain.flatWorld.bounds.height + 2 * cameraMarginY) / source.height)
+        : Math.max(2 * (this.worldHalf + cameraMarginX) / source.width, 2 * (this.worldHalf + cameraMarginY) / source.height);
       background.setDisplaySize(source.width * scale, source.height * scale);
     }
-    this.cameras.main.setBounds(CENTER.x - this.worldHalf - cameraMarginX, CENTER.y - this.worldHalf - cameraMarginY,
+    if (this.terrain.isFlat && this.terrain.flatWorld) {
+      const bounds = this.terrain.flatWorld.bounds;
+      this.cameras.main.setBounds(bounds.left - cameraMarginX, bounds.top - cameraMarginY,
+        bounds.width + cameraMarginX * 2, bounds.height + cameraMarginY * 2).ignore(this.uiLayer);
+    } else this.cameras.main.setBounds(CENTER.x - this.worldHalf - cameraMarginX, CENTER.y - this.worldHalf - cameraMarginY,
       (this.worldHalf + cameraMarginX) * 2, (this.worldHalf + cameraMarginY) * 2).ignore(this.uiLayer);
     const backdropLayer = this.add.layer();
     const foregroundLayer = this.add.layer();
@@ -615,7 +662,9 @@ export class Game extends Phaser.Scene {
     const available = (pos: Vec2, gap: number): boolean =>
       this.actors.every((actor) => Math.hypot(actor.position.x - pos.x, actor.position.y - pos.y) >= gap) &&
       this.objects.bodies.every((body) => Math.hypot(body.pos.x - pos.x, body.pos.y - pos.y) >= gap);
-    this.schemeSurfaceSamples = this.terrain.planets.map((planet) => planet.shape.kind === 'round' ? [] : planet.surfaceSamples(360, roundSeed));
+    this.schemeSurfaceSamples = this.terrain.planets.map((planet) => this.level.gravity?.kind === 'flat'
+      ? planet.surfaceSamples(360, roundSeed, this.terrain.waterLevel)
+      : planet.shape.kind === 'round' ? [] : planet.surfaceSamples(360, roundSeed));
     const surfaceSamples = this.schemeSurfaceSamples;
     const surfacePoint = (gap: number): Vec2 | null => {
       for (let attempt = 0; attempt < 32; attempt++) {
@@ -623,7 +672,13 @@ export class Game extends Phaser.Scene {
         if (!planet) continue;
         let surface: Phaser.Math.Vector2 | null;
         let normal: Phaser.Math.Vector2;
-        if (planet.shape.kind === 'round') {
+        if (this.level.gravity?.kind === 'flat') {
+          const samples = surfaceSamples[this.terrain.planets.indexOf(planet)] ?? [];
+          const sample = samples[Math.floor(random() * samples.length)];
+          if (!sample) continue;
+          surface = new Phaser.Math.Vector2(sample.point.x, sample.point.y);
+          normal = new Phaser.Math.Vector2(sample.up.x, sample.up.y);
+        } else if (planet.shape.kind === 'round') {
           const angle = random() * Math.PI * 2;
           const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
           const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 35));
@@ -696,7 +751,13 @@ export class Game extends Phaser.Scene {
       if (!planet) continue;
       let surface: Phaser.Math.Vector2 | null;
       let normal: Phaser.Math.Vector2;
-      if (planet.shape.kind === 'round') {
+      if (this.level.gravity?.kind === 'flat') {
+        const samples = this.schemeSurfaceSamples[planets.indexOf(planet)] ?? [];
+        const sample = samples[Math.floor(random() * samples.length)];
+        if (!sample) continue;
+        surface = new Phaser.Math.Vector2(sample.point.x, sample.point.y);
+        normal = new Phaser.Math.Vector2(sample.up.x, sample.up.y);
+      } else if (planet.shape.kind === 'round') {
         const angle = random() * Math.PI * 2;
         const up = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
         const start = new Phaser.Math.Vector2(planet.center.x, planet.center.y).add(up.clone().scale(planet.gravityRadius + 35));
@@ -752,11 +813,24 @@ export class Game extends Phaser.Scene {
   }
 
   private outsidePlayableWorld(pos: Vec2): boolean {
+    if (this.terrain.isFlat && this.terrain.flatWorld) {
+      const { left, width } = this.terrain.flatWorld.bounds;
+      return Boolean(this.gravityWellNormalAt(pos, 0)) || this.outsideBoundaryRing(pos) || pos.x < left - 400 || pos.x > left + width + 400;
+    }
     return Boolean(this.gravityWellNormalAt(pos, 0)) || this.outsideBoundaryRing(pos) ||
       Math.abs(pos.x - CENTER.x) > this.worldHalf || Math.abs(pos.y - CENTER.y) > this.worldHalf;
   }
 
   private getCameraFrame(): CameraFrame {
+    if (this.level.gravity?.kind === 'flat' && this.terrain.flatWorld) {
+      const bounds = this.terrain.flatWorld.bounds;
+      return {
+        center: { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 },
+        bounds: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
+        padding: this.level.cameraFrame.padding,
+        initialFit: true,
+      };
+    }
     let left = Infinity; let right = -Infinity; let top = Infinity; let bottom = -Infinity;
     for (const planet of this.terrain.planets) {
       if (planet.shape.kind === 'round') {
@@ -805,6 +879,11 @@ export class Game extends Phaser.Scene {
   }
 
   private shrinkAtmosphere(): void {
+    if (this.level.gravity?.kind === 'flat' && this.terrain.waterLevel !== undefined && this.terrain.flatWorld) {
+      this.terrain.waterLevel -= Math.max(24, Math.ceil(this.terrain.flatWorld.bounds.height * 0.035));
+      this.drawFlatWater();
+      return;
+    }
     const shrinkSpeed = Math.max(80, Math.ceil((this.level.worldHalf ?? WORLD_HALF) * 0.05));
     this.worldHalf = Math.max(Math.min(this.atmosphereFloor(), this.worldHalf), this.worldHalf - shrinkSpeed);
     this.drawStaticHazards();
@@ -1173,6 +1252,8 @@ export class Game extends Phaser.Scene {
       hitStop: this.hitStop, charging: this.charging, chargeMs: this.chargeMs, fireHeld: this.fireHeld, jumpHeld: this.jumpHeld, shotCount: this.shotCount,
       currentAction: this.action, matchStats: this.matchStats, damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources,
       suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf,
+      ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}),
+      ...(this.level.motion?.length ? { levelMotion: this.levelMotion } : {}),
     });
   }
 
@@ -1200,6 +1281,13 @@ export class Game extends Phaser.Scene {
 
   private applyOnlineSnapshot(snapshot: OnlineSnapshot): void {
     if (snapshot.seq !== this.onlineRecoverySeq || (snapshot.currentAction.seq !== snapshot.seq + 1 && !this.pendingOnlineTerminal)) return;
+    if (snapshot.levelMotion && this.level.motion?.length) {
+      snapshot.levelMotion.offsets.forEach((offset, index) => {
+        const previous = this.levelMotion.offsets[index] ?? { x: 0, y: 0 };
+        this.translateMoon(index, offset.x - previous.x, offset.y - previous.y, false);
+      });
+      this.levelMotion = structuredClone(snapshot.levelMotion);
+    }
     this.terrain.restoreCarves(snapshot.carves);
     for (const saved of snapshot.actors) {
       const actor = this.actors.find((item) => item.id === saved.id);
@@ -1223,6 +1311,10 @@ export class Game extends Phaser.Scene {
     this.flow.killRepeatAvailable = snapshot.flow.killRepeatAvailable; this.flow.killRepeatSpent = snapshot.flow.killRepeatSpent; this.flow.repeatShotActive = snapshot.flow.repeatShotActive;
     this.flow.restoreModeSnapshot(snapshot.flow.modeState);
     this.suddenDeathStarted = snapshot.suddenDeathStarted; this.worldHalf = snapshot.worldHalf;
+    if (this.terrain.isFlat && snapshot.flatWaterLevel !== undefined) {
+      this.terrain.waterLevel = snapshot.flatWaterLevel;
+      this.drawFlatWater();
+    }
     this.drawStaticHazards();
     this.inventory = structuredClone(snapshot.inventory); this.statuses = structuredClone(snapshot.statuses);
     if (snapshot.matchStats) this.matchStats = structuredClone(snapshot.matchStats);
@@ -1490,7 +1582,12 @@ export class Game extends Phaser.Scene {
           this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
           this.applyFallDamage(actor, landingSpeed);
         }
-        if (this.outsidePlayableWorld(actor.position)) this.kill(actor, true);
+        const flatAcid = this.level.motion?.some((motion) => motion.kind === 'rising-liquid' && motion.liquid === 'acid') ?? false;
+        if (this.terrain.isFlat && !flatAcid && this.terrain.waterLevel !== undefined && actor.position.y + actor.localUp.y * 20 > this.terrain.waterLevel) {
+          this.particles.splash(actor.position);
+          if (this.damageSources[actor.id] === this.action.team && this.damageSources[actor.id] !== actor.team && this.action.fire) this.flow.recordKill();
+          this.kill(actor);
+        } else if (this.outsidePlayableWorld(actor.position)) this.kill(actor, true);
       }
       this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind);
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
@@ -1499,16 +1596,18 @@ export class Game extends Phaser.Scene {
         const cocoon = body.kind === 'blast_cocoon';
         this.carveTerrain(body.pos, cocoon ? 60 : 40);
         this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500);
-      });
+      }, this.terrain.isFlat ? this.terrain.waterLevel : undefined);
       this.checkCratePickups();
     }
     for (let index = this.objects.bodies.length - 1; index >= 0; index--) {
       const body = this.objects.bodies[index];
-      if (!body.data.static && this.outsidePlayableWorld(body.pos)) this.objects.bodies.splice(index, 1);
+      const belowFlatWorld = this.terrain.flatWorld && body.pos.y > this.terrain.flatWorld.bounds.top + this.terrain.flatWorld.bounds.height + 100;
+      const submergedOther = this.terrain.waterLevel !== undefined && body.pos.y > this.terrain.waterLevel && body.kind !== 'crate' && body.kind !== 'mushroom';
+      if (submergedOther || (!body.data.static && (this.outsidePlayableWorld(body.pos) || belowFlatWorld))) this.objects.bodies.splice(index, 1);
     }
     for (let index = 0; index < this.simParticles.pool.length; index++) {
       const particle = this.simParticles.pool[index];
-      if (particle && this.outsidePlayableWorld(particle)) this.simParticles.pool[index] = null;
+      if (particle && (this.outsidePlayableWorld(particle) || (this.terrain.waterLevel !== undefined && particle.y > this.terrain.waterLevel))) this.simParticles.pool[index] = null;
     }
     const quantize = (value: number): number => Math.round(value * 256) / 256;
     for (const actor of this.actors) {
@@ -1548,6 +1647,7 @@ export class Game extends Phaser.Scene {
     this.weaponMenu?.close();
     this.tick = 0;
     this.shotCount = 0;
+    if (this.level.motion?.length && this.match.scheme.levelMotion === 'on') this.applyLevelMotion(this.levelMotion.turn + 1);
     const active = this.actors[this.turns.active];
     if (active) this.respawnQueuedTeam(active.team);
     if (active?.spawnShield) active.spawnShield = false;
@@ -1577,6 +1677,111 @@ export class Game extends Phaser.Scene {
       const previous = this.actions.at(-1);
       if (this.projectiles && previous) this.queueOnlineSnapshot(previous);
     }
+  }
+
+  private applyLevelMotion(turn: number): void {
+    const motions = this.level.motion ?? [];
+    if (turn <= this.levelMotion.turn) return;
+    this.levelMotion.turn = turn;
+    const due = dueMotions(motions, turn);
+    let changed = false;
+    for (const index of due) {
+      const motion = motions[index]!;
+      const step = (this.levelMotion.steps[index] ?? 0) + 1;
+      this.levelMotion.steps[index] = step;
+      if (motion.kind === 'rising-liquid') {
+        if (this.terrain.isFlat && this.terrain.waterLevel !== undefined && this.terrain.flatWorld) {
+          const initial = this.terrain.flatWorld.bounds.top + (this.level.waterLevel ?? this.terrain.flatWorld.bounds.height);
+          this.terrain.waterLevel = Math.max(initial - motion.max, this.terrain.waterLevel - motion.step);
+          this.drawFlatWater();
+          if (this.waterGraphics) this.fadeMotionView(this.waterGraphics);
+          changed = true;
+        } else if (motion.liquid === 'acid') {
+          this.levelMotion.acidRadius = Math.min(motion.max, this.levelMotion.acidRadius + motion.step);
+          this.drawStaticHazards();
+          changed = true;
+        }
+      } else if (motion.kind === 'drift' && motion.path.length) {
+        const target = motion.path[(step - 1) % motion.path.length]!;
+        const previous = this.levelMotion.offsets[motion.planetIndex] ?? { x: 0, y: 0 };
+        const offset = { x: Math.round(target.x), y: Math.round(target.y) };
+        this.translateMoon(motion.planetIndex, offset.x - previous.x, offset.y - previous.y, true);
+        this.levelMotion.offsets[motion.planetIndex] = offset;
+        changed = true;
+      }
+    }
+    if (this.levelMotion.acidRadius > 0) {
+      const center = this.terrain.planets[0]?.center;
+      if (center) {
+        for (const actor of this.actors) {
+          const x = actor.position.x + actor.localUp.x * 20; const y = actor.position.y + actor.localUp.y * 20;
+          if (actor.hp > 0 && Math.hypot(x - center.x, y - center.y) <= this.levelMotion.acidRadius) this.damage({ x, y }, 1, 10, 0, -1, actor);
+        }
+        for (let index = this.objects.bodies.length - 1; index >= 0; index--) {
+          const body = this.objects.bodies[index]!;
+          if (Math.hypot(body.pos.x - center.x, body.pos.y - center.y) <= this.levelMotion.acidRadius) this.objects.bodies.splice(index, 1);
+        }
+      }
+    }
+    if (this.terrain.isFlat && this.terrain.waterLevel !== undefined && motions.some((motion) => motion.kind === 'rising-liquid' && motion.liquid === 'acid')) {
+      for (const actor of this.actors) {
+        const x = actor.position.x + actor.localUp.x * 20; const y = actor.position.y + actor.localUp.y * 20;
+        if (actor.hp > 0 && y > this.terrain.waterLevel) this.damage({ x, y }, 1, 10, 0, -1, actor);
+      }
+    }
+    if (due.length) {
+      for (const actor of this.actors) {
+        if (actor.hp <= 0 || !this.terrain.isSolid(actor.position)) continue;
+        const up = this.terrain.outwardAt(actor.position);
+        for (let distance = 1; distance <= 2000; distance++) {
+          const point = { x: actor.position.x + up.x * distance, y: actor.position.y + up.y * distance };
+          if (!this.terrain.isSolid(point)) { actor.position.set(point.x, point.y); actor.grounded = false; break; }
+        }
+      }
+      for (const body of this.objects.bodies) {
+        if (!this.terrain.isSolid(body.pos)) continue;
+        const up = this.terrain.outwardAt(body.pos);
+        for (let distance = 1; distance <= 2000; distance++) {
+          const point = { x: body.pos.x + up.x * distance, y: body.pos.y + up.y * distance };
+          if (!this.terrain.isSolid(point)) { body.pos = point; body.data.static = false; break; }
+        }
+      }
+    }
+    const next = dueMotions(motions, turn + 1).map((index) => motions[index]!);
+    const labels = [...new Set(next.map((motion) => t(motion.kind === 'rising-liquid' ? 'motionWaterWarning' : motion.kind === 'bend' ? 'motionBendWarning' : 'motionDriftWarning')))];
+    this.motionWarning.setText(labels.length ? `${labels.join(' ')} 1 ${t('motionTurn')}` : '').setVisible(labels.length > 0);
+    if (changed) {
+      this.cameraRig?.shake(220, 0.006);
+      sfx.play('explosion', 20);
+    }
+  }
+
+  private fadeMotionView(target: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image): void {
+    this.tweens.killTweensOf(target);
+    target.setAlpha(state.settings.reducedMotion ? 0.65 : 0.25);
+    this.tweens.add({ targets: target, alpha: 1, duration: state.settings.reducedMotion ? 120 : 750 });
+  }
+
+  private translateMoon(index: number, dx: number, dy: number, carry: boolean): void {
+    const planet = this.terrain.planets[index];
+    if (!planet || (!dx && !dy)) return;
+    if (carry) {
+      for (const actor of this.actors) {
+        if (actor.hp > 0 && actor.grounded && this.terrain.planetIndexAt(actor.position, actor.planetIndex) === index) actor.position.add(new Phaser.Math.Vector2(dx, dy));
+      }
+      for (const body of this.objects.bodies) {
+        if (this.terrain.planetIndexAt(body.pos) !== index) continue;
+        const up = planet.outwardAt(body.pos);
+        const supported = body.data.static || ((body.kind === 'crate' || body.kind === 'mushroom') &&
+          Array.from({ length: 10 }, (_, distance) => distance * 2).some((distance) => planet.isSolidAt(body.pos.x - up.x * distance, body.pos.y - up.y * distance)));
+        if (supported) { body.pos.x += dx; body.pos.y += dy; }
+      }
+    }
+    planet.translate(dx, dy);
+    this.surfaceProps?.translatePlanet(index, dx, dy);
+    for (const sample of this.respawnSamples) if (sample.planetIndex === index) { sample.point.x += dx; sample.point.y += dy; }
+    for (const sample of this.schemeSurfaceSamples[index] ?? []) { sample.point.x += dx; sample.point.y += dy; }
+    if (carry) this.fadeMotionView(planet.image);
   }
 
   private availableWeapons(): WeaponDef[] {
@@ -1614,7 +1819,8 @@ export class Game extends Phaser.Scene {
     this.action.hash = stateHash({
       actors: this.actors.map(({ id, position, velocity, hp, planetIndex, waitingToRespawn, spawnShield }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, planetIndex, ...(this.match.mode === 'classic' ? {} : { waitingToRespawn, spawnShield }) })),
       carves: this.terrain.carves, activeInsectId: this.turns.active, startingTeam: (this.round - 1) % this.match.teams.length,
-    turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
+      ...(this.level.motion?.length ? { levelMotion: this.levelMotion } : {}),
+    turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}), killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
     });
     this.actions.push(this.action);
     if (this.online) {
@@ -1808,6 +2014,11 @@ export class Game extends Phaser.Scene {
   }
 
   private objectSurfaceUp(pos: Vec2): Vec2 {
+    if (this.terrain.isFlat) {
+      const normal = this.terrain.normalAt(pos, new Phaser.Math.Vector2());
+      const length = Math.hypot(normal.x, normal.y);
+      return length ? { x: normal.x / length, y: normal.y / length } : { x: 0, y: -1 };
+    }
     const planet = this.terrain.planets[this.terrain.nearestPlanetIndex(pos)];
     const radialX = (planet?.center.x ?? CENTER.x) - pos.x;
     const radialY = (planet?.center.y ?? CENTER.y) - pos.y;
@@ -1907,8 +2118,9 @@ export class Game extends Phaser.Scene {
     return Math.round(amount * this.match.scheme.damagePct / 100);
   }
 
-  private damage(pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1): void {
+  private damage(pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1, exactTarget?: Actor): void {
     for (const actor of this.actors) {
+      if (exactTarget && actor !== exactTarget) continue;
       if (actor.hp <= 0 || actor.spawnShield) continue;
       const localUp = actor.localUp;
       const insectCenter = new Phaser.Math.Vector2(actor.position.x + localUp.x * 20, actor.position.y + localUp.y * 20);
@@ -1921,6 +2133,11 @@ export class Game extends Phaser.Scene {
       sfx.play('hit');
       this.hitStop = 60;
       this.pendingFlashes.push(actor);
+      if (exactTarget) {
+        this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
+        if (actor.hp <= 0) this.kill(actor);
+        continue;
+      }
       const knockback = offset.normalize().add(localUp.clone().scale(0.8)).normalize();
       actor.position.add(localUp.clone().scale(2));
       actor.velocity.copy(knockback.scale(force * scale)); actor.grounded = false;
@@ -2028,7 +2245,8 @@ export class Game extends Phaser.Scene {
     const dueIds = this.flow.takeRespawns(team, this.actions.length);
     if (!dueIds.length) return;
     const planets = this.terrain.planets;
-    const samples = this.respawnSamples.filter((sample) => planets[sample.planetIndex]?.isSolid(sample.point));
+    const samples = this.respawnSamples.filter((sample) => planets[sample.planetIndex]?.isSolid(sample.point) &&
+      (this.terrain.waterLevel === undefined || sample.point.y <= this.terrain.waterLevel));
     const enemies = this.actors.filter((actor) => actor.team !== team && actor.hp > 0);
     const tieBreak = matchRandom(this.roundSeed, this.actions.length, 37);
     for (const actorId of dueIds) {
@@ -2119,6 +2337,10 @@ export class Game extends Phaser.Scene {
     const canBreathe = this.projectiles.bodies.length === 0 && !this.charging && this.walkDirection === 0 && this.touchWalk === 0
       && liveInput.walk === 0 && liveInput.aim === 0 && !liveInput.charge;
     const breathingOffset = this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now, delta, canBreathe);
+    if (this.terrain.isFlat && (this.waterCameraX !== this.cameras.main.scrollX || this.waterCameraY !== this.cameras.main.scrollY || this.waterCameraZoom !== this.cameras.main.zoom)) {
+      this.waterCameraX = this.cameras.main.scrollX; this.waterCameraY = this.cameras.main.scrollY; this.waterCameraZoom = this.cameras.main.zoom;
+      this.drawFlatWater(time);
+    }
     this.backgroundCamera.setScroll(breathingOffset.x * 0.3, breathingOffset.y * 0.3);
     if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind, this.flow.kills,
@@ -2294,8 +2516,35 @@ export class Game extends Phaser.Scene {
         g.lineStyle(2, 0xffb3bc, 0.44).strokeCircle(CENTER.x, CENTER.y, hazard.radius - 9);
       }
     }
+    const acidCenter = this.terrain.planets[0]?.center;
+    if (acidCenter && this.levelMotion.acidRadius > 0) {
+      g.fillStyle(0x9acf26, 0.25).fillCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
+      g.lineStyle(5, 0xcaff45, 0.9).strokeCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
+    }
     if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') {
       g.lineStyle(8, 0xff796a, 0.55).strokeRect(CENTER.x - this.worldHalf, CENTER.y - this.worldHalf, this.worldHalf * 2, this.worldHalf * 2);
+    }
+  }
+
+  private drawFlatWater(time = 0): void {
+    const flat = this.terrain.flatWorld;
+    if (!flat) return;
+    if (!this.waterGraphics) {
+      this.waterGraphics = this.add.graphics();
+      this.worldLayer.add(this.waterGraphics);
+    }
+    const graphics = this.waterGraphics;
+    const { left, top, width, height } = flat.bounds;
+    const bottom = top + height;
+    graphics.clear();
+    if (flat.waterLevel < bottom) {
+      graphics.fillStyle(0x167da2, 0.38).fillRect(left, flat.waterLevel, width, bottom - flat.waterLevel);
+      graphics.lineStyle(4, 0x7cecff, 0.82).beginPath();
+      const step = Math.max(12, width / 160);
+      const phase = time * 0.001;
+      graphics.moveTo(left, flat.waterLevel + Math.sin(left * 0.009 + phase) * 3);
+      for (let x = left + step; x < left + width; x += step) graphics.lineTo(x, flat.waterLevel + Math.sin(x * 0.009 + phase) * 3);
+      graphics.lineTo(left + width, flat.waterLevel + Math.sin((left + width) * 0.009 + phase) * 3).strokePath();
     }
   }
 

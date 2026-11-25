@@ -5,9 +5,20 @@ import { TerrainBitmap } from './TerrainBitmap';
 
 export type TerrainCarve = { planetIndex: number; x: number; y: number; radius: number };
 export interface GravityWellSource { center: Vec2; radius: number; gravityStrength: number; softening: number }
+export interface FlatWorldState {
+  bounds: { left: number; top: number; width: number; height: number };
+  waterLevel: number;
+  gravityStrength: number;
+}
 
 export class TerrainWorld {
-  constructor(readonly planets: TerrainBitmap[], readonly gravityWells: GravityWellSource[] = []) {}
+  constructor(readonly planets: TerrainBitmap[], readonly gravityWells: GravityWellSource[] = [], readonly flatWorld: FlatWorldState | null = null) {}
+
+  get isFlat(): boolean { return this.flatWorld !== null; }
+  get waterLevel(): number | undefined { return this.flatWorld?.waterLevel; }
+  set waterLevel(value: number) {
+    if (this.flatWorld) this.flatWorld.waterLevel = Math.min(this.flatWorld.bounds.top + this.flatWorld.bounds.height, value);
+  }
 
   get carves(): TerrainCarve[] {
     return this.planets.flatMap((planet, planetIndex) => planet.carves.map((carve) => ({ planetIndex, ...carve })));
@@ -17,6 +28,7 @@ export class TerrainWorld {
   isSolidAt(x: number, y: number): boolean { return this.isSolid({ x, y }); }
 
   planetIndexAt(pos: Vec2, preferredIndex?: number): number {
+    if (this.flatWorld) return 0;
     let hasSolid = false;
     for (let index = 0; index < this.planets.length; index++) {
       if (this.planets[index].isSolid(pos)) {
@@ -53,6 +65,17 @@ export class TerrainWorld {
     return planet ? planet.normalAt(pos, out) : out.set(0, -1);
   }
 
+  outwardAt(_pos: Vec2, out = new Phaser.Math.Vector2()): Phaser.Math.Vector2 {
+    if (this.flatWorld) return out.set(0, -1);
+    const planet = this.planets[this.planetIndexAt(_pos)];
+    return planet ? planet.outwardAt(_pos, out) : out.set(0, -1);
+  }
+
+  surfaceSamples(count: number, seed: number): { point: Vec2; up: Vec2; planetIndex: number }[] {
+    return this.planets.flatMap((planet, planetIndex) => planet.surfaceSamples(count, seed, this.flatWorld?.waterLevel)
+      .map((sample) => ({ ...sample, planetIndex })));
+  }
+
   carve(pos: Vec2, radius: number): void {
     const planet = this.planets[this.planetIndexAt(pos)];
     planet?.carve(pos, radius);
@@ -66,8 +89,8 @@ export class TerrainWorld {
 
   gravityAt(pos: Vec2): Vec2 {
     let x = 0;
-    let y = 0;
-    for (const planet of this.planets) {
+    let y = this.flatWorld?.gravityStrength ?? 0;
+    if (!this.flatWorld) for (const planet of this.planets) {
       if (planet.shape.kind === 'round') {
         const dx = planet.center.x - pos.x;
         const dy = planet.center.y - pos.y;

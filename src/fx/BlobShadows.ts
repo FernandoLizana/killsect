@@ -46,7 +46,16 @@ export class BlobShadows {
       let x: number;
       let y: number;
       let height: number;
-      if (planet.shape.kind === 'round') {
+      if (planet.isFlat && planet.flatBounds) {
+        const bounds = planet.flatBounds;
+        let surfaceY = actor.position.y;
+        for (let scanY = actor.position.y; scanY <= bounds.top + bounds.height; scanY += 2) {
+          if (planet.isSolidAt(actor.position.x, scanY)) { surfaceY = scanY; break; }
+        }
+        height = actor.grounded ? 0 : Math.max(0, surfaceY - actor.position.y);
+        x = actor.position.x;
+        y = surfaceY;
+      } else if (planet.shape.kind === 'round') {
         const dx = actor.position.x - planet.center.x;
         const dy = actor.position.y - planet.center.y;
         const angle = Math.atan2(dy, dx);

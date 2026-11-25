@@ -15,6 +15,7 @@ import { profileState, saveProfile, TEAM_TRIMS, trimHex } from '../profile/playe
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources } from '../ui/schemeIcons';
+import { sceneForLevel } from '../fx/hd2d2Scenes';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
 const setupModes: MatchMode[] = ['classic', 'deathmatch', 'ffa'];
@@ -33,9 +34,11 @@ export class MatchSetup extends MenuScene {
   private preview: { seed: number; levelId: string; terrain: TerrainBitmap[] } | null = null;
   private showingProfile = false;
   private showingOptions = false;
+  private levelFilter: 'planets' | 'flat' = 'planets';
   private carouselDragX: number | null = null;
   constructor() { super('MatchSetup'); }
   create(): void {
+    this.levelFilter = getLevelDef(state.match.levelId).gravity?.kind === 'flat' ? 'flat' : 'planets';
     this.createModeIcons();
     this.syncProfileToMatch();
     const pointerDown = (pointer: Phaser.Input.Pointer): void => {
@@ -73,18 +76,31 @@ export class MatchSetup extends MenuScene {
     previewBackdrop.lineStyle(2, 0x34485c).strokeRoundedRect(280, 405, 500, 190, 14);
     this.layer.add(previewBackdrop);
     this.preview.terrain.forEach((terrain) => this.layer.add(terrain.image));
+    if (level.gravity?.kind === 'flat' && level.bounds) {
+      const scale = Math.min(0.3, 440 / level.bounds.width, 175 / level.bounds.height);
+      const waterY = 500 - level.bounds.height * scale / 2 + (level.waterLevel ?? level.bounds.height) * scale;
+      const water = this.add.graphics().fillStyle(0x167da2, 0.6).fillRect(530 - level.bounds.width * scale / 2, waterY, level.bounds.width * scale, (level.bounds.height - (level.waterLevel ?? level.bounds.height)) * scale)
+        .lineStyle(2, 0x7cecff).lineBetween(530 - level.bounds.width * scale / 2, waterY, 530 + level.bounds.width * scale / 2, waterY);
+      this.layer.add(water);
+    }
     this.button(200, 500, 78, 76, '◀', () => this.changeLevel(-1));
     this.button(860, 500, 78, 76, '▶', () => this.changeLevel(1));
     this.text(530, 385, t(level.nameKey as TextKey), 30, '#72e0cb');
     this.text(530, 615, t(level.descriptionKey as TextKey), 19);
-    if (['grand-moss', 'long-island', 'peanut', 'clover', 'crescent', 'egg-pair', 'archipelago'].includes(level.id)) {
+    if (level.motion?.length) {
+      const icons = [...new Set(level.motion.map((motion) => motion.kind === 'rising-liquid' ? '≈' : motion.kind === 'drift' ? '☾' : '∿'))].join(' ');
+      this.text(530, 640, `${icons} ${t('levelLiving')}`, 18, '#72e0cb');
+    }
+    if (['grand-moss', 'long-island', 'peanut', 'clover', 'crescent', 'egg-pair', 'archipelago', 'islas-flotantes'].includes(level.id)) {
       this.text(530, 640, t('largeLevelHint'), 18, '#ffcf6b');
     }
-    const gravity = Math.round(level.planets.reduce((sum, planet) => sum + (planet.gravityStrength ?? presets[planet.preset].gravityStrength), 0) / level.planets.length);
-    this.text(530, 670, `${t('levelPlanetCount')}: ${level.planets.length}  ·  ${t('gravityHint')}: ${gravity}`, 20);
-    this.text(530, 700, `${t('seed')}: ${state.match.planetSeed}  ·  ${levelDefs.findIndex((entry) => entry.id === level.id) + 1}/${levelDefs.length}`, 19);
-    this.button(390, 760, 230, 60, t('random'), () => this.randomLevel());
-    this.button(670, 760, 280, 60, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); });
+    const gravity = level.gravity?.kind === 'flat' ? level.gravity.strength : Math.round(level.planets.reduce((sum, planet) => sum + (planet.gravityStrength ?? presets[planet.preset].gravityStrength), 0) / level.planets.length);
+    this.text(530, 670, level.gravity?.kind === 'flat' ? `${t('gravityHint')}: ${gravity}` : `${t('levelPlanetCount')}: ${level.planets.length}  ·  ${t('gravityHint')}: ${gravity}`, 20);
+    this.text(530, 695, `${t('seed')}: ${state.match.planetSeed}  ·  ${levelDefs.findIndex((entry) => entry.id === level.id) + 1}/${levelDefs.length}`, 19);
+    this.button(420, 730, 180, 36, t('levelPlanetCount'), () => this.setLevelFilter('planets'));
+    this.button(640, 730, 180, 36, t('levelFlatFilter'), () => this.setLevelFilter('flat'));
+    this.button(390, 785, 230, 60, t('random'), () => this.randomLevel());
+    this.button(670, 785, 280, 60, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); });
     this.renderTeamEditor();
     this.text(960, 895, `${t('schemeHp')}: ${state.scheme.startingHp}  ·  ${t('schemeTurnTime')}: ${state.scheme.turnTimeSec}s  ·  ${t('schemeWins')}: ${state.match.winsRequired}  ·  ${t('schemeRoundTime')}: ${state.match.matchTimeSec || t('off')}`, 23);
     this.button(230, 1010, 220, 75, t('back'), () => this.back());
@@ -185,6 +201,11 @@ export class MatchSetup extends MenuScene {
     if (refresh) this.changed();
   }
   private createPreview(level: LevelDef): TerrainBitmap[] {
+    if (level.gravity?.kind === 'flat' && level.bounds) {
+      const scale = Math.min(0.3, 440 / level.bounds.width, 175 / level.bounds.height);
+      return [new TerrainBitmap(this, { x: 530, y: 500 }, state.match.planetSeed, 'medium', scale, 0.3,
+        { flat: { bounds: level.bounds, pieces: level.terrain ?? [] }, artScene: sceneForLevel(level) })];
+    }
     const extents = level.planets.map((planet) => {
       const shape = planet.shape ?? { kind: 'round' as const };
       const bounds = shape.kind === 'round' && level.worldHalf === undefined
@@ -202,10 +223,17 @@ export class MatchSetup extends MenuScene {
       { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, cavePocket: planet.cavePocket, radiusScale: planet.radiusScale, shape: planet.shape }));
   }
   private changeLevel(direction: number): void {
-    const index = levelDefs.findIndex((level) => level.id === state.match.levelId);
-    const nextIndex = (index + direction + levelDefs.length) % levelDefs.length;
-    const level = levelDefs[nextIndex]!;
+    const levels = levelDefs.filter((level) => (level.gravity?.kind === 'flat') === (this.levelFilter === 'flat'));
+    const index = levels.findIndex((level) => level.id === state.match.levelId);
+    const nextIndex = (index + direction + levels.length) % levels.length;
+    const level = levels[nextIndex]!;
     state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
+    this.changed();
+  }
+  private setLevelFilter(filter: 'planets' | 'flat'): void {
+    this.levelFilter = filter;
+    const level = levelDefs.find((entry) => (entry.gravity?.kind === 'flat') === (filter === 'flat'));
+    if (level) { state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium'; }
     this.changed();
   }
   private randomLevel(): void {
@@ -213,6 +241,7 @@ export class MatchSetup extends MenuScene {
     const selected = FEATURED_LEVEL_IDS[Math.floor(matchRandom(seed, 0, 31)() * FEATURED_LEVEL_IDS.length)] ?? FEATURED_LEVEL_IDS[0];
     const level = getLevelDef(selected);
     state.match.planetSeed = seed; state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
+    this.levelFilter = level.gravity?.kind === 'flat' ? 'flat' : 'planets';
     this.changed();
   }
   private renderProfileEditor(): void {

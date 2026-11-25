@@ -19,6 +19,7 @@ const general: Row[] = [
   { group: 'schemeGroupMatch', label: 'schemeInsectOrder', path: 'insectOrder', ...mode(['rotation', 'pick'], { rotation: 'schemeRotation', pick: 'schemePick' }) },
   { group: 'schemeGroupMatch', label: 'schemePlacement', path: 'placement', ...mode(['fair-random', 'manual'], { 'fair-random': 'schemeFairRandom', manual: 'schemeManual' }) },
   { group: 'schemeGroupWorld', label: 'schemeCrates', path: 'crates', ...mode(['none', 'few', 'normal', 'many', 'storm'], { none: 'schemeNone', few: 'schemeFew', normal: 'schemeNormal', many: 'schemeMany', storm: 'schemeStorm' }) },
+  { group: 'schemeGroupWorld', label: 'schemeLevelMotion', path: 'levelMotion', ...mode(['on', 'off'], { on: 'on', off: 'off' }) },
   { group: 'schemeGroupWorld', label: 'schemeWeaponWeight', path: 'crateWeights.weapon', values: [0, 25, 40, 60, 75, 100] },
   { group: 'schemeGroupWorld', label: 'schemeUtilityWeight', path: 'crateWeights.utility', values: [0, 15, 25, 40, 60, 100] },
   { group: 'schemeGroupWorld', label: 'schemeHealthWeight', path: 'crateWeights.health', values: [0, 10, 15, 25, 40, 100] },
@@ -103,6 +104,7 @@ export function schemeSummary(scheme: SchemeDef): { icon: SchemeIconId; label: s
     { icon: 'burst', label: `×${damageLabel[scheme.damagePct]}` }, { icon: 'wind', label: t(windLabel[scheme.wind]) },
     { icon: 'crate', label: t(crateLabel[scheme.crates]) }, { icon: 'target', label: t(ammoLabel[scheme.startingAmmo]) },
     { icon: 'swords', label: `${weaponCount} ${t('schemeWeaponsShort')}` },
+    { icon: 'wind', label: `${t('schemeLevelMotion')}: ${t(scheme.levelMotion)}` },
   ];
   if (scheme.onlineMode === 'deathmatch') summary.push({ icon: 'target', label: `${t('modeDeathmatch')} · ${t('killTarget')}: ${scheme.killTarget}` });
   return summary;

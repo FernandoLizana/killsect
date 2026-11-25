@@ -27,9 +27,11 @@ export class WorldObjects {
     this.bodies.splice(0, this.bodies.length, ...structuredClone(snapshot.bodies));
   }
 
-  step(dt: number, elapsed: number, turn: number, gravity: (pos: Vec2) => Vec2, solid: (pos: Vec2) => boolean, normal: (pos: Vec2) => Vec2, targets: Vec2[], explode: (body: WorldObject) => void): void {
+  step(dt: number, elapsed: number, turn: number, gravity: (pos: Vec2) => Vec2, solid: (pos: Vec2) => boolean, normal: (pos: Vec2) => Vec2, targets: Vec2[], explode: (body: WorldObject) => void, waterLevel?: number): void {
     for (const body of this.bodies) {
-      if (body.data.static) {
+      const sinking = waterLevel !== undefined && body.pos.y > waterLevel && (body.kind === 'crate' || body.kind === 'mushroom');
+      if (sinking) body.data.static = false;
+      if (body.data.static && !sinking) {
         const up = normal(body.pos);
         let supported = false;
         for (let distance = 0; distance <= 18; distance += 2) {
@@ -41,7 +43,7 @@ export class WorldObjects {
         const g = gravity(body.pos);
         body.vel.x += g.x * dt; body.vel.y += g.y * dt;
         const next = { x: body.pos.x + body.vel.x * dt, y: body.pos.y + body.vel.y * dt };
-        if (solid(next)) bounce(body.vel, normal(next), body.kind === 'blast_cocoon' ? 0.2 : 0, 0.8);
+        if (solid(next) && !sinking) bounce(body.vel, normal(next), body.kind === 'blast_cocoon' ? 0.2 : 0, 0.8);
         else body.pos = next;
       }
       if (body.kind === 'antlion_pit' && !body.data.dummy && turn > body.data.placedTurn) body.armed = true;

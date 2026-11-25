@@ -3,9 +3,10 @@ import { effectiveQuality, type PlanetPreset } from '../config/matchConfig';
 import { baseRadius, surfaceRadius } from '../planet';
 import { matchRandom } from '../game/Random';
 import type { Vec2 } from '../weapons/types';
-import { hd2d2Scenes, sceneForPreset } from '../fx/hd2d2Scenes';
+import { hd2d2Scenes, sceneForPreset, type Hd2d2SceneId } from '../fx/hd2d2Scenes';
 import { presets } from './presets';
 import { boundsForShape, capsuleRadius, closestCorePoint, coreForShape, shapeSurfaceRadius, type PlanetShape, type ShapeBounds, type ShapeCore } from './shapes';
+import { flatSurfaceAt, offsetFlatLand, rasterizeFlatTerrain, type FlatTerrainDef } from './flat';
 
 type TexturePixels = { data: Uint8ClampedArray; width: number; height: number };
 type TerrainArt = { inner: TexturePixels; crust: TexturePixels; innerNormal: TexturePixels | null; crustNormal: TexturePixels | null };
@@ -45,9 +46,10 @@ function wrappedIndex(value: number, size: number): number {
 
 export class TerrainBitmap {
   private readonly size: number;
+  private readonly height: number;
   private readonly cellSize: number;
-  private readonly left: number;
-  private readonly top: number;
+  private left: number;
+  private top: number;
   readonly coreRadius: number;
   readonly gravityRadius: number;
   readonly gravityStrength: number;
@@ -61,25 +63,36 @@ export class TerrainBitmap {
   private readonly coreDx: number;
   private readonly coreDy: number;
   private readonly coreLengthSquared: number;
-  private readonly biteCenterX: number;
-  private readonly biteCenterY: number;
+  private biteCenterX: number;
+  private biteCenterY: number;
   private readonly biteRadiusSquared: number;
+  private readonly flatTerrain: FlatTerrainDef | null;
   private readonly cells: Uint8Array;
   private readonly details: Uint8Array;
   private readonly texture: Phaser.Textures.CanvasTexture;
   private readonly terrainArt: TerrainArt | null;
+  readonly artScene: Hd2d2SceneId;
   private readonly normalCanvas: HTMLCanvasElement | null;
   private readonly normalContext: CanvasRenderingContext2D | null;
   private readonly surfaceByDegree: Float32Array;
   readonly image: Phaser.GameObjects.Image;
   readonly carves: { x: number; y: number; radius: number }[] = [];
 
-  constructor(scene: Phaser.Scene, readonly center: Vec2, readonly seed: number, readonly preset: PlanetPreset, scale = 1, resolution = 1, options: { gravityStrength?: number; caveDensity?: number; cavePocket?: number; radiusScale?: number; shape?: PlanetShape } = {}) {
+  get isFlat(): boolean { return this.flatTerrain !== null; }
+  get flatBounds(): { left: number; top: number; width: number; height: number } | null {
+    return this.flatTerrain ? { left: this.left, top: this.top, width: this.flatTerrain.bounds.width, height: this.flatTerrain.bounds.height } : null;
+  }
+
+  constructor(scene: Phaser.Scene, readonly center: Vec2, readonly seed: number, readonly preset: PlanetPreset, scale = 1, resolution = 1, options: { gravityStrength?: number; caveDensity?: number; cavePocket?: number; radiusScale?: number; shape?: PlanetShape; flat?: FlatTerrainDef; artScene?: Hd2d2SceneId } = {}) {
+    this.flatTerrain = options.flat ? {
+      ...options.flat,
+      pieces: offsetFlatLand(options.flat.pieces, center.x - options.flat.bounds.width / 2, center.y - options.flat.bounds.height / 2),
+    } : null;
     this.radiusScale = options.radiusScale ?? 1;
     this.shape = options.shape ?? { kind: 'round' };
-    this.coreRadius = baseRadius[preset] * this.radiusScale * 0.25;
-    this.gravityRadius = this.shape.kind === 'ellipse' ? baseRadius[preset] * this.radiusScale / Math.sqrt(Math.max(1, this.shape.aspect)) : baseRadius[preset] * this.radiusScale;
-    this.core = coreForShape(this.shape, center, baseRadius[preset] * this.radiusScale);
+    this.coreRadius = this.flatTerrain ? 0 : baseRadius[preset] * this.radiusScale * 0.25;
+    this.gravityRadius = this.flatTerrain ? Math.max(this.flatTerrain.bounds.width, this.flatTerrain.bounds.height) / 2 : this.shape.kind === 'ellipse' ? baseRadius[preset] * this.radiusScale / Math.sqrt(Math.max(1, this.shape.aspect)) : baseRadius[preset] * this.radiusScale;
+    this.core = this.flatTerrain ? { a: center, b: center } : coreForShape(this.shape, center, baseRadius[preset] * this.radiusScale);
     this.coreDx = this.core.b.x - this.core.a.x;
     this.coreDy = this.core.b.y - this.core.a.y;
     this.coreLengthSquared = this.coreDx * this.coreDx + this.coreDy * this.coreDy;
@@ -94,7 +107,11 @@ export class TerrainBitmap {
       this.biteCenterY = center.y;
       this.biteRadiusSquared = 0;
     }
-    const shapeBounds = boundsForShape(this.shape, baseRadius[preset], this.radiusScale);
+    const shapeBounds = this.flatTerrain ? {
+      halfWidth: this.flatTerrain.bounds.width / 2,
+      halfHeight: this.flatTerrain.bounds.height / 2,
+      radius: Math.hypot(this.flatTerrain.bounds.width, this.flatTerrain.bounds.height) / 2,
+    } : boundsForShape(this.shape, baseRadius[preset], this.radiusScale);
     this.shapeBounds = shapeBounds;
     this.boundsRadius = shapeBounds.radius;
     this.gravityStrength = options.gravityStrength ?? presets[preset].gravityStrength;
@@ -106,36 +123,51 @@ export class TerrainBitmap {
         this.surfaceByDegree[degree] = surfaceRadius(degree * Math.PI / 180, seed, preset, this.radiusScale);
       }
     }
-    const half = this.shape.kind === 'round' ? this.gravityRadius + Math.max(12, 40 * this.radiusScale) : Math.max(shapeBounds.halfWidth, shapeBounds.halfHeight);
-    this.size = Math.min(2048, Math.ceil((half * 2 + 1) * resolution));
-    this.cellSize = (half * 2 + 1) / this.size;
-    this.left = center.x - half;
-    this.top = center.y - half;
-    this.cells = new Uint8Array(this.size * this.size);
+    let half = 0;
+    if (this.flatTerrain) {
+      this.cellSize = Math.max(1 / resolution, this.flatTerrain.bounds.width / 2048, this.flatTerrain.bounds.height / 2048);
+      this.size = Math.min(2048, Math.max(1, Math.ceil(this.flatTerrain.bounds.width / this.cellSize)));
+      this.height = Math.min(2048, Math.max(1, Math.ceil(this.flatTerrain.bounds.height / this.cellSize)));
+      this.left = center.x - this.flatTerrain.bounds.width / 2;
+      this.top = center.y - this.flatTerrain.bounds.height / 2;
+    } else {
+      half = this.shape.kind === 'round' ? this.gravityRadius + Math.max(12, 40 * this.radiusScale) : Math.max(shapeBounds.halfWidth, shapeBounds.halfHeight);
+      this.size = Math.min(2048, Math.ceil((half * 2 + 1) * resolution));
+      this.height = this.size;
+      this.cellSize = (half * 2 + 1) / this.size;
+      this.left = center.x - half;
+      this.top = center.y - half;
+    }
+    this.cells = new Uint8Array(this.size * this.height);
     this.details = new Uint8Array(this.cells.length);
-    for (let y = 0; y < this.size; y++) {
-      const dy = y * this.cellSize - half;
-      const caveRowNoise = Math.sin(dy * 0.026 - seed * 0.7);
-      for (let x = 0; x < this.size; x++) {
-        const dx = x * this.cellSize - half;
-        const distance = Math.hypot(dx, dy);
-        const surface = this.shape.kind === 'round' ? surfaceRadius(Math.atan2(dy, dx), seed, preset, this.radiusScale) : this.shape.kind === 'capsule' ? this.capsuleSurfaceAt(center.x + dx, center.y + dy) : shapeSurfaceRadius(Math.atan2(dy, dx), seed, preset, this.radiusScale, this.shape);
-        const pointX = center.x + dx;
-        const pointY = center.y + dy;
-        const coreT = this.shape.kind === 'round' ? 0 : this.coreTAt(pointX, pointY);
-        const coreX = this.shape.kind === 'round' ? center.x : this.core.a.x + this.coreDx * coreT;
-        const coreY = this.shape.kind === 'round' ? center.y : this.core.a.y + this.coreDy * coreT;
-        const coreDistance = this.shape.kind === 'round' ? distance : Math.hypot(pointX - coreX, pointY - coreY);
-        const shapeDistance = this.shape.kind === 'capsule' ? coreDistance : distance;
-        const noise = (Math.sin(dx * 0.025 + seed) * caveRowNoise + Math.sin(dx * 0.047 + dy * 0.034 + seed * 0.3)) / 2;
-        const cave = coreDistance > this.coreRadius + 10 * this.radiusScale && coreDistance < surface - 45 * this.radiusScale && noise > this.caveDensity;
-        const centralCave = this.cavePocket !== undefined && distance <= baseRadius[preset] * this.radiusScale * this.cavePocket;
-        const bite = this.shape.kind === 'bitten' && this.isInsideBiteAt(pointX, pointY);
-        if (shapeDistance <= surface && !cave && !centralCave && !bite) this.cells[y * this.size + x] = 1;
+    if (this.flatTerrain) {
+      rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, seed);
+    } else {
+      for (let y = 0; y < this.size; y++) {
+        const dy = y * this.cellSize - half;
+        const caveRowNoise = Math.sin(dy * 0.026 - seed * 0.7);
+        for (let x = 0; x < this.size; x++) {
+          const dx = x * this.cellSize - half;
+          const distance = Math.hypot(dx, dy);
+          const surface = this.shape.kind === 'round' ? surfaceRadius(Math.atan2(dy, dx), seed, preset, this.radiusScale) : this.shape.kind === 'capsule' ? this.capsuleSurfaceAt(center.x + dx, center.y + dy) : shapeSurfaceRadius(Math.atan2(dy, dx), seed, preset, this.radiusScale, this.shape);
+          const pointX = center.x + dx;
+          const pointY = center.y + dy;
+          const coreT = this.shape.kind === 'round' ? 0 : this.coreTAt(pointX, pointY);
+          const coreX = this.shape.kind === 'round' ? center.x : this.core.a.x + this.coreDx * coreT;
+          const coreY = this.shape.kind === 'round' ? center.y : this.core.a.y + this.coreDy * coreT;
+          const coreDistance = this.shape.kind === 'round' ? distance : Math.hypot(pointX - coreX, pointY - coreY);
+          const shapeDistance = this.shape.kind === 'capsule' ? coreDistance : distance;
+          const noise = (Math.sin(dx * 0.025 + seed) * caveRowNoise + Math.sin(dx * 0.047 + dy * 0.034 + seed * 0.3)) / 2;
+          const cave = coreDistance > this.coreRadius + 10 * this.radiusScale && coreDistance < surface - 45 * this.radiusScale && noise > this.caveDensity;
+          const centralCave = this.cavePocket !== undefined && distance <= baseRadius[preset] * this.radiusScale * this.cavePocket;
+          const bite = this.shape.kind === 'bitten' && this.isInsideBiteAt(pointX, pointY);
+          if (shapeDistance <= surface && !cave && !centralCave && !bite) this.cells[y * this.size + x] = 1;
+        }
       }
     }
-    this.makeSurfaceDetails();
-    const sceneId = sceneForPreset(preset);
+    if (!this.flatTerrain) this.makeSurfaceDetails();
+    const sceneId = this.flatTerrain ? options.artScene ?? sceneForPreset(preset) : sceneForPreset(preset);
+    this.artScene = sceneId;
     const inner = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-inner`) : null;
     const crust = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-crust`) : null;
     this.terrainArt = inner && crust ? {
@@ -148,18 +180,20 @@ export class TerrainBitmap {
     if (this.terrainArt?.innerNormal && this.terrainArt.crustNormal && effectiveQuality(scene.game) === 'high') {
       normalCanvas = document.createElement('canvas');
       normalCanvas.width = this.size;
-      normalCanvas.height = this.size;
+      normalCanvas.height = this.height;
       normalContext = normalCanvas.getContext('2d', { willReadFrequently: true });
       if (!normalContext) normalCanvas = null;
     }
     this.normalCanvas = normalCanvas;
     this.normalContext = normalCanvas ? normalContext : null;
     const key = `terrain-${textureId++}`;
-    this.texture = scene.textures.createCanvas(key, this.size, this.size)!;
+    this.texture = scene.textures.createCanvas(key, this.size, this.height)!;
     if (this.normalCanvas) this.texture.setDataSource(this.normalCanvas);
     this.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
-    this.redraw(0, 0, this.size - 1, this.size - 1);
-    this.image = scene.add.image(center.x - half * scale, center.y - half * scale, key).setOrigin(0).setScale(scale * this.cellSize);
+    this.redraw(0, 0, this.size - 1, this.height - 1);
+    const displayHalfWidth = this.flatTerrain ? this.flatTerrain.bounds.width / 2 : half;
+    const displayHalfHeight = this.flatTerrain ? this.flatTerrain.bounds.height / 2 : half;
+    this.image = scene.add.image(center.x - displayHalfWidth * scale, center.y - displayHalfHeight * scale, key).setOrigin(0).setScale(scale * this.cellSize);
     this.image.once('destroy', () => scene.textures.remove(key));
   }
 
@@ -167,9 +201,19 @@ export class TerrainBitmap {
     return this.isSolidAt(pos.x, pos.y);
   }
 
+  translate(dx: number, dy: number): void {
+    this.left += dx; this.top += dy;
+    if (this.core.a !== this.center) { this.core.a.x += dx; this.core.a.y += dy; }
+    if (this.core.b !== this.center && this.core.b !== this.core.a) { this.core.b.x += dx; this.core.b.y += dy; }
+    this.center.x += dx; this.center.y += dy;
+    this.biteCenterX += dx; this.biteCenterY += dy;
+    for (const carve of this.carves) { carve.x += dx; carve.y += dy; }
+    this.image.x += dx; this.image.y += dy;
+  }
+
   isSolidAt(x: number, y: number): boolean {
     const cellX = Math.floor((x - this.left) / this.cellSize); const cellY = Math.floor((y - this.top) / this.cellSize);
-    return cellX >= 0 && cellY >= 0 && cellX < this.size && cellY < this.size && this.cells[cellY * this.size + cellX] !== 0;
+    return cellX >= 0 && cellY >= 0 && cellX < this.size && cellY < this.height && this.cells[cellY * this.size + cellX] !== 0;
   }
 
   closestCorePoint(pos: Vec2): Vec2 {
@@ -177,6 +221,7 @@ export class TerrainBitmap {
   }
 
   outwardAt(pos: Vec2, out = new Phaser.Math.Vector2()): Phaser.Math.Vector2 {
+    if (this.flatTerrain) return out.set(0, -1);
     const corePoint = this.closestCorePoint(pos);
     const dx = pos.x - corePoint.x;
     const dy = pos.y - corePoint.y;
@@ -230,9 +275,20 @@ export class TerrainBitmap {
     return Math.max(0, surface - coreProjection);
   }
 
-  surfaceSamples(count: number, seed: number): { point: Vec2; up: Vec2 }[] {
+  surfaceSamples(count: number, seed: number, waterLevel = Number.POSITIVE_INFINITY): { point: Vec2; up: Vec2 }[] {
     const samples: { point: Vec2; up: Vec2 }[] = [];
     const step = Math.max(0.5, this.cellSize);
+    if (this.flatTerrain) {
+      for (let index = 0; index < count; index++) {
+        const x = this.left + (index + 0.5) / count * this.flatTerrain.bounds.width;
+        for (let y = this.top + step / 2; y <= Math.min(this.top + this.flatTerrain.bounds.height, waterLevel); y += step) {
+          if (!this.isSolid({ x, y })) continue;
+          samples.push({ point: { x, y }, up: { x: 0, y: -1 } });
+          break;
+        }
+      }
+      return samples;
+    }
     const startDistance = this.boundsRadius + 2 * step;
     const coreLength = Math.hypot(this.core.b.x - this.core.a.x, this.core.b.y - this.core.a.y);
     for (let index = 0; index < count; index++) {
@@ -299,6 +355,7 @@ export class TerrainBitmap {
       }
     }
     if (dx === 0 && dy === 0) {
+      if (this.flatTerrain) return out.set(0, -1);
       if (this.shape.kind === 'round') { dx = pos.x - this.center.x; dy = pos.y - this.center.y; }
       else { const outward = this.outwardAt(pos); dx = outward.x; dy = outward.y; }
     }
@@ -310,14 +367,15 @@ export class TerrainBitmap {
     const minX = Math.max(0, Math.floor((pos.x - radius - this.left) / this.cellSize));
     const maxX = Math.min(this.size - 1, Math.ceil((pos.x + radius - this.left) / this.cellSize));
     const minY = Math.max(0, Math.floor((pos.y - radius - this.top) / this.cellSize));
-    const maxY = Math.min(this.size - 1, Math.ceil((pos.y + radius - this.top) / this.cellSize));
+    const maxY = Math.min(this.height - 1, Math.ceil((pos.y + radius - this.top) / this.cellSize));
     if (minX > maxX || minY > maxY) return;
     let changed = false;
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         const wx = this.left + x * this.cellSize; const wy = this.top + y * this.cellSize;
         const corePoint = this.shape.kind === 'round' ? this.center : this.closestCorePoint({ x: wx, y: wy });
-        if ((wx - pos.x) ** 2 + (wy - pos.y) ** 2 <= radius ** 2 &&
+        const inCarve = (wx - pos.x) ** 2 + (wy - pos.y) ** 2 <= radius ** 2;
+        if (this.flatTerrain ? inCarve && this.cells[y * this.size + x] : inCarve &&
             (wx - corePoint.x) ** 2 + (wy - corePoint.y) ** 2 > this.coreRadius ** 2 && this.cells[y * this.size + x]) {
           this.cells[y * this.size + x] = 0; changed = true;
         }
@@ -326,11 +384,18 @@ export class TerrainBitmap {
     if (changed) {
       this.carves.push({ x: pos.x, y: pos.y, radius });
       const rim = Math.ceil(6 / this.cellSize);
-      this.redraw(Math.max(0, minX - rim), Math.max(0, minY - rim), Math.min(this.size - 1, maxX + rim), Math.min(this.size - 1, maxY + rim));
+      this.redraw(Math.max(0, minX - rim), Math.max(0, minY - rim), Math.min(this.size - 1, maxX + rim), Math.min(this.height - 1, maxY + rim));
     }
   }
 
   restoreCarves(carves: { x: number; y: number; radius: number }[]): void {
+    if (this.flatTerrain) {
+      rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, this.seed);
+      this.carves.length = 0;
+      this.redraw(0, 0, this.size - 1, this.height - 1);
+      for (const carve of carves) this.carve(carve, carve.radius);
+      return;
+    }
     const half = (this.size * this.cellSize - 1) / 2;
     if (this.shape.kind === 'round') {
       for (let y = 0; y < this.size; y++) {
@@ -492,7 +557,7 @@ export class TerrainBitmap {
     const width = maxX - minX + 1; const height = maxY - minY + 1;
     const image = this.texture.context.createImageData(width, height);
     const normalImage = this.normalCanvas ? this.normalContext?.createImageData(width, height) ?? null : null;
-    const sceneId = sceneForPreset(this.preset);
+    const sceneId = this.artScene;
     const sceneArt = this.terrainArt;
     const crustRows = hd2d2Scenes[sceneId].terrain;
     for (let y = minY; y <= maxY; y++) {
@@ -510,6 +575,51 @@ export class TerrainBitmap {
         const angle = round ? Math.atan2(dy, dx) : Math.atan2(outwardLength ? outwardY / outwardLength : -1, outwardLength ? outwardX / outwardLength : 0);
         const i = ((y - minY) * width + x - minX) * 4;
         const solid = this.cells[y * this.size + x] !== 0;
+        if (this.flatTerrain) {
+          if (!solid) continue;
+          const surface = flatSurfaceAt(this.flatTerrain.pieces, worldX, this.seed, this.left) ?? worldY;
+          const depth = Math.max(0, worldY - surface);
+          if (depth <= 7) {
+            const variation = 0.88 + 0.12 * (0.5 + 0.5 * Math.sin(worldX * 0.09 + this.seed));
+            image.data[i] = 91 * variation;
+            image.data[i + 1] = 137 * variation;
+            image.data[i + 2] = 67 * variation;
+          } else if (depth <= 48) {
+            const variation = 0.86 + 0.14 * (0.5 + 0.5 * Math.sin(worldX * 0.037 + worldY * 0.029 + this.seed));
+            image.data[i] = 112 * variation;
+            image.data[i + 1] = 76 * variation;
+            image.data[i + 2] = 54 * variation;
+          } else if (sceneArt) {
+            const innerX = wrappedIndex(Math.floor(worldX), sceneArt.inner.width);
+            const innerY = wrappedIndex(Math.floor(depth), sceneArt.inner.height);
+            const sourceIndex = (innerY * sceneArt.inner.width + innerX) * 4;
+            image.data[i] = sceneArt.inner.data[sourceIndex]!;
+            image.data[i + 1] = sceneArt.inner.data[sourceIndex + 1]!;
+            image.data[i + 2] = sceneArt.inner.data[sourceIndex + 2]!;
+          } else {
+            const rock = presets[this.preset].palette;
+            image.data[i] = rock[0]; image.data[i + 1] = rock[1]; image.data[i + 2] = rock[2];
+          }
+          image.data[i + 3] = 255;
+          if (normalImage) {
+            const normalSource = depth <= 7 ? sceneArt?.crustNormal : sceneArt?.innerNormal;
+            if (normalSource) {
+              const normalX = wrappedIndex(Math.floor(worldX), normalSource.width);
+              const normalY = wrappedIndex(Math.floor(depth), normalSource.height);
+              const normalIndex = (normalY * normalSource.width + normalX) * 4;
+              normalImage.data[i] = normalSource.data[normalIndex]!;
+              normalImage.data[i + 1] = normalSource.data[normalIndex + 1]!;
+              normalImage.data[i + 2] = normalSource.data[normalIndex + 2]!;
+            } else {
+              const normal = this.normalAt({ x: worldX, y: worldY });
+              normalImage.data[i] = normal.x * 127 + 128;
+              normalImage.data[i + 1] = normal.y * 127 + 128;
+              normalImage.data[i + 2] = 128;
+            }
+            normalImage.data[i + 3] = 255;
+          }
+          continue;
+        }
         if (!sceneArt) {
           if (!solid) continue;
           const shade = Math.min(1, distance / (this.size / 2));

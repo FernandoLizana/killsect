@@ -9,11 +9,13 @@ export class Particles {
   private readonly pool: Particle[] = [];
   private muzzleFlash: { x: number; y: number; life: number } | null = null;
   private blastFlash: { x: number; y: number; radius: number; life: number } | null = null;
+  private readonly splashes: { x: number; y: number; life: number }[] = [];
   private performanceScale = 1;
 
   setPerformanceLow(): void { this.performanceScale = 0.5; }
 
   impact(pos: Vec2, radius: number): void { this.blastFlash = { x: pos.x, y: pos.y, radius, life: 180 }; }
+  splash(pos: Vec2): void { this.splashes.push({ x: pos.x, y: pos.y, life: 0 }); }
 
   emit(pos: Vec2, count: number, speed: number, effect: Effect, palette: readonly number[]): void {
     if (effect === 'muzzle') this.muzzleFlash = { x: pos.x, y: pos.y, life: 65 };
@@ -39,6 +41,14 @@ export class Particles {
   }
 
   draw(graphics: Phaser.GameObjects.Graphics, delta: number, gravityAt: (pos: Vec2) => Vec2, terrain: TerrainWorld): void {
+    for (let index = this.splashes.length - 1; index >= 0; index--) {
+      const splash = this.splashes[index]!;
+      splash.life += delta;
+      if (splash.life >= 420) { this.splashes.splice(index, 1); continue; }
+      const progress = splash.life / 420;
+      graphics.lineStyle(3, 0x7cecff, 1 - progress).strokeCircle(splash.x, splash.y, 8 + progress * 28);
+      graphics.fillStyle(0x9aefff, (1 - progress) * 0.55).fillCircle(splash.x, splash.y, 5 + progress * 9);
+    }
     if (this.muzzleFlash) {
       this.muzzleFlash.life -= delta;
       if (this.muzzleFlash.life > 0) {

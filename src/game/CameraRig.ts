@@ -3,7 +3,7 @@ import type { Vec2 } from '../weapons/types';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
-export interface CameraFrame { center: Vec2; bounds: { left: number; top: number; width: number; height: number }; padding: number; legacyFraming?: boolean }
+export interface CameraFrame { center: Vec2; bounds: { left: number; top: number; width: number; height: number }; padding: number; legacyFraming?: boolean; initialFit?: boolean }
 
 export class CameraRig {
   readonly fitZoom: number;
@@ -21,8 +21,9 @@ export class CameraRig {
 
   constructor(private readonly camera: Phaser.Cameras.Scene2D.Camera, frame: CameraFrame) {
     this.center = frame.center;
+    this.framed = frame.initialFit ?? false;
     this.fitZoom = Math.min((WIDTH - 80) / (frame.bounds.width + frame.padding * 2), (HEIGHT - 80 - 90) / (frame.bounds.height + frame.padding * 2));
-    this.zoom = frame.legacyFraming && this.fitZoom * 1.3 <= 1.4 ? this.fitZoom * 1.3 : Phaser.Math.Clamp(0.95, this.fitZoom, this.fitZoom * 2.5);
+    this.zoom = frame.initialFit ? this.fitZoom : frame.legacyFraming && this.fitZoom * 1.3 <= 1.4 ? this.fitZoom * 1.3 : Phaser.Math.Clamp(0.95, this.fitZoom, this.fitZoom * 2.5);
     this.maxZoom = Math.max(this.fitZoom * 2, 1.4);
   }
 

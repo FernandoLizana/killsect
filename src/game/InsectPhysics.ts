@@ -22,7 +22,8 @@ export function updateInsectLocalUp(actor: InsectActor, terrain: TerrainWorld): 
   actor.planetIndex = terrain.nearestPlanetIndex(actor.position, actor.planetIndex);
   const planet = terrain.planets[actor.planetIndex];
   if (!planet) return;
-  if (actor.grounded) planet.normalAt(actor.position, actor.localUp);
+  if (terrain.isFlat && !actor.grounded) actor.localUp.set(0, -1);
+  else if (actor.grounded) planet.normalAt(actor.position, actor.localUp);
   else if (planet.shape.kind === 'round') actor.localUp.set(actor.position.x - planet.center.x, actor.position.y - planet.center.y).normalize();
   else planet.outwardAt(actor.position, actor.localUp);
 }
@@ -40,8 +41,9 @@ export function stepInsect(
     const planet = terrain.planets[actor.planetIndex];
     if (!planet) { actor.grounded = false; return; }
     const normal = actor.localUp;
-    const radialUp = planet.shape.kind === 'round' ? position.clone().subtract(planet.center).normalize() : planet.outwardAt(position);
-    if (planet.shape.kind !== 'round' || normal.dot(radialUp) >= 0) {
+    const radialUp = terrain.isFlat ? new Phaser.Math.Vector2(0, -1) : planet.shape.kind === 'round' ? position.clone().subtract(planet.center).normalize() : planet.outwardAt(position);
+    const walkableSurface = terrain.isFlat ? normal.dot(radialUp) >= Math.cos(70 * Math.PI / 180) : planet.shape.kind !== 'round' || normal.dot(radialUp) >= 0;
+    if (walkableSurface) {
       const support = findSurface(position, normal, 2, 3, planet);
       if (support) {
         const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
@@ -50,8 +52,8 @@ export function stepInsect(
         const surface = findSurface(next, normal, 8, 8, planet);
         if (surface) {
           const surfaceUp = planet.normalAt(surface, surfaceNormal);
-          const surfaceRadialUp = planet.shape.kind === 'round' ? surface.clone().subtract(planet.center).normalize() : planet.outwardAt(surface);
-          if (planet.shape.kind !== 'round' || surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180)) { position.copy(surface); return; }
+          const surfaceRadialUp = terrain.isFlat ? radialUp : planet.shape.kind === 'round' ? surface.clone().subtract(planet.center).normalize() : planet.outwardAt(surface);
+          if (terrain.isFlat ? surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180) : planet.shape.kind !== 'round' || surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180)) { position.copy(surface); return; }
         }
         velocity.copy(tangent).scale(input.walk * WALK_SPEED);
       }
@@ -69,6 +71,13 @@ export function stepInsect(
       position.copy(previous.add(movement.scale((i - 1) / steps)));
       actor.planetIndex = planetIndex;
       terrain.planets[planetIndex]?.normalAt(position, actor.localUp);
+      if (terrain.isFlat && actor.localUp.y > -Math.cos(70 * Math.PI / 180)) {
+        const normal = actor.localUp;
+        const intoWall = velocity.dot(normal);
+        if (intoWall < 0) velocity.subtract(normal.clone().scale(intoWall));
+        actor.grounded = false;
+        break;
+      }
       velocity.set(0, 0); actor.grounded = true; break;
     }
   }
