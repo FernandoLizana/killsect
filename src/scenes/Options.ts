@@ -13,16 +13,16 @@ export class Options extends MenuScene {
     else this.scene.start(this.caller);
   }
   protected render(): void {
-    this.background(); this.text(960, 150, t('options'), 64, '#72e0cb'); this.panel(960, 520, 1100, 650);
-    this.text(720, 350, t('volume'), 34);
-    this.button(810, 435, 65, 60, '−', () => this.setVolume(state.settings.volume - 10));
-    this.button(1110, 435, 65, 60, '+', () => this.setVolume(state.settings.volume + 10));
+    this.background(); this.text(960, 80, t('options'), 64, '#72e0cb'); this.panel(960, 550, 1100, 820);
+    this.text(720, 210, t('volume'), 34);
+    this.button(810, 290, 65, 60, '−', () => this.setVolume(state.settings.volume - 10));
+    this.button(1110, 290, 65, 60, '+', () => this.setVolume(state.settings.volume + 10));
     const track = this.add.graphics(); this.layer.add(track);
-    const zone = this.add.zone(960, 435, 200, 60).setInteractive(); this.layer.add(zone);
-    const value = this.text(960, 385, '', 25);
+    const zone = this.add.zone(960, 290, 200, 60).setInteractive(); this.layer.add(zone);
+    const value = this.text(960, 250, '', 25);
     const draw = (): void => {
-      track.clear().lineStyle(10, 0x52667c).lineBetween(860, 435, 1060, 435);
-      track.fillStyle(0x72e0cb).fillCircle(860 + state.settings.volume * 2, 435, 13);
+      track.clear().lineStyle(10, 0x52667c).lineBetween(860, 290, 1060, 290);
+      track.fillStyle(0x72e0cb).fillCircle(860 + state.settings.volume * 2, 290, 13);
       value.setText(`${state.settings.volume}%`);
     };
     const drag = (pointer: Phaser.Input.Pointer): void => {
@@ -31,25 +31,31 @@ export class Options extends MenuScene {
     };
     draw(); zone.on('pointerdown', drag);
     zone.on('pointermove', (pointer: Phaser.Input.Pointer) => { if (pointer.isDown) drag(pointer); });
-    this.button(710, 540, 380, 65, `${t('music')}: ${state.settings.musicVolume}%`, () => { state.settings.musicVolume = (state.settings.musicVolume + 10) % 110; this.refresh(); });
-    this.button(1210, 540, 380, 65, `${t('sfx')}: ${state.settings.sfxVolume}%`, () => { state.settings.sfxVolume = (state.settings.sfxVolume + 10) % 110; this.refresh(); });
-    this.button(960, 635, 500, 65, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => { state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.refresh(); });
-    this.button(960, 720, 500, 65, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => { state.settings.showHints = !state.settings.showHints; this.refresh(); });
+    this.button(710, 380, 380, 65, `${t('music')}: ${state.settings.musicVolume}%`, () => { state.settings.musicVolume = (state.settings.musicVolume + 10) % 110; this.refresh(); });
+    this.button(1210, 380, 380, 65, `${t('sfx')}: ${state.settings.sfxVolume}%`, () => { state.settings.sfxVolume = (state.settings.sfxVolume + 10) % 110; this.refresh(); });
+    this.button(960, 455, 500, 65, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => { state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.refresh(); });
+    this.button(960, 530, 500, 65, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => { state.settings.showHints = !state.settings.showHints; this.refresh(); });
     const qualityLabel = state.settings.quality === 'auto' ? 'qualityAuto' : state.settings.quality === 'high' ? 'qualityHigh' : 'qualityLow';
-    this.button(710, 805, 380, 65, `${t('quality')}: ${t(qualityLabel)}`, () => {
+    this.button(710, 605, 380, 65, `${t('quality')}: ${t(qualityLabel)}`, () => {
       const choices = ['auto', 'high', 'low'] as const;
       state.settings.quality = choices[(choices.indexOf(state.settings.quality) + 1) % choices.length];
       this.refresh();
     });
-    this.button(1210, 805, 380, 65, `${t('insects')}: ${t(state.settings.insectStyle === 'gang' ? 'gang' : 'classics')}`, () => {
+    this.button(1210, 605, 380, 65, `${t('insects')}: ${t(state.settings.insectStyle === 'gang' ? 'gang' : 'classics')}`, () => {
       state.settings.insectStyle = state.settings.insectStyle === 'gang' ? 'classic' : 'gang';
       this.refresh();
     });
-    this.button(960, 890, 500, 65, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => {
+    this.button(960, 680, 500, 65, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => {
       state.settings.reducedMotion = !state.settings.reducedMotion;
       this.refresh();
     });
-    this.button(960, 985, 300, 80, t('accept'), () => this.back());
+    const touchChoice = state.settings.touchControls === 'auto' ? 'qualityAuto' : state.settings.touchControls === 'on' ? 'on' : 'off';
+    this.button(960, 755, 500, 65, `${t('touchControls')}: ${t(touchChoice)}`, () => {
+      const choices = ['auto', 'on', 'off'] as const;
+      state.settings.touchControls = choices[(choices.indexOf(state.settings.touchControls) + 1) % choices.length];
+      this.refresh();
+    });
+    this.button(960, 885, 300, 80, t('accept'), () => this.back());
   }
   private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }
 }

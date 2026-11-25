@@ -20,6 +20,7 @@ export interface MatchConfig {
 export interface Settings {
   volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean;
   quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic'; reducedMotion: boolean;
+  touchControls: 'auto' | 'on' | 'off';
 }
 
 export const defaultMatch: MatchConfig = {
@@ -32,7 +33,7 @@ function prefersReducedMotion(): boolean {
   catch { return false; }
 }
 export const defaultSettings: Settings = {
-  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(),
+  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(), touchControls: 'auto',
 };
 
 function read(key: string): unknown {
@@ -58,6 +59,7 @@ export function loadSettings(): Settings {
     quality: choice(data.quality, ['auto', 'high', 'low'] as const, defaultSettings.quality),
     insectStyle: choice(data.insectStyle, ['gang', 'classic'] as const, defaultSettings.insectStyle),
     reducedMotion: typeof data.reducedMotion === 'boolean' ? data.reducedMotion : defaultSettings.reducedMotion,
+    touchControls: choice(data.touchControls, ['auto', 'on', 'off'] as const, defaultSettings.touchControls),
   };
 }
 export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {

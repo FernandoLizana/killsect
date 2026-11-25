@@ -6,9 +6,12 @@ export type KeyBindings = Record<string, KeyState>;
 export interface InputProvider { read(): InputState }
 
 export class InputSource implements InputProvider {
+  suspended = false;
+
   constructor(private readonly keys: KeyBindings, private readonly pointerDown: () => boolean) {}
 
   read(): InputState {
+    if (this.suspended) return { walk: 0, jump: false, aim: 0, charge: false };
     const fire = this.pointerDown() || this.keys.ENTER.isDown;
     return {
       walk: Number(this.keys.D.isDown || this.keys.RIGHT.isDown) - Number(this.keys.A.isDown || this.keys.LEFT.isDown),

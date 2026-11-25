@@ -29,6 +29,7 @@ import { Backdrop } from '../fx/Backdrop';
 import { hd2d2Scenes, sceneForLevel } from '../fx/hd2d2Scenes';
 import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
+import { isTouchDevice } from '../ui/device';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
 import { hitscan } from '../weapons/hitscan';
@@ -83,7 +84,8 @@ export class Game extends Phaser.Scene {
   private terrain!: TerrainWorld;
   private hint!: Phaser.GameObjects.Text;
   private inputSource!: InputProvider;
-  private liveInput!: InputProvider;
+  private liveInput!: InputSource;
+  private liveKeys!: KeyBindings;
   private replay: Replay | null = null;
   private jumpHeld = false;
   private weapon!: WeaponDef;
@@ -92,6 +94,7 @@ export class Game extends Phaser.Scene {
   private inventory: Record<string, { ammo: number | 'infinite'; delay: number }>[] = [];
   private pendingWeapon: string | null = null;
   private uiPointer = false;
+  private menuInputLatch = false;
   private fuseMs = 3000;
   private bounceMode: 'low' | 'high' = 'low';
   private pendingSkip = false;
@@ -115,6 +118,11 @@ export class Game extends Phaser.Scene {
   private wingActive = false;
   private touchFly = false;
   private touchWalk = 0;
+  private touchFire = false;
+  private touchUi = false;
+  private touchUiCreated = false;
+  private autoTouchActivated = false;
+  private touchUiLayer: Phaser.GameObjects.Container | null = null;
   private wingLabel!: Phaser.GameObjects.Text;
   private hazardGraphics!: Phaser.GameObjects.Graphics;
   private weaponGraphics!: Phaser.GameObjects.Graphics;
@@ -251,6 +259,7 @@ export class Game extends Phaser.Scene {
     this.matchStats = data.stats ?? this.match.teams.map(() => ({ kills: 0, damageDealt: 0 }));
     this.damageSources = {}; this.statusSources = {};
     this.jumpHeld = false;
+    this.menuInputLatch = false;
     this.charging = false; this.fireHeld = true; this.cancelCharge = false;
     this.chargeMs = 0; this.starLayers = [];
     this.actors = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
@@ -274,7 +283,8 @@ export class Game extends Phaser.Scene {
     this.objects = new WorldObjects();
     this.clearObjectViews();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
-    this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0;
+    this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0; this.touchFire = false;
+    this.touchUi = false; this.touchUiCreated = false; this.autoTouchActivated = false; this.touchUiLayer = null;
     this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
     this.gangObservedAction = null; this.gangObservedShotCount = 0; this.gangVictoryTeam = -1;
     this.scorches = [];
@@ -407,8 +417,8 @@ export class Game extends Phaser.Scene {
     this.handoffBanner = this.add.text(WIDTH / 2, 135, '', { fontFamily: 'sans-serif', fontSize: '38px', color: '#ffffff', backgroundColor: '#182b3d', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
     this.uiLayer.add(this.handoffBanner);
     this.atmosphereGraphics = this.add.graphics(); this.uiLayer.add(this.atmosphereGraphics);
-    const keys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as KeyBindings;
-    this.liveInput = new InputSource(keys, () => !this.uiPointer && this.input.activePointer.leftButtonDown());
+    this.liveKeys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as KeyBindings;
+    this.liveInput = new InputSource(this.liveKeys, () => this.touchFire || (!this.uiPointer && this.input.activePointer.leftButtonDown()));
     this.inputSource = this.liveInput;
     this.weapons = this.registry.get('weapons') as WeaponRegistry;
     this.inventory = this.match.teams.map((_team, teamIndex) => Object.fromEntries(this.weapons.all().map((weapon) => {
@@ -419,22 +429,29 @@ export class Game extends Phaser.Scene {
     })));
     this.carriedInventory = null;
     this.weapon = this.weapons.get(this.defaultWeaponId())!;
-    this.weaponMenu = new WeaponMenu(this, this.uiLayer, this.availableWeapons(), (id) => { if (!this.isReplayInput() && this.canControlActive()) this.pendingWeapon = id; }, (value) => {
-      if (this.isReplayInput() || !this.canControlActive()) return;
+    this.weaponMenu = new WeaponMenu(this, this.uiLayer, this.availableWeapons(), (id) => { if (this.canOpenWeaponMenu()) this.pendingWeapon = id; }, (value) => {
+      if (!this.canOpenWeaponMenu()) return;
       if (typeof value === 'number') this.fuseMs = value * 1000; else this.bounceMode = value;
-    }, () => { if (!this.isReplayInput() && this.canControlActive()) this.pendingSkip = true; });
-    const uiDown = (): void => { this.uiPointer = true; this.cancelCharge = true; };
-    const uiUp = (): void => { this.uiPointer = false; this.touchFly = false; this.touchWalk = 0; };
+    }, () => { if (this.canOpenWeaponMenu()) this.pendingSkip = true; }, () => this.canOpenWeaponMenu(),
+    () => state.settings.reducedMotion, (open) => { if (!open) this.menuInputLatch = true; });
+    const uiDown = (_pointer: Phaser.Input.Pointer, object: Phaser.GameObjects.GameObject): void => {
+      this.uiPointer = true;
+      if (object.getData('touchFire') !== true && object.getData('weaponMenuButton') !== true && !this.weaponMenu.isOpen) this.cancelCharge = true;
+    };
+    const uiUp = (): void => { this.uiPointer = false; this.touchFly = false; this.touchWalk = 0; this.touchFire = false; };
     this.input.on('gameobjectdown', uiDown); this.input.on('pointerup', uiUp);
     this.events.once('shutdown', () => { this.input.off('gameobjectdown', uiDown); this.input.off('pointerup', uiUp); });
+    this.updateTouchUi();
+    const touchPointer = (pointer: Phaser.Input.Pointer): void => {
+      if (pointer.wasTouch && state.settings.touchControls === 'auto' && !this.touchUi) {
+        this.autoTouchActivated = true;
+        this.updateTouchUi();
+      }
+    };
+    this.input.on('pointerdown', touchPointer);
+    this.events.once('shutdown', () => this.input.off('pointerdown', touchPointer));
     this.wingLabel = this.add.text(1630, 120, '', { fontSize: '24px', color: '#ffffff' });
     this.uiLayer.add(this.wingLabel);
-    for (const [label, x, direction] of [[t('fly'), 1660, 0], ['◀', 1530, -1], ['▶', 1800, 1]] as const) {
-      const button = this.add.text(x, 950, label, { fontSize: '30px', backgroundColor: '#253d55', padding: { x: 18, y: 15 } }).setInteractive({ useHandCursor: true });
-      button.on('pointerdown', () => { if (!this.canControlActive()) return; if (direction === 0) this.touchFly = true; else this.touchWalk = direction; });
-      button.on('pointerout', () => { if (direction === 0) this.touchFly = false; else this.touchWalk = 0; });
-      this.uiLayer.add(button);
-    }
     this.startAction();
     this.hazardGraphics = this.add.graphics();
     this.worldLayer.add(this.hazardGraphics);
@@ -457,11 +474,12 @@ export class Game extends Phaser.Scene {
       sfx.play('explosion', radius);
     }, { carve: (pos, radius) => this.carveTerrain(pos, radius) },
     { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom());
-    this.hint = this.add.text(35, 35, t('gameHint'), {
+    this.hint = this.add.text(35, 35, this.gameHintText(), {
       fontFamily: 'sans-serif',
       fontSize: '28px',
       color: '#e5eaf2',
     });
+    this.hint.setWordWrapWidth(WIDTH - 70);
     this.uiLayer.add(this.hint);
     this.hint.setVisible(state.settings.showHints);
     this.hint.setPosition(35, 90);
@@ -506,23 +524,39 @@ export class Game extends Phaser.Scene {
     this.armCameraReveal([this.cameras.main, backgroundCamera, foregroundCamera], revealCover);
     this.perfEnabled = this.perfEnabled || new URLSearchParams(window.location.search).has('perf');
     if (this.perfEnabled) this.setPerfOverlay(true);
-    const zoomKey = (event: KeyboardEvent): void => this.cameraRig.key(event.key);
-    const wheel = (_pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void => this.cameraRig.wheel(dy);
+    const zoomKey = (event: KeyboardEvent): void => { if (!this.weaponMenu.isOpen) this.cameraRig.key(event.key); };
+    const wheel = (_pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void => { if (!this.weaponMenu.isOpen) this.cameraRig.wheel(dy); };
     this.input.keyboard!.on('keydown', zoomKey); this.input.on('wheel', wheel);
     this.events.once('shutdown', () => { this.input.keyboard!.off('keydown', zoomKey); this.input.off('wheel', wheel); });
     const keyboard = this.input.keyboard!;
+    keyboard.addCapture('TAB');
+    const panelKey = (event: KeyboardEvent): void => {
+      if (this.weaponMenu.isOpen) { this.weaponMenu.handleKey(event); return; }
+      if (event.key === 'Tab') { event.preventDefault(); this.weaponMenu.toggle(); }
+    };
+    const rightClick = (pointer: Phaser.Input.Pointer): void => {
+      if (pointer.button === 2) this.weaponMenu.toggle();
+    };
+    const contextMenu = (event: MouseEvent): void => event.preventDefault();
+    keyboard.on('keydown', panelKey);
+    this.input.on('pointerdown', rightClick);
+    this.game.canvas.addEventListener('contextmenu', contextMenu);
+    this.events.once('shutdown', () => {
+      keyboard.off('keydown', panelKey); keyboard.removeCapture('TAB');
+      this.input.off('pointerdown', rightClick); this.game.canvas.removeEventListener('contextmenu', contextMenu);
+    });
     const pause = (): void => {
-      if (this.online) { this.requestOnlineExit(); return; }
       if (this.weaponMenu.close()) return;
+      if (this.online) { this.requestOnlineExit(); return; }
       this.charging = false; this.fireHeld = true; this.cancelCharge = true;
       this.scene.pause(); this.scene.launch('Pause');
     };
-    const resume = (): void => { if (this.hint.text !== t('gameHint')) this.hint.setText(t('gameHint')); this.hint.setVisible(state.settings.showHints); };
+    const resume = (): void => { this.updateTouchUi(); this.updateGameHint(); this.hint.setVisible(state.settings.showHints); };
     keyboard.on('keydown-ESC', pause);
-    const togglePerf = (): void => this.setPerfOverlay(!this.perfEnabled);
+    const togglePerf = (): void => { if (!this.weaponMenu.isOpen) this.setPerfOverlay(!this.perfEnabled); };
     if (import.meta.env.DEV) keyboard.on('keydown-F3', togglePerf);
     const replay = (): void => {
-      if (this.online || !this.actions.length || this.replay) return;
+      if (this.weaponMenu.isOpen || this.online || !this.actions.length || this.replay) return;
       this.scene.restart({ match: this.match, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
         replay: { actions: structuredClone(this.actions), failed: false, ticks: 0 } });
     };
@@ -685,6 +719,7 @@ export class Game extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    if (this.weaponMenu?.isOpen && !this.canOpenWeaponMenu()) this.weaponMenu.close();
     this.updatePerfOverlay(delta);
     if (this.replay && !this.ending) {
       for (let i = 0; i < 2000 && this.replay && !this.ending; i++) {
@@ -857,6 +892,67 @@ export class Game extends Phaser.Scene {
 
   private canControlActive(): boolean {
     return !this.online || (this.actors[this.turns?.active]?.team === this.onlineTeam && !this.onlineReplayAction);
+  }
+
+  private gameHintText(): string {
+    return t(this.touchUi ? 'touchGameHint' : 'gameHint');
+  }
+
+  private updateGameHint(): void {
+    if (!this.hint?.active) return;
+    const text = this.gameHintText();
+    if (this.hint.text !== text) this.hint.setText(text);
+  }
+
+  private updateTouchUi(): void {
+    const preference = state.settings.touchControls;
+    const enabled = preference === 'on' || (preference === 'auto' && (this.autoTouchActivated || isTouchDevice()));
+    if (this.touchUi !== enabled) {
+      this.touchUi = enabled;
+      this.weaponMenu?.setTouchMode(enabled);
+      if (enabled) this.createTouchButtons();
+      else {
+        this.touchUiLayer?.setVisible(false);
+        this.touchFly = false; this.touchWalk = 0; this.touchFire = false;
+      }
+    } else if (enabled && !this.touchUiCreated) {
+      this.weaponMenu?.setTouchMode(true);
+      this.createTouchButtons();
+    }
+    if (this.touchUiLayer) this.touchUiLayer.setVisible(enabled);
+    this.updateGameHint();
+  }
+
+  private createTouchButtons(): void {
+    if (this.touchUiCreated || !this.touchUi) return;
+    this.touchUiCreated = true;
+    const controls = this.add.container(0, 0);
+    this.touchUiLayer = controls;
+    this.uiLayer.add(controls);
+    const addButton = (x: number, y: number, size: number, label: string, callback: () => void, pointerOut?: () => void): Phaser.GameObjects.Text => {
+      const button = this.add.text(x, y, label, {
+        fontFamily: 'sans-serif', fontSize: size >= 130 ? '25px' : '28px', color: '#ffffff',
+        backgroundColor: '#253d55', align: 'center', fixedWidth: size, fixedHeight: size,
+        padding: { x: 8, y: 8 },
+      }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+      button.on('pointerdown', callback);
+      if (pointerOut) button.on('pointerout', pointerOut);
+      controls.add(button);
+      return button;
+    };
+    addButton(125, 910, 104, '◀', () => { if (this.canControlActive() && !this.weaponMenu.isOpen) this.touchWalk = -1; }, () => { this.touchWalk = 0; });
+    addButton(265, 910, 112, t('fly'), () => { if (this.canControlActive() && !this.weaponMenu.isOpen) this.touchFly = true; }, () => { this.touchFly = false; });
+    addButton(405, 910, 104, '▶', () => { if (this.canControlActive() && !this.weaponMenu.isOpen) this.touchWalk = 1; }, () => { this.touchWalk = 0; });
+    const fire = addButton(1780, 900, 140, t('fire'), () => {
+      if (this.canControlActive() && !this.weaponMenu.isOpen) this.touchFire = true;
+    });
+    fire.setData('touchFire', true);
+  }
+
+  private canOpenWeaponMenu(): boolean {
+    const active = this.actors[this.turns?.active];
+    return !!active && active.hp > 0 && !this.ending && !this.pendingWeapon && !this.pendingSkip && !this.isReplayInput() && this.canControlActive() &&
+      this.flow.shotMs < 0 && this.shotCount === 0 && !this.charging && this.sprayMs < 0 && this.turnTimeAvailable();
   }
 
   private isReplayInput(): boolean { return Boolean(this.replay || this.onlineReplayAction); }
@@ -1086,6 +1182,12 @@ export class Game extends Phaser.Scene {
   private fixedUpdate(_time: number): void {
     const active = this.actors[this.turns.active];
     if (!active || (this.online && this.onlineRecoverySeq !== null && Date.now() < this.onlineRecoveryDeadline) || (this.online && active.team !== this.onlineTeam && !this.onlineReplayAction)) return;
+    if (this.menuInputLatch) {
+      let held = false;
+      for (const key of Object.values(this.liveKeys)) if (key.isDown) { held = true; break; }
+      if (!held && !this.input.activePointer.leftButtonDown() && !this.touchFly && this.touchWalk === 0 && !this.touchFire) this.menuInputLatch = false;
+    }
+    this.liveInput.suspended = this.weaponMenu.isOpen || this.menuInputLatch;
     const elapsed = Math.floor((this.simTicks + 1) * 1000 / 60) - Math.floor(this.simTicks * 1000 / 60);
     this.simTicks++;
     if (this.ending) return;
@@ -1107,8 +1209,8 @@ export class Game extends Phaser.Scene {
     }
     if (!this.turnTimeAvailable() || active.hp <= 0) this.charging = false;
     const sampled = this.inputSource.read();
-    if (!replayAction) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
-    if (!replayAction && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
+    if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
+    if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
       const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
       if (this.weapon.kind === 'placed') sampled.point = { x: pointer.x, y: pointer.y };
       const center = active.position.clone().add(active.localUp.clone().scale(20));
@@ -1116,7 +1218,7 @@ export class Game extends Phaser.Scene {
     }
     if (!replayAction && this.pendingSkip) sampled.confirmSkip = true;
     this.pendingSkip = false;
-    if (!replayAction && this.cancelCharge) sampled.cancelCharge = true;
+    if (!replayAction && !this.weaponMenu.isOpen && this.cancelCharge) sampled.cancelCharge = true;
     this.cancelCharge = false;
     if (sampled.cancelCharge) { this.charging = false; this.fireHeld = true; }
     active.aimAngle = sampled.pointAngle ?? (this.weapon.aimMode === 'point' ? Phaser.Math.Angle.Wrap(active.aimAngle + sampled.aim * elapsed * 0.002) : Phaser.Math.Clamp(active.aimAngle + sampled.aim * elapsed * 0.002, -Math.PI / 2, Math.PI / 2));
@@ -1332,6 +1434,7 @@ export class Game extends Phaser.Scene {
   }
 
   private startAction(): void {
+    this.weaponMenu?.close();
     this.tick = 0;
     this.shotCount = 0;
     this.wingActive = false; this.wingEnergy = 0;
@@ -1784,6 +1887,7 @@ export class Game extends Phaser.Scene {
     const flame = this.simParticles.pool.find((particle) => particle?.kind === 'fire');
     this.lightRig.update(delta, time, this.projectiles.bodies, this.glowSources, flame ?? undefined, this.surfaceProps.glowSources);
     this.postFx.update(delta);
+    this.liveInput.suspended = this.weaponMenu.isOpen || this.menuInputLatch;
     const liveInput = this.liveInput.read();
     const canBreathe = this.projectiles.bodies.length === 0 && !this.charging && this.walkDirection === 0 && this.touchWalk === 0
       && liveInput.walk === 0 && liveInput.aim === 0 && !liveInput.charge;
