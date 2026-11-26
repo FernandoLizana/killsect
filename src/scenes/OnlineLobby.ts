@@ -704,7 +704,7 @@ export class OnlineLobby extends Phaser.Scene {
   }
 
   private teamHtml(team: TeamProfile): string {
-    const emblem = { leaf: '🍃', flower: '✿', star: '★', moon: '☾', sun: '☀', acorn: '🌰' }[team.emblem.icon];
+    const emblem = { leaf: '🍃', flower: '✿', star: '★', moon: '☾', sun: '☀', acorn: '🌰', cocoon: '🥚', firefly: '✨' }[team.emblem.icon];
     const color = `#${trimHex(team.emblem.color).toString(16).padStart(6, '0')}`;
     const portrait = textureDataUrl(this, getSpeciesDef(team.species).portraitKey);
     const faction = team.faction ? `<img src="${escapeHtml(textureDataUrl(this, factionEmblemTexture(this, team.faction)))}" alt=""><span>${escapeHtml(factionName(team.faction))}</span>` : '';

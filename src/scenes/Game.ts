@@ -236,6 +236,7 @@ export class Game extends Phaser.Scene {
   private round = 1;
   private matchMs = 0;
   private ending = false;
+  private matchEndHandled = false;
   private suddenDeathStarted = false;
   private worldHalf = WORLD_HALF;
   private handoffBanner!: Phaser.GameObjects.Text;
@@ -346,7 +347,7 @@ export class Game extends Phaser.Scene {
     this.match.planetPreset = this.level.planets[0]?.preset ?? this.match.planetPreset;
     this.onlinePlayerId = data.playerId ?? ''; this.onlinePlayerToken = data.playerToken ?? (this.online ? sessionStorage.getItem('killsect.online.token') ?? '' : '');
     this.onlineTeam = this.onlineStart?.roster.find((player) => player.id === this.onlinePlayerId)?.team ?? this.onlineStart?.roster.findIndex((player) => player.id === this.onlinePlayerId) ?? 0;
-    this.scores = data.scores ?? this.match.teams.map(() => 0); this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false;
+    this.scores = data.scores ?? this.match.teams.map(() => 0); this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false; this.matchEndHandled = false;
     this.worldHalf = data.worldHalf ?? this.level.worldHalf ?? WORLD_HALF; this.suddenDeathStarted = data.suddenDeathStarted ?? false;
     this.carriedInventory = data.inventory ? structuredClone(data.inventory) : null;
     this.matchStats = createMatchStats(this.match.teams.length, data.stats ?? []);
@@ -1151,7 +1152,11 @@ export class Game extends Phaser.Scene {
     if (this.replay || !this.lightRig.high || this.autoQualityDowngraded || !this.weaponFx.beginTrails(now)) return;
     for (let index = 0; index < this.projectiles.bodyCount; index++) {
       const body = this.projectiles.bodyAt(index);
-      if (body) this.weaponFx.trail(body.weaponId, body.pos, body.vel.x, body.vel.y);
+      if (body) {
+        const ownerTeam = this.actors.find((actor) => actor.id === body.ownerId)?.team;
+        const tint = ownerTeam === undefined ? undefined : this.profileForTeam(ownerTeam).trailTint;
+        this.weaponFx.trail(body.weaponId, body.pos, body.vel.x, body.vel.y, tint);
+      }
     }
     for (let index = 0; index < this.objects.bodies.length; index++) {
       const body = this.objects.bodies[index]!;
@@ -1865,7 +1870,7 @@ export class Game extends Phaser.Scene {
     const scores = [...this.flow.scores];
     if (forfeit && winner >= 0) scores[winner] = (scores[winner] ?? 0) + 1;
     this.clearOnlineSession();
-    this.scene.start('Score', { match: this.match, scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(scores), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+    this.scene.start('Score', { match: this.match, scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(scores), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId, finishedMatch: !forfeit && !this.replaySession && !this.replay, actions: this.actions });
   }
 
   private fixedUpdate(_time: number): void {
@@ -2655,13 +2660,15 @@ export class Game extends Phaser.Scene {
   }
 
   private endMatch(winner: number, snapshotAlreadyQueued = false): void {
+    if (this.matchEndHandled) return;
+    this.matchEndHandled = true;
     if (this.online && !snapshotAlreadyQueued) this.queueOnlineSnapshot(this.actions.at(-1)!);
     this.ending = true; sfx.play('win');
     if (this.online) {
       const finish = this.persistOnlineFinish(winner);
       this.onlineResultHandled = true;
       this.clearOnlineSession();
-      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, finish, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, finish, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId, finishedMatch: !this.replaySession && !this.replay, actions: this.actions });
       return;
     }
     let nemesisTaunt: string | undefined;
@@ -2673,7 +2680,7 @@ export class Game extends Phaser.Scene {
       if (playerWon === true) nemesisTaunt = selectNemesisTaunt('rivalLoses');
       else if (playerWon === false) nemesisTaunt = selectNemesisTaunt('rivalWins');
     }
-    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId, ...(nemesisTaunt ? { nemesisTaunt } : {}) });
+    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId, finishedMatch: !this.replaySession && !this.replay, actions: this.actions, ...(nemesisTaunt ? { nemesisTaunt } : {}) });
   }
 
   private nemesisDamageCategory(): NemesisWeaponCategory | null {

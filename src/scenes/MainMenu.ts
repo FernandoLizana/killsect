@@ -6,7 +6,9 @@ import { FONT_TITLE, palette } from '../ui/theme';
 import { createMenuBackdrop, type MenuBackdrop } from './menuBackdrop';
 import { hasGang } from '../assets/gangSprites';
 import { getInstallPresentation, onInstallStateChange, promptInstall } from '../pwa/install';
-import { createNemesisMatch } from '../nemesis/nemesis';
+import { createNemesisMatch, nemesisDefinitions, type NemesisId } from '../nemesis/nemesis';
+import { getDailyChallenges } from '../progress/daily';
+import { hasProgressUnlock, loadProgress } from '../progress/progress';
 
 type CardIcon = 'local' | 'online' | 'ranking' | 'how' | 'options' | 'credits';
 type IconPixel = [number, number, number, number, number];
@@ -77,6 +79,7 @@ export class MainMenu extends MenuScene {
     }
     this.drawTitle();
     if (this.showTrainingOffer) {
+      this.renderDailyChallenges();
       this.panel(960, 535, 760, 390);
       this.text(960, 435, t('trainingOffer'), 36, palette.amber, FONT_TITLE).setWordWrapWidth(680);
       this.text(960, 510, t('trainingOfferDesc'), 25, '#d7e4ca').setWordWrapWidth(650);
@@ -85,6 +88,7 @@ export class MainMenu extends MenuScene {
       return;
     }
     this.addWalkingInsect();
+    this.renderDailyChallenges();
     prepareMenuIcons(this);
     let activeDescription: TextKey = 'localDesc';
     const description = this.text(960, 890, t(activeDescription), 28);
@@ -101,6 +105,9 @@ export class MainMenu extends MenuScene {
     const nemesisCard = this.button(960, 255, 720, 78, t('nemesisCard'), () => this.startNemesisDuel(),
       () => updateDescription('nemesisCardDesc'), true);
     nemesisCard.add(this.add.image(-310, 0, 'menu-icon-local').setDisplaySize(36, 36));
+    if (hasProgressUnlock('nemesis-avispa')) {
+      this.button(1740, 340, 300, 58, t('nemesisAvispa'), () => this.startNemesisDuel('avispa'), undefined, true);
+    }
     const trainingCard = this.button(1530, 255, 360, 78, t('trainingMenu'), () => this.startTraining(),
       () => updateDescription('trainingMenuDesc'), true);
     trainingCard.add(this.add.image(-145, 0, 'menu-icon-how').setDisplaySize(34, 34));
@@ -135,10 +142,23 @@ export class MainMenu extends MenuScene {
   update(time: number, delta: number): void { this.menuBackdrop?.update(time, delta); }
   applyGraphicsSettings(): void { this.menuBackdrop?.applySettings(); }
 
-  private startNemesisDuel(): void {
+  private startNemesisDuel(id: NemesisId = 'carnicero'): void {
     const scheme = structuredClone(state.scheme);
-    const match = createNemesisMatch({ ...structuredClone(state.match), scheme }, 'carnicero', t('nemesisCarnicero'));
+    const match = createNemesisMatch({ ...structuredClone(state.match), scheme }, id, t(nemesisDefinitions[id].nameKey));
     this.startScene('NemesisIntro', { match, scheme: match.scheme });
+  }
+
+  private renderDailyChallenges(): void {
+    const progress = loadProgress();
+    this.panel(190, 560, 350, 430);
+    this.text(190, 390, t('dailyHeading'), 24, palette.amber, FONT_TITLE);
+    getDailyChallenges(progress.daily.date).forEach((challenge, index) => {
+      const y = 470 + index * 100;
+      const done = progress.daily.done.includes(challenge.id);
+      this.text(48, y, done ? '✓' : '○', 25, done ? '#9ce17b' : '#a7c7d8');
+      this.text(218, y, t(challenge.labelKey), 17, '#e5eaf2').setWordWrapWidth(265);
+      this.text(218, y + 34, `+${challenge.reward} ${t('nectarUnit')}`, 14, '#ffdc77');
+    });
   }
 
   private startTraining(): void {

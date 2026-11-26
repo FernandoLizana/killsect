@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { viewRandom } from '../fx/viewRandom';
 import { t, type TextKey } from '../i18n';
+import { hasProgressUnlock } from '../progress/progress';
 import type { SpeciesId } from '../game/species';
 
 export const FACTION_IDS = ['garden-mafia', 'ant-empire', 'cockroach-syndicate', 'swamp-mercenaries'] as const;
@@ -13,24 +14,25 @@ export interface FactionDefinition {
   secondary: number;
   species: SpeciesId;
   barkKeys: readonly [TextKey, TextKey, TextKey, TextKey];
+  barkPackKeys: readonly [TextKey, TextKey];
 }
 
 export const factions: Record<FactionId, FactionDefinition> = {
   'garden-mafia': {
     id: 'garden-mafia', nameKey: 'factionGardenMafia', primary: 0xd55763, secondary: 0x263346, species: 'ladybug',
-    barkKeys: ['factionGardenBark1', 'factionGardenBark2', 'factionGardenBark3', 'factionGardenBark4'],
+    barkKeys: ['factionGardenBark1', 'factionGardenBark2', 'factionGardenBark3', 'factionGardenBark4'], barkPackKeys: ['factionGardenBark5', 'factionGardenBark6'],
   },
   'ant-empire': {
     id: 'ant-empire', nameKey: 'factionAntEmpire', primary: 0xd69b36, secondary: 0x473b2f, species: 'ant',
-    barkKeys: ['factionAntBark1', 'factionAntBark2', 'factionAntBark3', 'factionAntBark4'],
+    barkKeys: ['factionAntBark1', 'factionAntBark2', 'factionAntBark3', 'factionAntBark4'], barkPackKeys: ['factionAntBark5', 'factionAntBark6'],
   },
   'cockroach-syndicate': {
     id: 'cockroach-syndicate', nameKey: 'factionCockroachSyndicate', primary: 0x38a797, secondary: 0x263e39, species: 'cockroach',
-    barkKeys: ['factionRoachBark1', 'factionRoachBark2', 'factionRoachBark3', 'factionRoachBark4'],
+    barkKeys: ['factionRoachBark1', 'factionRoachBark2', 'factionRoachBark3', 'factionRoachBark4'], barkPackKeys: ['factionRoachBark5', 'factionRoachBark6'],
   },
   'swamp-mercenaries': {
     id: 'swamp-mercenaries', nameKey: 'factionSwampMercenaries', primary: 0x91a34b, secondary: 0x31443a, species: 'dragonfly',
-    barkKeys: ['factionSwampBark1', 'factionSwampBark2', 'factionSwampBark3', 'factionSwampBark4'],
+    barkKeys: ['factionSwampBark1', 'factionSwampBark2', 'factionSwampBark3', 'factionSwampBark4'], barkPackKeys: ['factionSwampBark5', 'factionSwampBark6'],
   },
 };
 
@@ -41,7 +43,8 @@ export function sanitizeFactionId(value: unknown): FactionId | undefined {
 export function factionName(id: FactionId): string { return t(factions[id].nameKey); }
 
 export function selectFactionBark(id: FactionId): string {
-  const keys = factions[id].barkKeys;
+  const unlockId = `bark-${id}`;
+  const keys: readonly TextKey[] = hasProgressUnlock(unlockId) ? [...factions[id].barkKeys, ...factions[id].barkPackKeys] : factions[id].barkKeys;
   return t(keys[Math.floor(viewRandom() * keys.length)]!);
 }
 

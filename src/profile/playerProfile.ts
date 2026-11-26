@@ -1,5 +1,6 @@
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
 import { t } from '../i18n';
+import { hasProgressUnlock } from '../progress/progress';
 import { sanitizeFactionId, type FactionId } from './factions';
 
 export const PROFILE_KEY = 'killsect.profile';
@@ -9,14 +10,21 @@ export const TRIM_COLORS: Record<TeamTrim, number> = {
   cyan: 0x36d6e7, magenta: 0xf05aa8, lime: 0xa5df46, amber: 0xffc247,
   violet: 0xa58aff, coral: 0xff786b, turquoise: 0x38d7b6, bone: 0xf0e5c7,
 };
-export const ACCESSORY_IDS = ['acorn-helmet', 'leaf-beret', 'dewdrop', 'pom-pom-antennae', 'bandana', 'petal-crown', 'pilot-goggles', 'petal-hood', 'mushroom-hat', 'monocle', 'headphones', 'champion-band'] as const;
+export const ACCESSORY_IDS = ['acorn-helmet', 'leaf-beret', 'dewdrop', 'pom-pom-antennae', 'bandana', 'petal-crown', 'pilot-goggles', 'petal-hood', 'mushroom-hat', 'monocle', 'headphones', 'champion-band', 'moss-cape', 'berry-cap', 'crystal-crown', 'star-mantle'] as const;
 export type AccessoryId = typeof ACCESSORY_IDS[number];
-export const TOMBSTONE_IDS = ['cocoon', 'pebble', 'dry-leaf', 'acorn', 'wilted-flower'] as const;
+export const TOMBSTONE_IDS = ['cocoon', 'pebble', 'dry-leaf', 'acorn', 'wilted-flower', 'gold'] as const;
 export type TombstoneId = typeof TOMBSTONE_IDS[number];
+export const SHOT_TRAIL_TINTS = ['nectar', 'moon', 'crystal'] as const;
+export type ShotTrailTint = typeof SHOT_TRAIL_TINTS[number];
 export const VOICE_IDS = ['chirp', 'buzz', 'croak', 'bell'] as const;
 export type VoiceId = typeof VOICE_IDS[number];
-export const EMBLEM_ICONS = ['leaf', 'flower', 'star', 'moon', 'sun', 'acorn'] as const;
+export const EMBLEM_ICONS = ['leaf', 'flower', 'star', 'moon', 'sun', 'acorn', 'cocoon', 'firefly'] as const;
 export type EmblemIcon = typeof EMBLEM_ICONS[number];
+
+const accessoryUnlocks: Partial<Record<AccessoryId, string>> = {
+  'moss-cape': 'accessory-moss-cape', 'berry-cap': 'accessory-berry-cap',
+  'crystal-crown': 'accessory-crystal-crown', 'star-mantle': 'accessory-star-mantle',
+};
 
 export interface TeamProfile {
   name: string;
@@ -25,6 +33,7 @@ export interface TeamProfile {
   insectNames: string[];
   accessory: AccessoryId;
   insectAccessories?: AccessoryId[];
+  trailTint?: ShotTrailTint;
   victoryLine?: string;
   tombstone: TombstoneId;
   emblem: { icon: EmblemIcon; color: TeamTrim };
@@ -75,22 +84,34 @@ function cleanTeam(value: unknown, fallback: TeamProfile): TeamProfile {
   const insectAccessories: AccessoryId[] | undefined = Array.isArray(data.insectAccessories) ? [] : undefined;
   if (insectAccessories && Array.isArray(data.insectAccessories)) {
     data.insectAccessories.slice(0, 4).forEach((accessory, index) => {
-      if (ACCESSORY_IDS.includes(accessory as AccessoryId)) insectAccessories[index] = accessory as AccessoryId;
+      if (!ACCESSORY_IDS.includes(accessory as AccessoryId)) return;
+      const id = accessory as AccessoryId;
+      insectAccessories[index] = accessoryUnlocks[id] && !hasProgressUnlock(accessoryUnlocks[id]!) ? fallback.accessory : id;
     });
   }
   while (insectNames.length < 4) insectNames.push('');
   const name = cleanText(data.name, 16);
   const victoryLine = cleanText(data.victoryLine, 40);
+  const accessory = choice(data.accessory, ACCESSORY_IDS, fallback.accessory);
+  const safeAccessory = accessoryUnlocks[accessory] && !hasProgressUnlock(accessoryUnlocks[accessory]!) ? fallback.accessory : accessory;
+  const emblemIcon = choice(emblem.icon, EMBLEM_ICONS, fallback.emblem.icon);
+  const safeEmblemIcon = (emblemIcon === 'cocoon' && !hasProgressUnlock('emblem-cocoon')) || (emblemIcon === 'firefly' && !hasProgressUnlock('emblem-firefly'))
+    ? fallback.emblem.icon : emblemIcon;
+  const tombstone = choice(data.tombstone, TOMBSTONE_IDS, fallback.tombstone);
+  const safeTombstone = tombstone === 'gold' && !hasProgressUnlock('tombstone-gold') ? fallback.tombstone : tombstone;
+  const trailTint = choice(data.trailTint, SHOT_TRAIL_TINTS, undefined);
+  const trailUnlocked = trailTint === undefined || hasProgressUnlock(`trail-${trailTint}`);
   return {
     name: name.length >= 3 ? name : fallback.name,
     species: choice(data.species, SPECIES_IDS, fallback.species),
     color: choice(data.color, TEAM_TRIMS, fallback.color),
     insectNames,
-    accessory: choice(data.accessory, ACCESSORY_IDS, fallback.accessory),
+    accessory: safeAccessory,
     ...(insectAccessories ? { insectAccessories } : {}),
+    ...(trailTint && trailUnlocked ? { trailTint } : {}),
     ...(victoryLine ? { victoryLine } : {}),
-    tombstone: choice(data.tombstone, TOMBSTONE_IDS, fallback.tombstone),
-    emblem: { icon: choice(emblem.icon, EMBLEM_ICONS, fallback.emblem.icon), color: choice(emblem.color, TEAM_TRIMS, fallback.emblem.color) },
+    tombstone: safeTombstone,
+    emblem: { icon: safeEmblemIcon, color: choice(emblem.color, TEAM_TRIMS, fallback.emblem.color) },
     voice: choice(data.voice, VOICE_IDS, fallback.voice),
     ...(faction ? { faction } : {}),
   };
@@ -145,6 +166,7 @@ export function profilePayload(profile: PlayerProfile, activeTeam = profile.acti
     team: { name: team.name, species: team.species, color: team.color, insectNames: [...team.insectNames], accessory: team.accessory,
       insectAccessories: Array.from({ length: 4 }, (_, index) => team.insectAccessories?.[index] ?? team.accessory),
       victoryLine: team.victoryLine ?? '', tombstone: team.tombstone, emblem: { icon: team.emblem.icon, color: team.emblem.color }, voice: team.voice,
+      ...(team.trailTint ? { trailTint: team.trailTint } : {}),
       ...(team.faction ? { faction: team.faction } : {}) },
   };
 }

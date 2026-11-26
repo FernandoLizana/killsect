@@ -2,6 +2,7 @@ import type { Vec2 } from '../weapons/types';
 import { Particles, type WeaponParticleKind } from './Particles';
 import { LightRig } from './LightRig';
 import { CameraRig } from '../game/CameraRig';
+import type { ShotTrailTint } from '../profile/playerProfile';
 
 interface ParticleRecipe { kind: WeaponParticleKind; color: number; count: number; speed: number; size: number; life: number }
 interface WeaponFxProfile { color: number; radius: number; shake: number; trail: readonly ParticleRecipe[]; impact: readonly ParticleRecipe[] }
@@ -20,14 +21,16 @@ const profiles: Record<string, WeaponFxProfile> = {
   wings: { color: 0xc7a8fa, radius: 20, shake: 0.1, trail: [{ kind: 'scale', color: 0xe5ccff, count: 2, speed: 28, size: 2, life: 700 }], impact: [{ kind: 'scale', color: 0xe7d2ff, count: 8, speed: 65, size: 3, life: 600 }] },
 };
 
+const trailTintColors: Record<ShotTrailTint, number> = { nectar: 0xf0c744, moon: 0xa9a5f2, crystal: 0x65dce8 };
+
 export class WeaponFx {
   private nextTrail = 0;
   constructor(private readonly particles: Particles, private readonly lights: LightRig, private readonly camera: CameraRig) {}
 
-  trail(id: string, pos: Vec2, vx = 0, vy = 0): void {
+  trail(id: string, pos: Vec2, vx = 0, vy = 0, tint?: ShotTrailTint): void {
     const profile = profiles[id === 'larva' ? 'egg_sac' : id];
     if (!profile) return;
-    for (const recipe of profile.trail) this.particles.emitWeapon(pos, recipe.kind, recipe.color, recipe.count, recipe.speed, recipe.size, recipe.life, -vx * 0.05, -vy * 0.05);
+    for (const recipe of profile.trail) this.particles.emitWeapon(pos, recipe.kind, tint ? trailTintColors[tint] : recipe.color, recipe.count, recipe.speed, recipe.size, recipe.life, -vx * 0.05, -vy * 0.05);
   }
 
   beginTrails(now: number): boolean {

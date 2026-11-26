@@ -147,6 +147,24 @@ function drawAccessory(graphics: Phaser.GameObjects.Graphics, accessory: Accesso
     graphics.lineStyle(2, ink).strokeRect(-12, -51, 24, 6);
     graphics.fillStyle(0xf8e8ab).fillTriangle(-4, -54, 4, -54, 0, -61).fillTriangle(-4, -54, 0, -49, 4, -54);
     graphics.lineStyle(1.5, ink).lineBetween(-4, -54, 0, -61).lineBetween(0, -61, 4, -54).lineBetween(-4, -54, 4, -54);
+  } else if (accessory === 'moss-cape') {
+    graphics.fillStyle(0x527b48).fillTriangle(-16, -43, 16, -43, 0, -21);
+    graphics.lineStyle(2, ink).lineBetween(-16, -43, 0, -21).lineBetween(16, -43, 0, -21);
+    graphics.lineStyle(2, 0xa2c879).lineBetween(0, -40, 0, -27).lineBetween(0, -35, -7, -39).lineBetween(0, -32, 7, -37);
+  } else if (accessory === 'berry-cap') {
+    graphics.fillStyle(0xd94e69).fillEllipse(0, -55, 27, 16);
+    graphics.lineStyle(2, ink).strokeEllipse(0, -55, 27, 16);
+    graphics.fillStyle(0xffe6a4).fillCircle(-7, -57, 2).fillCircle(2, -60, 2).fillCircle(8, -53, 2);
+    graphics.lineStyle(3, 0x527c43).lineBetween(0, -63, 2, -69);
+    graphics.fillStyle(0x7db75a).fillEllipse(-5, -67, 10, 5);
+  } else if (accessory === 'crystal-crown') {
+    graphics.fillStyle(0x6dd6df).fillTriangle(-13, -52, -8, -66, -2, -52).fillTriangle(-5, -52, 2, -72, 9, -52).fillTriangle(5, -52, 13, -65, 16, -52);
+    graphics.lineStyle(2, ink).lineBetween(-13, -52, -8, -66).lineBetween(-8, -66, -2, -52).lineBetween(-5, -52, 2, -72).lineBetween(2, -72, 9, -52).lineBetween(5, -52, 13, -65).lineBetween(13, -65, 16, -52).lineBetween(-13, -52, 16, -52);
+    graphics.fillStyle(0xe6ffff).fillCircle(2, -68, 2);
+  } else if (accessory === 'star-mantle') {
+    graphics.fillStyle(0x293d68).fillTriangle(-15, -45, 15, -45, 0, -21);
+    graphics.lineStyle(2, 0x8977d6).lineBetween(-15, -45, 0, -21).lineBetween(15, -45, 0, -21);
+    graphics.fillStyle(0xffe48a).fillCircle(-5, -39, 2).fillCircle(6, -34, 2).fillCircle(0, -28, 2);
   }
 }
 
@@ -538,6 +556,10 @@ export function createTombstone(scene: Phaser.Scene, position: Phaser.Math.Vecto
     stone.fillStyle(0x9c6a37).fillEllipse(0, 2, 25, 31).lineStyle(3, ink).strokeEllipse(0, 2, 25, 31);
     stone.fillStyle(0xc79a55).fillEllipse(0, -8, 31, 12).lineStyle(2, ink).strokeEllipse(0, -8, 31, 12);
     stone.lineStyle(3, 0x60432d).lineBetween(0, -14, 2, -20);
+  } else if (id === 'gold') {
+    stone.fillStyle(0xc89b3c).fillRoundedRect(-15, -17, 30, 34, 8);
+    stone.lineStyle(3, ink).strokeRoundedRect(-15, -17, 30, 34, 8).lineStyle(2, 0xffe89b).strokeRoundedRect(-10, -12, 20, 24, 5);
+    stone.fillStyle(0xffe89b).fillTriangle(0, -10, -5, -2, 5, -2).fillTriangle(-5, -2, 0, 7, 5, -2);
   } else {
     stone.lineStyle(3, 0x537448).lineBetween(0, 8, 0, -8).lineBetween(0, -2, -8, -10).lineBetween(0, -4, 8, -12);
     for (const [x, y, color] of [[-8, -10, 0xc9819b], [8, -12, 0xdf9e72], [0, -17, 0xe7bd65]] as const) {

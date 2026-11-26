@@ -14,6 +14,9 @@ import { MenuScene } from './menu';
 import { FONT_TITLE } from '../ui/theme';
 import { teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 import { createMatchStats, insectMatchStats, type InsectMatchStats, type TeamMatchStats } from '../game/matchStats';
+import { awardMatchProgress, hasProgressUnlock, PROGRESS_UNLOCKS, rankThreshold, type MatchProgressResult, type RankId } from '../progress/progress';
+import { completedDailyChallenges, getDailyChallenges } from '../progress/daily';
+import type { TurnAction } from '../game/TurnAction';
 
 const weaponNameKeys: Record<string, TextKey> = {
   bazooka: 'bazooka', gall_grenade: 'gall', egg_sac: 'eggSac', formic_spit: 'spit', hopper_kick: 'kick',
@@ -31,6 +34,12 @@ const scoreAwards: ScoreAward[] = [
   { title: 'awardBadAim', reason: 'awardReasonBadAim', value: (stats) => Math.max(0, stats.shotsFired - stats.hits) },
   { title: 'awardBiggestHit', reason: 'awardReasonBiggestHit', value: (stats) => stats.biggestHit },
 ];
+const rankKeys: Record<RankId, TextKey> = { larva: 'rankLarva', pupa: 'rankPupa', worker: 'rankWorker', soldier: 'rankSoldier', queen: 'rankQueen' };
+
+function nextPlanetSeed(previous: number): number {
+  const seed = Math.floor(Math.random() * 0x1_0000_0000) >>> 0;
+  return seed === previous ? (seed + 1) >>> 0 : seed;
+}
 
 export interface ScoreEntry {
   teamIndex: number;
@@ -70,9 +79,12 @@ export class Score extends MenuScene {
   private playlistOffset = 0;
   private playlistAnchorId = '';
   private nemesisTaunt?: string;
+  private progressReward!: MatchProgressResult;
+  private actions: TurnAction[] = [];
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; victoryLines?: (string | undefined)[]; scoreEntries?: ScoreEntry[]; matchStats?: Partial<TeamMatchStats>[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string; nemesisTaunt?: string }): void {
-    this.activeTab = 0; this.voicePlayed = false; this.scoreSaveStatus = 'saving';
+  protected initialSelection(): number { return 5; }
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; victoryLines?: (string | undefined)[]; scoreEntries?: ScoreEntry[]; matchStats?: Partial<TeamMatchStats>[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string; nemesisTaunt?: string; finishedMatch?: boolean; actions?: TurnAction[] }): void {
+    this.activeTab = 4; this.voicePlayed = false; this.scoreSaveStatus = 'saving';
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
     this.roomCode = data.roomCode ?? ''; this.playerToken = data.playerToken ?? ''; this.finish = data.finish;
     this.killCounts = data.killCounts ?? []; this.topKillerName = data.topKillerName ?? '';
@@ -81,6 +93,17 @@ export class Score extends MenuScene {
     this.matchStats = createMatchStats(this.match.teams.length, data.matchStats ?? []);
     this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId ?? data.match.levelId; this.schemeId = data.schemeId;
     this.playlistOffset = data.playlistOffset ?? 0; this.playlistAnchorId = data.playlistAnchorId ?? data.match.levelId;
+    this.actions = data.actions ?? [];
+    const dailyDone = data.finishedMatch === true ? completedDailyChallenges(getDailyChallenges(), {
+      match: this.match, matchStats: this.matchStats, actions: this.actions, localTeam: this.localTeam,
+      winner: this.winner, levelId: this.levelId ?? this.match.levelId,
+    }) : [];
+    this.progressReward = awardMatchProgress({
+      finished: data.finishedMatch === true, won: this.winner >= 0 && this.winner === this.localTeam,
+      kills: this.matchStats[this.localTeam]?.kills ?? 0,
+      awards: this.awardWinners().filter((award) => award.teamIndex === this.localTeam).length,
+      nemesisBeaten: Boolean(this.match.nemesis && this.winner === this.localTeam), dailyDone,
+    });
   }
   create(): void { super.create(); void this.postScores(); }
   protected back(): void { this.startScene('MainMenu'); }
@@ -104,22 +127,76 @@ export class Score extends MenuScene {
       this.layer.add(bubble);
       this.text(960, 99, victoryLine, 20, `#${color.toString(16).padStart(6, '0')}`).setWordWrapWidth(600);
     }
-    this.tabs(['scoreTabSummary', 'scoreTabTeams', 'scoreTabInsects', 'scoreTabTimeline'], this.activeTab, (index) => {
+    this.tabs(['scoreTabSummary', 'scoreTabTeams', 'scoreTabInsects', 'scoreTabTimeline', 'scoreTabRewards'], this.activeTab, (index) => {
       this.activeTab = index;
       this.refresh();
     }, victoryLine ? 160 : 145);
     if (this.activeTab === 0) this.renderSummary();
     else if (this.activeTab === 1) this.renderTeamStats();
     else if (this.activeTab === 2) this.renderInsectStats();
-    else this.renderTimeline();
-    if (!this.online) this.button(770, 1000, 360, 72, t('rematch'), () => {
-      if (this.match.nemesis) {
-        const definition = nemesisDefinitions[this.match.nemesis.id];
-        const match = createNemesisMatch(this.match, this.match.nemesis.id, t(definition.nameKey));
-        this.startScene('NemesisIntro', { match, scheme: match.scheme });
-      } else this.startScene('Game', { match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
-    });
-    this.button(this.online ? 960 : 1150, 1000, 360, 72, t('menu'), () => this.back());
+    else if (this.activeTab === 3) this.renderTimeline();
+    else this.renderRewards();
+    if (!this.online) {
+      this.button(this.match.nemesis && hasProgressUnlock('nemesis-revenge', this.progressReward.after) ? 570 : 720, 1000, 300, 72, t('anotherMatch'), () => this.startAnotherMatch());
+      if (this.match.nemesis && hasProgressUnlock('nemesis-revenge', this.progressReward.after)) {
+        this.button(960, 1000, 300, 72, t('nemesisRevengeButton'), () => this.startAnotherMatch());
+      }
+      this.button(this.match.nemesis && hasProgressUnlock('nemesis-revenge', this.progressReward.after) ? 1350 : 1200, 1000, 300, 72, t('menu'), () => this.back());
+    } else this.button(960, 1000, 360, 72, t('menu'), () => this.back());
+  }
+
+  private startAnotherMatch(): void {
+    const match = this.match.nemesis
+      ? createNemesisMatch(this.match, this.match.nemesis.id, t(nemesisDefinitions[this.match.nemesis.id].nameKey))
+      : structuredClone(this.match);
+    match.planetSeed = nextPlanetSeed(this.match.planetSeed);
+    if (match.nemesis) this.startScene('NemesisIntro', { match, scheme: match.scheme });
+    else this.startScene('Game', { match, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+  }
+
+  private renderRewards(): void {
+    const result = this.progressReward;
+    const rank = t(rankKeys[result.after.rank]);
+    this.text(960, 242, `${t('scoreNectarEarned')}: +${result.gained}  ✦`, 34, '#ffdc77', FONT_TITLE);
+    this.panel(520, 560, 740, 590);
+    this.panel(1400, 560, 740, 590);
+    this.text(520, 315, t('scoreRewardBreakdown'), 26, '#d6e8d0');
+    if (result.lines.length) {
+      result.lines.forEach((line, index) => {
+        const key: Record<typeof line.reason, TextKey> = {
+          finished: 'nectarReasonFinished', win: 'nectarReasonWin', kills: 'nectarReasonKills',
+          awards: 'nectarReasonAwards', nemesis: 'nectarReasonNemesis', daily: 'nectarReasonDaily',
+        };
+        const count = line.count ? ` ×${line.count}` : '';
+        this.text(520, 375 + index * 54, `${t(key[line.reason])}${count}`, 20, '#e5eaf2');
+        this.text(1020, 375 + index * 54, `+${line.amount} ✦`, 20, '#ffdc77');
+      });
+    } else this.text(520, 430, t('scoreNoNectar'), 21, '#a7c7d8').setWordWrapWidth(600);
+    this.text(520, 710, `${t('scoreNectarBalance')}: ${result.after.nectar}`, 24, '#ffdc77');
+    const completedDaily = getDailyChallenges(result.after.daily.date).filter((challenge) => result.dailyCompleted.includes(challenge.id));
+    if (completedDaily.length) {
+      this.text(520, 760, t('scoreDailyCompleted'), 20, '#9ce17b');
+      completedDaily.forEach((challenge, index) => this.text(520, 802 + index * 26, t(challenge.labelKey), 17, '#e5eaf2').setWordWrapWidth(620));
+    }
+
+    this.text(1400, 315, `${t('scoreRank')}: ${rank}`, 30, '#ffdc77', FONT_TITLE);
+    if (result.rankUp) {
+      const flourish = this.text(1400, 370, t('scoreRankUp'), 23, '#9ce17b');
+      if (!state.settings.reducedMotion) this.tweens.add({ targets: flourish, scale: 1.12, yoyo: true, repeat: 2, duration: 180, ease: 'Sine.InOut' });
+    }
+    const next = PROGRESS_UNLOCKS.find((unlock) => unlock.at > result.after.total);
+    if (next) {
+      const previous = PROGRESS_UNLOCKS.filter((unlock) => unlock.at <= result.after.total).at(-1)?.at ?? 0;
+      const progress = Math.max(0, Math.min(1, (result.after.total - previous) / (next.at - previous)));
+      this.text(1400, 465, t('scoreNextUnlock'), 23, '#d6e8d0');
+      this.text(1120, 530, next.icon, 36, '#ffffff');
+      this.text(1440, 530, t(next.labelKey), 21, '#e5eaf2').setWordWrapWidth(390);
+      const bar = this.add.graphics().fillStyle(0x1d2b35).fillRoundedRect(1080, 605, 640, 24, 10)
+        .fillStyle(0xffcf6b).fillRoundedRect(1080, 605, 640 * progress, 24, 10);
+      this.layer.add(bar);
+      this.text(1400, 655, `${result.after.total} / ${next.at} ${t('nectarUnit')}`, 18, '#a7c7d8');
+    } else this.text(1400, 550, t('scoreAllUnlocks'), 22, '#9ce17b').setWordWrapWidth(600);
+    this.text(1400, 735, `${t('scoreRank')}: ${rank} · ${rankThreshold(result.after.rank)} ${t('nectarUnit')}`, 19, '#a7c7d8');
   }
 
   private renderSummary(): void {
@@ -211,13 +288,7 @@ export class Score extends MenuScene {
   }
 
   private renderAwards(y: number): void {
-    const candidates = this.insectRows();
-    const awards = scoreAwards.flatMap((award) => {
-      const values = candidates.map((candidate) => ({ ...candidate, value: award.value(candidate.stats) }));
-      const highest = Math.max(0, ...values.map((entry) => entry.value));
-      const leaders = values.filter((entry) => entry.value === highest);
-      return highest > 0 && leaders.length === 1 ? [{ ...leaders[0]!, award }] : [];
-    }).slice(0, 4);
+    const awards = this.awardWinners();
     if (!awards.length) {
       this.text(960, y, t('scoreNoAwards'), 20, '#a7c7d8');
       return;
@@ -237,6 +308,16 @@ export class Score extends MenuScene {
       this.text(x, y + 139, `${t(award.reason)} · ${Math.round(value)}${suffix}`, 14, '#a7c7d8').setWordWrapWidth(width - 24);
       this.text(x, y + 164, teamPatternMark(teamIndex), 13, `#${teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex).toString(16).padStart(6, '0')}`);
     });
+  }
+
+  private awardWinners(): { teamIndex: number; name: string; value: number; award: ScoreAward }[] {
+    const candidates = this.insectRows();
+    return scoreAwards.flatMap((award) => {
+      const values = candidates.map((candidate) => ({ ...candidate, value: award.value(candidate.stats) }));
+      const highest = Math.max(0, ...values.map((entry) => entry.value));
+      const leaders = values.filter((entry) => entry.value === highest);
+      return highest > 0 && leaders.length === 1 ? [{ ...leaders[0]!, award }] : [];
+    }).slice(0, 4);
   }
 
   private renderTeamStats(): void {
@@ -360,6 +441,11 @@ export class Score extends MenuScene {
     } else if (emblem.icon === 'sun') {
       graphics.fillCircle(x, y, 9);
       for (let index = 0; index < 8; index++) { const angle = index * Math.PI / 4; graphics.lineBetween(x + Math.cos(angle) * 13, y + Math.sin(angle) * 13, x + Math.cos(angle) * 18, y + Math.sin(angle) * 18); }
+    } else if (emblem.icon === 'cocoon') {
+      graphics.fillEllipse(x, y, 20, 28).lineBetween(x - 5, y - 9, x + 5, y + 9).lineBetween(x + 5, y - 9, x - 5, y + 9);
+    } else if (emblem.icon === 'firefly') {
+      graphics.fillCircle(x, y, 7).fillTriangle(x - 5, y - 3, x - 16, y - 10, x - 13, y + 2).fillTriangle(x + 5, y - 3, x + 16, y - 10, x + 13, y + 2);
+      graphics.fillStyle(0xffed91).fillCircle(x, y + 8, 5);
     } else graphics.fillEllipse(x, y + 2, 20, 24).fillEllipse(x, y - 8, 25, 10).lineBetween(x, y - 13, x + 2, y - 19);
     this.layer.add(graphics);
   }
