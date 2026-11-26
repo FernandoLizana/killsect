@@ -717,7 +717,11 @@ export class Game extends Phaser.Scene {
     const keyboard = matchKeyboard;
     const panelKey = (event: KeyboardEvent): void => {
       if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen) return;
-      if (this.weaponMenu.isOpen) { this.weaponMenu.handleKey(event, this.liveInput.isBound('nextWeapon', event.code)); return; }
+      if (this.weaponMenu.isOpen) {
+        if (this.liveInput.isBound('weaponPanel', event.code)) { event.preventDefault(); this.weaponMenu.close(); }
+        else this.weaponMenu.handleKey(event, this.liveInput.isBound('nextWeapon', event.code));
+        return;
+      }
       if (this.liveInput.isBound('weaponPanel', event.code)) { event.preventDefault(); this.weaponMenu.toggle(); }
       else if (this.liveInput.isBound('nextWeapon', event.code)) { event.preventDefault(); this.cycleWeapon(1); }
     };
@@ -1581,7 +1585,11 @@ export class Game extends Phaser.Scene {
       this.onlineNotice = '';
       await this.flushOnlineSnapshot();
     } catch (error) {
-      if (generation === this.onlineGeneration && !(error instanceof OnlineApiError && error.status === 409)) this.onlineNotice = t('onlineNetworkError');
+      if (generation === this.onlineGeneration && error instanceof OnlineApiError && error.status >= 400 && error.status < 500 && error.status !== 409) {
+        console.error('Online action rejected', error);
+        this.pendingOnlineActions = this.pendingOnlineActions.filter((item) => item.seq !== action.seq);
+        this.showPadToast(t('onlineActionRejected'));
+      } else if (generation === this.onlineGeneration && !(error instanceof OnlineApiError && error.status === 409)) this.onlineNotice = t('onlineNetworkError');
     } finally {
       if (generation === this.onlineGeneration) this.onlinePosting = false;
     }
@@ -1804,7 +1812,7 @@ export class Game extends Phaser.Scene {
     const scores = [...this.flow.scores];
     if (forfeit && winner >= 0) scores[winner] = (scores[winner] ?? 0) + 1;
     this.clearOnlineSession();
-    this.scene.start('Score', { match: this.match, scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+    this.scene.start('Score', { match: this.match, scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
   }
 
   private fixedUpdate(_time: number): void {
@@ -2171,6 +2179,7 @@ export class Game extends Phaser.Scene {
     else if (this.replay) this.inputSource = new ReplayInputSource(this.replay.actions[this.actions.length], () => this.tick);
     else if (!this.online && active && this.match.teams[team]?.controller === 'cpu') this.inputSource = this.createPlagaInput(active, team);
     else this.inputSource = this.liveInput;
+    if (this.inputSource === this.liveInput && this.canControlActive()) { this.fuseMs = 3000; this.bounceMode = 'low'; }
     if (this.online) {
       this.onlineRemoteWaitSince = team === this.onlineTeam || this.onlineReplayAction ? 0 : this.onlineRemoteWaitSince || Date.now();
       const previous = this.actions.at(-1);
@@ -2515,10 +2524,10 @@ export class Game extends Phaser.Scene {
     if (this.online && !snapshotAlreadyQueued) this.queueOnlineSnapshot(this.actions.at(-1)!);
     this.ending = true; sfx.play('win');
     if (this.online) {
-      void this.persistOnlineFinish(winner);
+      const finish = this.persistOnlineFinish(winner);
       this.onlineResultHandled = true;
       this.clearOnlineSession();
-      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, finish, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
       return;
     }
     this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
@@ -3077,7 +3086,6 @@ export class Game extends Phaser.Scene {
     if (!key || !state.settings.insectBarks || this.isReplayInput() || this.barkTurn === this.action.turn || sfx.hasActiveVoice() || viewRandom() >= 0.4) return;
     this.barkTurn = this.action.turn;
     sfx.playBark(this.match.teams[active.team].species, this.profileForTeam(active.team).voice);
-    if (!this.lightRig.high || this.autoQualityDowngraded) return;
     const lines = t(key).split('|');
     this.barkBubble.setText(lines[Math.floor(viewRandom() * lines.length)] ?? '').setPosition(active.position.x, active.position.y - 65).setVisible(true);
     this.barkUntil = this.time.now + 1800;

@@ -145,8 +145,10 @@ async function preloadWeaponIcons(scene: Phaser.Scene, onFileComplete: () => voi
 
 async function preloadHeldWeapons(scene: Phaser.Scene, onFileComplete: () => void): Promise<void> {
   const supplied = new Map<HeldWeaponId, HTMLImageElement>();
+  const manifest = await loadOptionalJson('/assets/ui/weapons/held/manifest.json', () => {});
+  const files = Array.isArray(manifest?.files) ? manifest.files : [];
   await Promise.all(heldWeaponIds.map(async (id) => {
-    const image = await loadOptionalImage(`/assets/ui/weapons/held/${id}.png`).finally(onFileComplete);
+    const image = files.includes(`${id}.png`) ? await loadOptionalImage(`/assets/ui/weapons/held/${id}.png`).finally(onFileComplete) : (onFileComplete(), null);
     if (image) supplied.set(id, image);
   }));
   createHeldWeaponTextures(scene, supplied);

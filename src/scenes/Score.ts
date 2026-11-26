@@ -30,6 +30,9 @@ export class Score extends MenuScene {
   private topKillerName = '';
   private winner!: number;
   private online = false;
+  private roomCode = '';
+  private playerToken = '';
+  private finish?: Promise<void>;
   private insectNames: string[][] = [];
   private voices: VoiceId[] = [];
   private emblems: TeamProfile['emblem'][] = [];
@@ -41,8 +44,9 @@ export class Score extends MenuScene {
   private playlistOffset = 0;
   private playlistAnchorId = '';
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
+    this.roomCode = data.roomCode ?? ''; this.playerToken = data.playerToken ?? ''; this.finish = data.finish;
     this.killCounts = data.killCounts ?? []; this.topKillerName = data.topKillerName ?? '';
     this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.scoreEntries = data.scoreEntries ?? [];
     this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId ?? data.match.levelId; this.schemeId = data.schemeId;
@@ -81,9 +85,11 @@ export class Score extends MenuScene {
     const entries = this.scoreEntries.filter((entry) => !this.online || entry.teamIndex === this.localTeam);
     if (!entries.length) { this.scoreStatus.setText(t('scoreSaveError')); return; }
     try {
+      await this.finish;
       await Promise.all(entries.map((entry) => onlineRequest('/api/scores', {
         playerName: entry.playerName, result: this.winner < 0 ? 'draw' : entry.teamIndex === this.winner ? 'win' : 'loss',
         mode: this.online ? 'online' : 'local', teamName: entry.teamName, species: entry.species,
+        ...(this.online ? { roomCode: this.roomCode, playerToken: this.playerToken } : {}),
         insectNames: entry.insectNames, kills: entry.kills, damageDealt: entry.damageDealt, roundsWon: entry.roundsWon,
         ...(this.levelId ? { levelId: this.levelId } : {}), ...(this.schemeId ? { schemeId: this.schemeId } : {}),
       })));

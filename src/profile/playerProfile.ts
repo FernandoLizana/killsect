@@ -1,4 +1,5 @@
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
+import { t } from '../i18n';
 
 export const PROFILE_KEY = 'killsect.profile';
 export const TEAM_TRIMS = ['cyan', 'magenta', 'lime', 'amber', 'violet', 'coral', 'turquoise', 'bone'] as const;
@@ -88,8 +89,18 @@ export function sanitizeProfile(value: unknown): PlayerProfile {
   };
 }
 export function loadProfile(): PlayerProfile {
-  try { return sanitizeProfile(JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null')); }
-  catch { return sanitizeProfile(null); }
+  try {
+    const saved = localStorage.getItem(PROFILE_KEY);
+    if (saved !== null) return sanitizeProfile(JSON.parse(saved));
+  } catch { /* Use a new profile if storage is unavailable or invalid. */ }
+  const profile = sanitizeProfile(null);
+  const names = t('defaultTeamNames').split('|');
+  const team = profile.teams[0];
+  team.name = names[Math.floor(Math.random() * names.length)]!;
+  team.color = TEAM_TRIMS[Math.floor(Math.random() * TEAM_TRIMS.length)]!;
+  team.emblem = { icon: EMBLEM_ICONS[Math.floor(Math.random() * EMBLEM_ICONS.length)]!, color: team.color };
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch { /* Storage may be unavailable. */ }
+  return profile;
 }
 export const profileState: PlayerProfile = loadProfile();
 export function saveProfile(): void {

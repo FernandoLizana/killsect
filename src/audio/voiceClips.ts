@@ -17,51 +17,54 @@ let preload: Promise<void> | null = null;
 
 function key(species: SpeciesId, event: VoiceEvent): string { return `${species}:${event}`; }
 
-async function loadTake(context: AudioContext, species: SpeciesId, event: VoiceEvent, take: number): Promise<AudioBuffer | null> {
-  for (const extension of ['ogg', 'mp3', 'wav']) {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 4000);
-    let decodeTimeout: number | null = null;
-    try {
-      const response = await fetch(`/assets/voice/${species}/${event}_${take}.${extension}`, { signal: controller.signal });
-      if (!response.ok || response.headers.get('content-type')?.toLowerCase().includes('text/html')) continue;
-      const data = await response.arrayBuffer();
-      const decoded = await Promise.race([
-        context.decodeAudioData(data),
-        new Promise<never>((_, reject) => { decodeTimeout = window.setTimeout(() => reject(new Error('Audio decode timed out')), 4000); }),
-      ]);
-      if (decoded.length > 0) return decoded;
-    } catch {
-      // Missing and invalid files are treated as empty takes.
-    } finally {
-      window.clearTimeout(timeout);
-      if (decodeTimeout !== null) window.clearTimeout(decodeTimeout);
-    }
+async function loadTake(context: AudioContext, path: string): Promise<AudioBuffer | null> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 4000);
+  let decodeTimeout: number | null = null;
+  try {
+    const response = await fetch(`/assets/voice/${path}`, { signal: controller.signal });
+    if (!response.ok || response.headers.get('content-type')?.toLowerCase().includes('text/html')) return null;
+    const data = await response.arrayBuffer();
+    const decoded = await Promise.race([
+      context.decodeAudioData(data),
+      new Promise<never>((_, reject) => { decodeTimeout = window.setTimeout(() => reject(new Error('Audio decode timed out')), 4000); }),
+    ]);
+    if (decoded.length > 0) return decoded;
+  } catch {
+    // Missing and invalid files are treated as empty takes.
+  } finally {
+    window.clearTimeout(timeout);
+    if (decodeTimeout !== null) window.clearTimeout(decodeTimeout);
   }
   return null;
 }
 
-async function loadEvent(context: AudioContext, species: SpeciesId, event: VoiceEvent): Promise<void> {
+async function loadEvent(context: AudioContext, species: SpeciesId, event: VoiceEvent, files: string[]): Promise<void> {
   const available: AudioBuffer[] = [];
-  for (let take = 1; ; take++) {
-    const clip = await loadTake(context, species, event, take);
-    if (!clip) break;
-    available.push(clip);
-    clips.set(key(species, event), available);
+  for (const file of files) {
+    const clip = await loadTake(context, file);
+    if (clip) available.push(clip);
   }
+  if (available.length) clips.set(key(species, event), available);
 }
 
 export function preloadVoiceClips(context: AudioContext): Promise<void> {
   if (preload) return preload;
-  const tasks = SPECIES_IDS.flatMap((species) => VOICE_EVENTS.map((event) => ({ species, event })));
-  let next = 0;
-  const workers = Array.from({ length: Math.min(8, tasks.length) }, async () => {
-    while (next < tasks.length) {
-      const task = tasks[next++];
-      try { await loadEvent(context, task.species, task.event); } catch { /* Keep loading other events. */ }
-    }
-  });
-  preload = Promise.all(workers).then(() => undefined).catch(() => undefined);
+  preload = (async () => {
+    const response = await fetch('/assets/voice/manifest.json');
+    if (!response.ok || response.headers.get('content-type')?.toLowerCase().includes('text/html')) return;
+    const manifest: { files?: unknown } = await response.json();
+    const files = Array.isArray(manifest.files) ? manifest.files.filter((file): file is string => typeof file === 'string') : [];
+    const tasks = SPECIES_IDS.flatMap((species) => VOICE_EVENTS.map((event) => ({ species, event, files: files.filter((file) => new RegExp(`^${species}/${event}_[1-9][0-9]*\\.(ogg|mp3|wav)$`).test(file)) })));
+    let next = 0;
+    const workers = Array.from({ length: Math.min(8, tasks.length) }, async () => {
+      while (next < tasks.length) {
+        const task = tasks[next++];
+        try { await loadEvent(context, task.species, task.event, task.files); } catch { /* Keep loading other events. */ }
+      }
+    });
+    await Promise.all(workers);
+  })().catch(() => undefined);
   return preload;
 }
 

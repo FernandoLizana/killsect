@@ -78,8 +78,16 @@ function validateProfile(profile: unknown): void {
     if (serialized === undefined || serialized.length > 4000) return fail(400, 'Invalid profile');
   } catch { return fail(400, 'Invalid profile'); }
 }
+export function validateScheme(scheme: unknown): void {
+  if (scheme === undefined) return;
+  try {
+    const serialized = JSON.stringify(scheme);
+    if (serialized === undefined || serialized.length > 4096) return fail(400, 'Invalid scheme');
+  } catch { return fail(400, 'Invalid scheme'); }
+}
 export async function create(redis: Redis, data: Record<string, unknown>): Promise<{ code: string; playerToken: string; isHost: true }> {
   validateProfile(data.profile);
+  validateScheme(data.scheme);
   const name = text(data.name, 'room name', 24);
   if (data.visibility !== 'public' && data.visibility !== 'private') return fail(400, 'Invalid visibility');
   const hostName = optionalText(data.hostName, 'player name', 16, 'Host');
@@ -113,6 +121,7 @@ export async function join(redis: Redis, id: string, data: Record<string, unknow
   });
 }
 export async function publicRooms(redis: Redis, newest: boolean, freeOnly = false): Promise<Room[]> {
+  await redis.zremrangebyscore('rooms:public', '-inf', Date.now() - ttl * 1000);
   const result: Room[] = [];
   for (let offset = 0; result.length < 30; offset += 50) {
     const codes = await redis.zrange<string[]>('rooms:public', offset, offset + 49, newest ? { rev: true } : undefined);

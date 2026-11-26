@@ -1,6 +1,6 @@
 import { action } from '../../_lib/action.js';
 import { body, fail, handler, HttpError, method, object, optionalText, query, text, type Request, type Response } from '../../_lib/http.js';
-import { authenticate, findPlayer, host, join, load, locked, maxPlayers, roomCode, save, ttl, waiting } from '../../_lib/rooms.js';
+import { authenticate, findPlayer, host, join, load, locked, maxPlayers, roomCode, save, ttl, validateScheme, waiting } from '../../_lib/rooms.js';
 import type { TurnAction } from '../../../src/game/TurnAction';
 
 export default async function operation(req: Request, res: Response): Promise<void> {
@@ -113,6 +113,7 @@ export default async function operation(req: Request, res: Response): Promise<vo
         player.ready = data.ready;
       } else if (op === 'settings') {
         host(stored, data.playerToken); waiting(room);
+        validateScheme(data.scheme);
         room.schemeId = optionalText(data.schemeId, 'schemeId', 64, room.schemeId);
         room.levelId = optionalText(data.levelId, 'levelId', 64, room.levelId);
         if (typeof data.playlist === 'boolean') room.playlist = data.playlist;

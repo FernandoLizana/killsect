@@ -1,4 +1,5 @@
 import { body, fail, handler, method, optionalText, text, type Request, type Response } from './_lib/http.js';
+import { findPlayer, load, roomCode } from './_lib/rooms.js';
 
 function amount(value: unknown, name: string, max: number): number {
   if (value === undefined) return 0;
@@ -11,6 +12,11 @@ export default async function scores(req: Request, res: Response): Promise<void>
     const name = text(data.playerName, 'playerName', 16);
     if (!['win', 'loss', 'draw'].includes(data.result as string)) return fail(400, 'Invalid result');
     if (data.mode !== 'local' && data.mode !== 'online') return fail(400, 'Invalid mode');
+    if (data.mode === 'online' && data.result === 'win') {
+      const stored = await load(redis, roomCode(data.roomCode));
+      const player = findPlayer(stored, data.playerToken);
+      if (stored.room.status !== 'finished' || player.team === undefined || player.team !== stored.room.winnerTeam || player.name !== name) return fail(403, 'Invalid match result');
+    }
     if (data.insectNames !== undefined) {
       if (!Array.isArray(data.insectNames) || data.insectNames.length > 32) return fail(400, 'Invalid insectNames');
       data.insectNames.forEach((value) => text(value, 'insect name', 16));

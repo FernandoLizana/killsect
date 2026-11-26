@@ -12,7 +12,7 @@ export function action(value: unknown): TurnAction {
   let last = -1;
   for (const entry of item.moves) {
     const move = object(entry); const input = object(move.input);
-    if (!integer(move.tick) || (move.tick as number) <= last || ![-1, 0, 1].includes(input.walk as number) || ![-1, 0, 1].includes(input.aim as number) || typeof input.jump !== 'boolean' || typeof input.charge !== 'boolean' || (input.cancelCharge !== undefined && typeof input.cancelCharge !== 'boolean')) return fail(400, 'Invalid move');
+    if (!integer(move.tick) || (move.tick as number) <= last || ![-1, 0, 1].includes(input.walk as number) || ![-1, -0.5, 0, 0.5, 1].includes(input.aim as number) || typeof input.jump !== 'boolean' || typeof input.charge !== 'boolean' || (input.cancelCharge !== undefined && typeof input.cancelCharge !== 'boolean')) return fail(400, 'Invalid move');
     last = move.tick as number;
   }
   if (item.fire !== null) {
