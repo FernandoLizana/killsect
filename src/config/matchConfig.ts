@@ -12,6 +12,8 @@ export type ColorPalette = 'normal' | 'deuteranopia' | 'protanopia' | 'tritanopi
 export type ScreenShake = 0 | 50 | 100;
 export type TextSize = 100 | 125 | 150;
 export type GooSetting = 'familiar' | 'intense' | 'off';
+export type CpuLevel = 'larva' | 'soldado' | 'reina';
+export type TeamController = 'human' | 'cpu';
 export const teamDefaults: { name: string; color: number; insects: number; species: Species }[] = [
   { name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' },
   { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' },
@@ -25,7 +27,7 @@ export interface MatchConfig {
   planetPreset: PlanetPreset;
   levelId: string;
   playlist: boolean;
-  teams: { name: string; color: number; insects: number; species: Species }[];
+  teams: { name: string; color: number; insects: number; species: Species; controller?: TeamController; cpuLevel?: CpuLevel }[];
   hp: 25 | 50 | 100 | 150 | 200;
   turnTimeSec: 20 | 30 | 45 | 60 | 90 | 120;
   winsRequired: 1 | 2 | 3;
@@ -155,6 +157,8 @@ export function loadMatch(scheme = loadScheme()): MatchConfig {
         color: typeof team.color === 'number' && Number.isInteger(team.color) && team.color >= 0 && team.color <= 0xffffff ? team.color : fallback.color,
         insects: typeof team.insects === 'number' && Number.isInteger(team.insects) && team.insects >= 1 && team.insects <= 4 ? team.insects : fallback.insects,
         species: choice(team.species, SPECIES_IDS, fallback.species),
+        controller: choice(team.controller, ['human', 'cpu'] as const, 'human'),
+        cpuLevel: choice(team.cpuLevel, ['larva', 'soldado', 'reina'] as const, 'soldado'),
       };
     }),
     hp: choice(data.hp, [25, 50, 100, 150, 200] as const, defaultMatch.hp),

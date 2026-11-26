@@ -32,6 +32,7 @@ const strings = {
   levelLegacySmall: ['Mundo pequeño clásico.', 'Classic small world.'], levelLegacyMedium: ['Mundo mediano clásico.', 'Classic medium world.'], levelLegacyLarge: ['Mundo grande clásico.', 'Classic large world.'],
   levelPlanetCount: ['Planetas', 'Planets'], gravityHint: ['Gravedad', 'Gravity'], playlist: ['Lista de niveles', 'Playlist'],
   teams: ['Equipos', 'Teams'], team: ['Equipo', 'Team'], insects: ['Insectos', 'Insects'], quick: ['Ajustes rápidos', 'Quick settings'], hp: ['Vida', 'HP'], time: ['Tiempo', 'Turn time'], wins: ['Victorias', 'Wins'], start: ['Empezar', 'Start'], back: ['Volver', 'Back'],
+  controllerHuman: ['Humano', 'Human'], controllerCpu: ['CPU', 'CPU'], cpuLarva: ['Larva', 'Larva'], cpuSoldado: ['Soldado', 'Soldier'], cpuReina: ['Reina', 'Queen'], plagaThinking: ['Plaga piensa…', 'Plaga is thinking…'],
   modeClassic: ['Duelo clásico', 'Classic duel'], modeClassicDesc: ['Último equipo en pie; mejor de N rondas.', 'Last team standing; best of N rounds.'],
   modeDeathmatch: ['Matanza', 'Deathmatch'], modeDeathmatchDesc: ['Reaparecen; objetivo de bajas o líder al acabar el tiempo.', 'Respawns; reach the kill target or lead when time runs out.'],
   modeFfa: ['Todos contra todos', 'Free-for-all'], modeFfaDesc: ['3 o 4 equipos en un planeta; último en pie gana.', '3 or 4 teams share a planet; last standing wins.'],

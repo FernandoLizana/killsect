@@ -11,6 +11,7 @@ export class Hud {
   private readonly graphics: Phaser.GameObjects.Graphics;
   private readonly turnLabel: Phaser.GameObjects.Text;
   private readonly windLabel: Phaser.GameObjects.Text;
+  private readonly plagaLabel: Phaser.GameObjects.Text;
   private readonly teamLabels: Phaser.GameObjects.Text[] = [];
   private lastWindSpeed = Number.NaN;
   private lastWindAngle = Number.NaN;
@@ -21,11 +22,14 @@ export class Hud {
     layer.add(this.turnLabel);
     this.windLabel = scene.add.text(960, 82, '', textStyle(22)).setOrigin(0.5).setDepth(11);
     layer.add(this.windLabel);
+    this.plagaLabel = scene.add.text(960, 120, t('plagaThinking'), textStyle(22, { color: '#ffcf6b' })).setOrigin(0.5).setDepth(11).setVisible(false);
+    layer.add(this.plagaLabel);
     this.graphics = scene.add.graphics().setDepth(10);
     layer.add(this.graphics);
   }
 
-  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }, kills: number[] = [], aliveCounts: number[] = []): void {
+  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }, kills: number[] = [], aliveCounts: number[] = [], plagaThinking = false): void {
+    this.plagaLabel.setVisible(plagaThinking);
     const accessibilityKey = `${state.settings.textSize}:${state.settings.highContrastHud}`;
     if (this.lastAccessibility !== accessibilityKey) {
       this.lastAccessibility = accessibilityKey;

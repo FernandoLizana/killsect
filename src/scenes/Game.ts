@@ -20,6 +20,9 @@ import type { WeaponSoundEvent } from '../audio/weaponSounds';
 import { createInsect, createTombstone, drawInsectView, updateHeldWeaponView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
+import { PlagaInput } from '../ai/PlagaInput';
+import { PlagaPlanner } from '../ai/planner';
+import { previewShot } from '../ai/shotPreview';
 import { actions, bindingsFor, codeKeyCode, type Action } from '../input/bindings';
 import { weaponCategories } from '../input/weaponCategories';
 import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBindingsFor, padInUse, readJoystickProfiles, readStandardPad, type PadSnapshot } from '../input/gamepad';
@@ -307,7 +310,10 @@ export class Game extends Phaser.Scene {
     if (!['classic', 'deathmatch', 'ffa'].includes(this.match.mode)) this.match.mode = 'classic';
     if (![5, 10, 15].includes(this.match.killTarget)) this.match.killTarget = 10;
     this.match.teams = this.match.mode === 'classic' ? this.match.teams.slice(0, 2) : this.match.teams.slice(0, 4);
-    if (data.online === true) { this.match.mode = 'classic'; this.match.teams = this.match.teams.slice(0, 2); }
+    if (data.online === true) {
+      this.match.mode = 'classic'; this.match.teams = this.match.teams.slice(0, 2);
+      this.match.teams.forEach((team) => { team.controller = 'human'; });
+    }
     this.match.scheme = sanitizeScheme(data.scheme ?? this.match.scheme ?? state.scheme);
     applySchemeToMatch(this.match, this.match.scheme);
     this.online = data.online === true; this.onlineRoomCode = data.roomCode ?? ''; this.onlineStart = data.startPayload ?? null;
@@ -1437,6 +1443,8 @@ export class Game extends Phaser.Scene {
   }
 
   private canControlActive(): boolean {
+    const active = this.actors[this.turns?.active];
+    if (!this.online && active && this.match.teams[active.team]?.controller === 'cpu') return false;
     return !this.online || (this.actors[this.turns?.active]?.team === this.onlineTeam && !this.onlineReplayAction);
   }
 
@@ -1807,7 +1815,7 @@ export class Game extends Phaser.Scene {
       held = this.liveInput.hasAnyKey();
       if (!held && !padInUse(this.padSnapshot) && !this.input.activePointer.leftButtonDown() && !this.touchFly && this.touchWalk === 0 && !this.touchFire) this.menuInputLatch = false;
     }
-    this.liveInput.suspended = this.controlsEditorOpen || this.joystickWizardOpen || this.weaponMenu.isOpen || this.menuInputLatch;
+    this.liveInput.suspended = this.controlsEditorOpen || this.joystickWizardOpen || this.weaponMenu.isOpen || this.menuInputLatch || !this.canControlActive();
     const elapsed = Math.floor((this.simTicks + 1) * 1000 / 60) - Math.floor(this.simTicks * 1000 / 60);
     this.simTicks++;
     if (this.ending) return;
@@ -1817,6 +1825,7 @@ export class Game extends Phaser.Scene {
     const suddenDeathTimer = this.match.mode === 'deathmatch' ? this.match.matchTimeSec : this.match.scheme.roundTimeSec;
     if (!this.suddenDeathStarted && suddenDeathTimer > 0 && (this.match.mode === 'deathmatch' || this.match.scheme.suddenDeath !== 'off') && previousRoundMs < suddenDeathTimer * 1000 && this.flow.roundMs >= suddenDeathTimer * 1000) this.triggerSuddenDeath();
     const replayAction = this.currentReplayAction();
+    const humanInput = !replayAction && !(this.inputSource instanceof PlagaInput);
     const replaySelects = replayAction?.selects?.filter((item) => item.tick === this.tick) ?? [];
     const selection = replayAction ? replaySelects.at(-1)?.weaponId : this.pendingWeapon;
     this.pendingWeapon = null;
@@ -1830,7 +1839,7 @@ export class Game extends Phaser.Scene {
     }
     if (!this.turnTimeAvailable() || active.hp <= 0) this.charging = false;
     const sampled = this.inputSource.read(active.localUp);
-    if (!replayAction) {
+    if (humanInput) {
       const physicalCharge = sampled.charge;
       if (state.settings.toggleCharge && this.weapon.aimMode === 'arc') {
         if (physicalCharge && !this.toggleFireDown && (!this.fireHeld || this.toggleChargeHeld)) this.toggleChargeHeld = !this.toggleChargeHeld;
@@ -1839,23 +1848,27 @@ export class Game extends Phaser.Scene {
       } else this.toggleChargeHeld = false;
       this.toggleFireDown = physicalCharge;
     }
-    if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
-    if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
+    if (humanInput && !this.weaponMenu.isOpen && !this.menuInputLatch) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
+    if (humanInput && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
       const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
       if (this.weapon.kind === 'placed') sampled.point = { x: pointer.x, y: pointer.y };
       const center = active.position.clone().add(active.localUp.clone().scale(20));
       sampled.pointAngle = Phaser.Math.Angle.Wrap(Math.atan2(pointer.y - center.y, pointer.x - center.x) - Math.atan2(active.localUp.y, active.localUp.x));
     }
-    if (!replayAction && this.lastInputPad && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.id === 'antlion_pit' && sampled.charge && !sampled.point) {
+    if (humanInput && this.lastInputPad && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.id === 'antlion_pit' && sampled.charge && !sampled.point) {
       const tangent = new Phaser.Math.Vector2(-active.localUp.y, active.localUp.x);
       const candidate = active.position.clone().add(tangent.scale(Math.sign(active.aimAngle || 1) * 24));
       const surface = findSurface(candidate, active.localUp, 12, 12, this.terrain);
       if (surface) sampled.point = { x: surface.x - active.localUp.x, y: surface.y - active.localUp.y };
     }
-    if (!replayAction && this.pendingSkip) sampled.confirmSkip = true;
+    if (humanInput && this.pendingSkip) sampled.confirmSkip = true;
     this.pendingSkip = false;
-    if (!replayAction && !this.weaponMenu.isOpen && this.cancelCharge) sampled.cancelCharge = true;
+    if (humanInput && !this.weaponMenu.isOpen && this.cancelCharge) sampled.cancelCharge = true;
     this.cancelCharge = false;
+    if (this.inputSource instanceof PlagaInput) {
+      const plan = this.inputSource.takeChoices();
+      if (plan) { this.pendingWeapon = plan.weaponId; this.fuseMs = plan.fuseMs; this.bounceMode = plan.bounce; }
+    }
     if (sampled.cancelCharge) { this.charging = false; this.fireHeld = true; }
     const aimSpeed = elapsed * 0.002 * (sampled.precise ? 0.25 : 1);
     if (sampled.pointAngle !== undefined) active.aimAngle = sampled.pointAngle;
@@ -1977,6 +1990,7 @@ export class Game extends Phaser.Scene {
       }
     }
     if (this.shotCount > 0 && this.flow.shotMs < 0 && (!this.turnTimeAvailable() || active.hp <= 0)) this.flow.recordShot();
+    if (this.inputSource instanceof PlagaInput && sampled.walk && !this.safePlagaWalk(active, sampled.walk)) sampled.walk = 0;
     this.fireHeld = fire;
     const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     const direction = canMove ? sampled.walk : 0;
@@ -2155,12 +2169,120 @@ export class Game extends Phaser.Scene {
     this.action = { turn: this.actions.length, seq: this.actions.length, team, insectId: this.turns.active, weaponId: this.weapon.id, moves: [], fire: null, hash: '' };
     if (this.onlineReplayAction) this.inputSource = new ReplayInputSource(this.onlineReplayAction, () => this.tick);
     else if (this.replay) this.inputSource = new ReplayInputSource(this.replay.actions[this.actions.length], () => this.tick);
+    else if (!this.online && active && this.match.teams[team]?.controller === 'cpu') this.inputSource = this.createPlagaInput(active, team);
     else this.inputSource = this.liveInput;
     if (this.online) {
       this.onlineRemoteWaitSince = team === this.onlineTeam || this.onlineReplayAction ? 0 : this.onlineRemoteWaitSince || Date.now();
       const previous = this.actions.at(-1);
       if (this.projectiles && previous) this.queueOnlineSnapshot(previous);
     }
+  }
+
+  private createPlagaInput(active: Actor, team: number): PlagaInput {
+    const random = matchRandom(this.roundSeed, this.action.seq, 41);
+    let allowMovement = active.grounded;
+    const createPlanner = (): PlagaPlanner => {
+      const actorPreviews = this.actors.map((actor) => ({
+        id: actor.id,
+        position: { x: actor.position.x + actor.localUp.x * 20, y: actor.position.y + actor.localUp.y * 20 },
+        radius: 14, hp: actor.hp, team: actor.team, localUp: { x: actor.localUp.x, y: actor.localUp.y },
+      }));
+      const activePreview = actorPreviews.find((actor) => actor.id === active.id)!;
+      const positions = [{ position: { x: active.position.x, y: active.position.y }, walk: 0 }];
+      if (allowMovement) {
+        const tangent = new Phaser.Math.Vector2(-active.localUp.y, active.localUp.x);
+        for (const offset of [-66, 66, 132]) {
+          const probe = { x: active.position.x + tangent.x * offset, y: active.position.y + tangent.y * offset };
+          const surface = findSurface(probe, active.localUp, 8, 8, this.terrain);
+          if (!surface || !this.safePlagaSurface(active, surface)) continue;
+          const destination = { x: surface.x, y: surface.y };
+          const distance = (destination.x - active.position.x) * tangent.x + (destination.y - active.position.y) * tangent.y;
+          if (Math.abs(distance) < 30) continue;
+          positions.push({ position: destination, walk: Math.sign(distance) * Math.abs(distance) });
+        }
+      }
+      return new PlagaPlanner({
+        level: this.match.teams[team]?.cpuLevel ?? 'soldado', random,
+        active: activePreview, actors: actorPreviews, weapons: this.availableWeapons(), stocks: this.inventory[team] ?? {},
+        defaultWeaponId: this.defaultWeaponId(), remainingMs: () => this.match.turnTimeSec * 1000 - this.flow.turnMs,
+        fuseFixed: this.match.scheme.fuseChoice === 'fixed', positions,
+        preview: (weapon, angle, power, fuseMs, bounceMode, windScale, origin) => previewShot({
+          weapon, origin, localUp: activePreview.localUp, angle, power, fuseMs, bounce: bounceMode,
+          wind: { x: this.wind.x * windScale, y: this.wind.y * windScale }, gravityAt: this.gravityAt,
+          isSolid: (point) => this.terrain.isSolid(point),
+          normalAt: (point) => { const normal = this.terrain.normalAt(point); return { x: normal.x, y: normal.y }; },
+          hazardAt: (point, radius) => this.gravityWellNormalAt(point, radius), actors: actorPreviews,
+          inWorld: (point) => !this.outsidePlayableWorld(point),
+        }),
+        scorePoint: (weapon, angle, point, center) => {
+          const direction = { x: active.localUp.x * Math.cos(angle) - active.localUp.y * Math.sin(angle), y: active.localUp.x * Math.sin(angle) + active.localUp.y * Math.cos(angle) };
+          if (weapon.kind === 'melee') {
+            return actorPreviews.reduce((score, actor) => actor.hp > 0 && actor !== activePreview && meleeContains(center, direction, actor.position, 26, 14)
+              ? score + (actor.team === team ? -45 : 30) : score, 0);
+          }
+          if (weapon.kind === 'hitscan') {
+            for (let distance = 12; distance <= 900; distance += 12) {
+              const target = actorPreviews.find((actor) => actor.hp > 0 && actor !== activePreview &&
+                Math.hypot(center.x + direction.x * distance - actor.position.x, center.y + direction.y * distance - actor.position.y) <= actor.radius);
+              if (target) return target.team === team ? -37.5 : 25;
+              if (this.terrain.isSolid({ x: center.x + direction.x * distance, y: center.y + direction.y * distance })) return 0;
+            }
+            return 0;
+          }
+          if (weapon.kind === 'spray') {
+            return actorPreviews.reduce((score, actor) => {
+              if (actor.hp <= 0 || actor === activePreview) return score;
+              const dx = actor.position.x - center.x; const dy = actor.position.y - center.y;
+              const distance = Math.hypot(dx, dy);
+              const delta = Math.atan2(Math.sin(Math.atan2(dy, dx) - Math.atan2(direction.y, direction.x)), Math.cos(Math.atan2(dy, dx) - Math.atan2(direction.y, direction.x)));
+              if (distance > 480 || Math.abs(delta) > 22 * Math.PI / 180) return score;
+              return score + (actor.team === team ? -30 : 20 * (1 - distance / 700));
+            }, 0);
+          }
+          if (weapon.kind === 'placed') {
+            if (weapon.id === 'antlion_pit' && (!point || Math.hypot(point.x - center.x, point.y - center.y) > 40 || !this.terrain.isSolid(point))) return 0;
+            const centerPoint = weapon.id === 'blast_cocoon' ? center : point;
+            if (!centerPoint) return 0;
+            const radius = weapon.id === 'blast_cocoon' ? 70 : 40;
+            const maxDamage = weapon.id === 'blast_cocoon' ? 80 : 45;
+            return actorPreviews.reduce((score, actor) => {
+              const damage = Math.max(0, maxDamage * (1 - Math.hypot(centerPoint.x - actor.position.x, centerPoint.y - actor.position.y) / radius));
+              return score + (actor.team === team ? -1.5 * damage : damage);
+            }, 0);
+          }
+          return 0;
+        },
+        scoreOptions: {
+          waterLevel: this.terrain.waterLevel,
+          nearWorldEdge: (point) => this.outsidePlayableWorld(point) || (this.terrain.flatWorld
+            ? point.x < this.terrain.flatWorld.bounds.left + 90 || point.x > this.terrain.flatWorld.bounds.left + this.terrain.flatWorld.bounds.width - 90
+            : Math.abs(point.x - CENTER.x) > this.worldHalf - 90 || Math.abs(point.y - CENTER.y) > this.worldHalf - 90),
+          retreatPoint: activePreview.position,
+        },
+      });
+    };
+    let planner = createPlanner();
+    return new PlagaInput(() => planner.step(6), this.weapon.chargeTimeMs,
+      () => { allowMovement = false; planner = createPlanner(); },
+      () => active.aimAngle, () => this.match.turnTimeSec * 1000 - this.flow.turnMs,
+      () => this.flow.shotMs < 0 && this.projectiles.bodyCount === 0 && this.turnTimeAvailable());
+  }
+
+  private safePlagaSurface(actor: Actor, position: Vec2): boolean {
+    const centerY = position.y + actor.localUp.y * 20;
+    return !this.outsidePlayableWorld(position) && !this.outsideBoundaryRing(position) && !this.gravityWellNormalAt(position, 22) &&
+      !(this.terrain.waterLevel !== undefined && centerY > this.terrain.waterLevel - 24);
+  }
+
+  private safePlagaWalk(actor: Actor, direction: number): boolean {
+    if (!actor.grounded) return false;
+    const tangent = new Phaser.Math.Vector2(-actor.localUp.y, actor.localUp.x);
+    for (let step = 1; step <= 2; step++) {
+      const next = { x: actor.position.x + tangent.x * direction * WALK_SPEED * STEP * step, y: actor.position.y + tangent.y * direction * WALK_SPEED * STEP * step };
+      const surface = findSurface(next, actor.localUp, 8, 8, this.terrain);
+      if (!surface || !this.safePlagaSurface(actor, surface)) return false;
+    }
+    return true;
   }
 
   private applyLevelMotion(turn: number): void {
@@ -2870,7 +2992,8 @@ export class Game extends Phaser.Scene {
     this.backgroundCamera.setScroll(breathingOffset.x * 0.3, breathingOffset.y * 0.3);
     if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind, this.flow.kills,
-      this.match.teams.map((_team, index) => this.actors.filter((actor) => actor.team === index && actor.hp > 0).length));
+      this.match.teams.map((_team, index) => this.actors.filter((actor) => actor.team === index && actor.hp > 0).length),
+      this.inputSource instanceof PlagaInput && this.inputSource.thinking);
     const wingText = this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '';
     if (this.wingLabel.text !== wingText) this.wingLabel.setText(wingText);
     this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode, this.match.scheme.fuseChoice === 'fixed');

@@ -1,4 +1,4 @@
-import { saveMatch, state, teamDefaults, type MatchMode } from '../config/matchConfig';
+import { saveMatch, state, teamDefaults, type CpuLevel, type MatchMode } from '../config/matchConfig';
 import { applySchemeToMatch, saveScheme } from '../config/scheme';
 import { cycleSchemeField, schemeEditorHtml, schemePresetCardsHtml, schemePresetName, schemeSummaryHtml, selectSchemePreset } from '../config/schemeEditor';
 import { t, type TextKey } from '../i18n';
@@ -140,7 +140,7 @@ export class MatchSetup extends MenuScene {
     const compact = state.match.teams.length > 2;
     state.match.teams.forEach((team, index) => {
       const x = compact ? 1190 + index % 2 * 400 : 1390;
-      const y = compact ? 490 + Math.floor(index / 2) * 250 : 490 + index * 250;
+      const y = compact ? 450 + Math.floor(index / 2) * 275 : 440 + index * 280;
       const card = this.add.graphics().lineStyle(2, 0x34485c).strokeRoundedRect(x - (compact ? 190 : 385), y - 122, compact ? 380 : 770, 244, 10);
       this.layer.add(card);
       this.text(x, y - 102, `${t('team')} ${index + 1}`, 20);
@@ -173,6 +173,16 @@ export class MatchSetup extends MenuScene {
       this.button(x + 12, y + 96, 48, 42, '−', () => { state.scheme.insectsPerTeam = Math.max(1, state.scheme.insectsPerTeam - 1) as 1 | 2 | 3 | 4; this.changed(); });
       this.text(x + 60, y + 96, String(state.scheme.insectsPerTeam), 21);
       this.button(x + 108, y + 96, 48, 42, '+', () => { state.scheme.insectsPerTeam = Math.min(4, state.scheme.insectsPerTeam + 1) as 1 | 2 | 3 | 4; this.changed(); });
+      this.button(x - (compact ? 90 : 200), y + 130, 170, 38,
+        `${t('team')}: ${t(team.controller === 'cpu' ? 'controllerCpu' : 'controllerHuman')}`,
+        () => { team.controller = team.controller === 'cpu' ? 'human' : 'cpu'; this.changed(); });
+      if (team.controller === 'cpu') {
+        const levels: CpuLevel[] = ['larva', 'soldado', 'reina'];
+        const levelKey = team.cpuLevel === 'reina' ? 'cpuReina' : team.cpuLevel === 'larva' ? 'cpuLarva' : 'cpuSoldado';
+        this.button(x + (compact ? 90 : 200), y + 130, 170, 38, t(levelKey), () => {
+          team.cpuLevel = levels[(levels.indexOf(team.cpuLevel ?? 'soldado') + 1) % levels.length]; this.changed();
+        });
+      }
     });
   }
   private createModeIcons(): void {
