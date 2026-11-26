@@ -27,6 +27,7 @@ export type LevelMotionDef = { startTurn: number; every: number } & (
 
 export interface LevelDef {
   id: string;
+  biome?: string;
   nameKey: string;
   descriptionKey: string;
   planets: LevelPlanetDef[];

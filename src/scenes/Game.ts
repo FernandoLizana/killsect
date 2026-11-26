@@ -27,7 +27,8 @@ import { Particles } from '../fx/Particles';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
 import { Backdrop } from '../fx/Backdrop';
-import { hd2d2Scenes, sceneForLevel } from '../fx/hd2d2Scenes';
+import { hd2d2Scenes } from '../fx/hd2d2Scenes';
+import { biomeForLevel } from '../fx/biomes';
 import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
 import { isTouchDevice } from '../ui/device';
@@ -365,7 +366,7 @@ export class Game extends Phaser.Scene {
       const waterLevel = flatBounds.top + (this.level.waterLevel ?? bounds.height);
       const flatWorld: FlatWorldState = { bounds: flatBounds, waterLevel, gravityStrength: this.level.gravity.strength };
       const terrain = new TerrainBitmap(this, CENTER, this.roundSeed, this.match.planetPreset, 1, 1,
-        { gravityStrength: this.level.gravity.strength, flat: { bounds, pieces: this.level.terrain ?? [] }, artScene: sceneForLevel(this.level) });
+        { gravityStrength: this.level.gravity.strength, flat: { bounds, pieces: this.level.terrain ?? [] }, artScene: biomeForLevel(this.level).base });
       this.terrain = new TerrainWorld([terrain], gravityWells, flatWorld);
     } else {
       this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
@@ -577,7 +578,7 @@ export class Game extends Phaser.Scene {
       (this.worldHalf + cameraMarginX) * 2, (this.worldHalf + cameraMarginY) * 2).ignore(this.uiLayer);
     const backdropLayer = this.add.layer();
     const foregroundLayer = this.add.layer();
-    this.backdrop = new Backdrop(this, sceneForLevel(this.level), backdropLayer, foregroundLayer);
+    this.backdrop = new Backdrop(this, biomeForLevel(this.level).base, backdropLayer, foregroundLayer);
     this.backdrop.setReducedMotion(state.settings.reducedMotion);
     if (this.backdrop.available) this.legacyBackdropObjects.forEach((object) => object.setVisible(false));
     const backgroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
@@ -586,7 +587,7 @@ export class Game extends Phaser.Scene {
     const cameras = this.cameras.cameras;
     const backgroundCameraIndex = cameras.indexOf(backgroundCamera);
     if (backgroundCameraIndex > 0) cameras.unshift(...cameras.splice(backgroundCameraIndex, 1));
-    const sceneId = sceneForLevel(this.level);
+    const sceneId = biomeForLevel(this.level).base;
     const highQuality = effectiveQuality(this.game) === 'high';
     this.postFx = new PostFx(this, sceneId, this.cameras.main, backgroundCamera,
       highQuality && !this.autoQualityDowngraded, state.settings.reducedMotion);

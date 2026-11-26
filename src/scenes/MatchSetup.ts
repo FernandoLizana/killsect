@@ -15,7 +15,7 @@ import { profileState, saveProfile, TEAM_TRIMS, trimHex } from '../profile/playe
 import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources } from '../ui/schemeIcons';
-import { sceneForLevel } from '../fx/hd2d2Scenes';
+import { biomeForLevel } from '../fx/biomes';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
 const setupModes: MatchMode[] = ['classic', 'deathmatch', 'ffa'];
@@ -204,7 +204,7 @@ export class MatchSetup extends MenuScene {
     if (level.gravity?.kind === 'flat' && level.bounds) {
       const scale = Math.min(0.3, 440 / level.bounds.width, 175 / level.bounds.height);
       return [new TerrainBitmap(this, { x: 530, y: 500 }, state.match.planetSeed, 'medium', scale, 0.3,
-        { flat: { bounds: level.bounds, pieces: level.terrain ?? [] }, artScene: sceneForLevel(level) })];
+        { flat: { bounds: level.bounds, pieces: level.terrain ?? [] }, artScene: biomeForLevel(level).base })];
     }
     const extents = level.planets.map((planet) => {
       const shape = planet.shape ?? { kind: 'round' as const };

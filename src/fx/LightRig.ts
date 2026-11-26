@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { effectiveQuality } from '../config/matchConfig';
-import { hd2d2Scenes, sceneForLevel } from './hd2d2Scenes';
+import { biomeForLevel } from './biomes';
 import type { LevelDef } from '../levels/LevelDef';
 import type { ProjectileBody, Vec2 } from '../weapons/types';
 
@@ -20,7 +20,7 @@ export class LightRig {
   private readonly candidates: LightCandidate[] = Array.from({ length: 31 }, () => ({ x: 0, y: 0, radius: 0, intensity: 0, color: 0, priority: 0 }));
   private readonly selected: (LightCandidate | undefined)[] = new Array(12);
   private candidateCount = 0;
-  private readonly sceneId: ReturnType<typeof sceneForLevel>;
+  private readonly biome: ReturnType<typeof biomeForLevel>;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -30,9 +30,9 @@ export class LightRig {
     center: Vec2,
   ) {
     this.high = effectiveQuality(scene.game) === 'high';
-    this.sceneId = sceneForLevel(level);
+    this.biome = biomeForLevel(level);
     if (this.high) {
-      const art = hd2d2Scenes[this.sceneId];
+      const art = this.biome.lighting;
       scene.lights.enable().setAmbientColor(art.ambient);
       const largestRadius = Math.max(0, ...planets.map((planet) => planet.gravityRadius));
       const farthestOffset = Math.max(0, ...planets.map((planet) => Math.hypot(planet.center.x - center.x, planet.center.y - center.y)));
@@ -121,7 +121,7 @@ export class LightRig {
     if (flame) {
       this.addCandidate(flame.x, flame.y, 90, 1.4 + Math.sin(time * 0.02) * 0.2, 0xff842e, priority.flame);
     }
-    const glowColor = hd2d2Scenes[this.sceneId].glow;
+    const glowColor = this.biome.lighting.glow;
     const pulse = 0.78 + 0.22 * Math.sin(time * Math.PI * 2 / 2600);
     for (let index = 0; index < Math.min(2, glows.length); index++) {
       const item = glows[index]!;
