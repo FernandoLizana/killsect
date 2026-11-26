@@ -13,6 +13,7 @@ import { matchRandom } from '../game/Random';
 import { getSpeciesDef, SPECIES_IDS } from '../game/species';
 import { insectPreviewTexture } from '../game/Insect';
 import { profileState, saveProfile, TEAM_TRIMS, trimHex } from '../profile/playerProfile';
+import { FACTION_IDS, factionName } from '../profile/factions';
 import { profileEditorHtml, randomizeProfileTeam, refreshProfilePreview, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources } from '../ui/schemeIcons';
@@ -116,6 +117,7 @@ export class MatchSetup extends MenuScene {
     this.button(1660, 1010, 350, 90, t('start'), () => this.fadeOut(() => {
       const scheme = structuredClone(state.scheme);
       const match = structuredClone(state.match);
+      delete match.nemesis;
       if (scheme.biome === 'random') scheme.biome = resolveBiomeForLevel(getLevelDef(match.levelId), scheme.biome, match.planetSeed).id;
       match.scheme = scheme;
       saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match, scheme });
@@ -153,7 +155,13 @@ export class MatchSetup extends MenuScene {
       const y = compact ? 450 + Math.floor(index / 2) * 275 : 440 + index * 280;
       const card = this.add.graphics().lineStyle(2, 0x34485c).strokeRoundedRect(x - (compact ? 190 : 385), y - 122, compact ? 380 : 770, 244, 10);
       this.layer.add(card);
-      this.text(x, y - 102, `${t('team')} ${index + 1}`, 20);
+      const profile = profileState.teams[index];
+      if (profile) this.button(x, y - 102, 350, 34, `${t('team')} ${index + 1} · ${profile.faction ? factionName(profile.faction) : t('factionNone')}`, () => {
+        const factions = [undefined, ...FACTION_IDS];
+        profile.faction = factions[(factions.indexOf(profile.faction) + 1) % factions.length];
+        saveProfile(); this.changed();
+      });
+      else this.text(x, y - 102, `${t('team')} ${index + 1}`, 20);
       this.button(x - 155, y - 62, 48, 48, '', () => {
         const profile = profileState.teams[index];
         if (profile) { profile.color = next(profile.color, TEAM_TRIMS); team.color = trimHex(profile.color); saveProfile(); }

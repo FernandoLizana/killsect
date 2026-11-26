@@ -15,6 +15,8 @@ import { JoystickSetup } from './scenes/JoystickSetup';
 import { installDeviceShell } from './ui/deviceShell';
 import { registerPwa } from './pwa/register';
 import { initializeInstallPrompt } from './pwa/install';
+import { NemesisIntro } from './nemesis/NemesisIntro';
+import { Training } from './scenes/Training';
 
 initializeInstallPrompt();
 const game = new Phaser.Game({
@@ -27,7 +29,7 @@ const game = new Phaser.Game({
   input: { gamepad: true },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   dom: { createContainer: true },
-  scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, Game, Pause, Options, Controls, JoystickSetup, HowToPlay, Score],
+  scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, NemesisIntro, Training, Game, Pause, Options, Controls, JoystickSetup, HowToPlay, Score],
 });
 installDeviceShell(game);
 registerPwa(game);

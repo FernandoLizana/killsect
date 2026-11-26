@@ -47,6 +47,7 @@ export interface TeamMatchStats {
   fallsOutOfWorld: number;
   turnsSurvived: number;
   weaponShots: Record<string, number>;
+  weaponDamage: Record<string, number>;
   favouriteWeapon: string;
   insects: Record<string, InsectMatchStats>;
   timeline: number[];
@@ -75,6 +76,7 @@ export function createMatchStats(teamCount: number, previous: Partial<TeamMatchS
       fallsOutOfWorld: saved?.fallsOutOfWorld ?? 0,
       turnsSurvived: saved?.turnsSurvived ?? 0,
       weaponShots: { ...saved?.weaponShots },
+      weaponDamage: { ...saved?.weaponDamage },
       favouriteWeapon: saved?.favouriteWeapon ?? '',
       insects: { ...saved?.insects },
       timeline: [...(saved?.timeline ?? [])].slice(-200),
@@ -142,6 +144,7 @@ export function recordMatchDamage(
   if (sourceInsect) sourceInsect.biggestHit = Math.max(sourceInsect.biggestHit, amount);
   const shot = shotKey ? sourceTeamStats.shots[shotKey] : undefined;
   if (!shot) return;
+  sourceTeamStats.weaponDamage[shot.weaponId] = (sourceTeamStats.weaponDamage[shot.weaponId] ?? 0) + amount;
   const distance = Math.hypot(targetPosition.x - shot.origin.x, targetPosition.y - shot.origin.y);
   sourceTeamStats.longestHit = Math.max(sourceTeamStats.longestHit, distance);
   if (sourceInsect) sourceInsect.longestHit = Math.max(sourceInsect.longestHit, distance);

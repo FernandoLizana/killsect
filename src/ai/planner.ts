@@ -2,6 +2,7 @@ import type { CpuLevel } from '../config/matchConfig';
 import { scoreShotLanding, type PreviewActor, type ShotPreview } from './shotPreview';
 import type { PlagaPlan, PlagaPlanProgress } from './PlagaInput';
 import type { Vec2, WeaponDef } from '../weapons/types';
+import type { NemesisAdaptation } from '../nemesis/nemesis';
 
 export interface PlagaStock { ammo: number | 'infinite'; delay: number }
 export interface PlagaPlannerOptions {
@@ -18,6 +19,9 @@ export interface PlagaPlannerOptions {
   fuseFixed: boolean;
   scoreOptions?: { waterLevel?: number; nearWorldEdge?: (position: Vec2) => boolean; retreatPoint?: Vec2 };
   positions?: { position: Vec2; walk: number }[];
+  adaptation?: NemesisAdaptation;
+  positionBias?: (position: Vec2, weapon: WeaponDef) => number;
+  weaponBias?: (weapon: WeaponDef) => number;
 }
 
 interface Candidate { weapon: WeaponDef; angle: number; powerRatio: number; fuseMs: number; bounce: 'low' | 'high'; point?: Vec2; score: number; walk: number; origin: Vec2; landing?: Vec2 }
@@ -38,7 +42,18 @@ export class PlagaPlanner {
 
   constructor(private readonly options: PlagaPlannerOptions) {
     this.sampleCount = sampleCounts[options.level];
-    this.positions = options.positions?.length ? options.positions : [{ position: { x: options.active.position.x - options.active.localUp.x * 20, y: options.active.position.y - options.active.localUp.y * 20 }, walk: 0 }];
+    const positions = options.positions?.length ? options.positions : [{ position: { x: options.active.position.x - options.active.localUp.x * 20, y: options.active.position.y - options.active.localUp.y * 20 }, walk: 0 }];
+    const enemies = options.actors.filter((actor) => actor.hp > 0 && actor.team !== options.active.team);
+    const spacedPositions = options.adaptation === 'melee' && enemies.length
+      ? positions.filter((position) => enemies.every((enemy) => distance(enemy.position, this.center(position.position)) > 96))
+      : positions;
+    this.positions = spacedPositions.length ? spacedPositions : options.adaptation === 'melee' && enemies.length
+      ? [positions.reduce((furthest, position) => {
+        const distanceToEnemy = Math.min(...enemies.map((enemy) => distance(enemy.position, this.center(position.position))));
+        const furthestDistance = Math.min(...enemies.map((enemy) => distance(enemy.position, this.center(furthest.position))));
+        return distanceToEnemy > furthestDistance ? position : furthest;
+      })]
+      : positions;
     this.candidates = options.weapons.filter((weapon) => {
       const stock = options.stocks[weapon.id];
       return weapon.id !== 'skip' && weapon.aimMode !== 'none' && stock?.delay === 0 &&
@@ -92,9 +107,10 @@ export class PlagaPlanner {
     const bounce: 'low' | 'high' = weapon.kind === 'thrown' && !this.options.fuseFixed && random() >= 0.5 ? 'high' : 'low';
     const point = weapon.aimMode === 'point' && weapon.kind === 'placed' ? this.nearbyPlacement(position.position) : undefined;
     const power = weapon.minPower + (weapon.maxPower - weapon.minPower) * powerRatio;
-    const score = weapon.aimMode === 'point'
+    const rawScore = weapon.aimMode === 'point'
       ? this.options.scorePoint(weapon, angle, point, center)
       : this.scorePreview(weapon, angle, power, fuseMs, bounce, position.position);
+    const score = rawScore + (this.options.positionBias?.(position.position, weapon) ?? 0) + (this.options.weaponBias?.(weapon) ?? 0);
     const landing = weapon.aimMode === 'point' ? point : this.lastPreview?.point;
     return { weapon, angle, powerRatio, fuseMs, bounce, ...(point ? { point } : {}), score, walk: position.walk, origin: position.position, ...(landing ? { landing } : {}) };
   }

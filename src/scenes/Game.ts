@@ -55,6 +55,9 @@ import { tickStatus, type Status } from '../sim/Status';
 import { OnlineApiError, onlineRequest, type OnlineStartPayload } from '../online/api';
 import { ACCESSORY_IDS, EMBLEM_ICONS, TEAM_TRIMS, TOMBSTONE_IDS, VOICE_IDS, profileState, teamFromPayload, type TeamProfile } from '../profile/playerProfile';
 import { createMatchStats, insectMatchStats, recordMatchDamage, recordMatchKill, recordMatchTurn, registerMatchShot, type TeamMatchStats } from '../game/matchStats';
+import { nemesisDefinitions, nemesisProfile, recordNemesisResult, sanitizeNemesisMatch, type NemesisWeaponCategory } from '../nemesis/nemesis';
+import { selectNemesisTaunt, type NemesisTauntEvent } from '../nemesis/taunts';
+import { selectFactionBark } from '../profile/factions';
 import type { ScoreEntry } from './Score';
 
 const WIDTH = 1920;
@@ -134,6 +137,7 @@ export class Game extends Phaser.Scene {
   private liveInput!: InputSource;
   private liveKeys!: KeyBindings;
   private replay: Replay | null = null;
+  private replaySession = false;
   private jumpHeld = false;
   private backflipHeld = false;
   private weapon!: WeaponDef;
@@ -207,6 +211,10 @@ export class Game extends Phaser.Scene {
   private barkTurn = -1;
   private barkUntil = 0;
   private barkBubble!: Phaser.GameObjects.Text;
+  private nemesisStartTauntShown = false;
+  private nemesisTauntTurn = -1;
+  private nemesisMemoryUpdated = false;
+  private nemesisBubbleActorId: string | null = null;
   private gangObservedAction: TurnAction | null = null;
   private gangObservedShotCount = 0;
   private gangVictoryTeam = -1;
@@ -308,11 +316,13 @@ export class Game extends Phaser.Scene {
     super('Game');
   }
 
-  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; playlistOffset?: number; playlistAnchorId?: string; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[]; performanceLow?: boolean }): void {
+  init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; playlistOffset?: number; playlistAnchorId?: string; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; replaySession?: boolean; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[]; performanceLow?: boolean }): void {
     this.sceneReady = false;
     this.creationGeneration++;
     this.onlineGeneration++;
     this.match = structuredClone(data.match ?? state.match);
+    const nemesis = sanitizeNemesisMatch(this.match.nemesis);
+    if (nemesis) this.match.nemesis = nemesis; else delete this.match.nemesis;
     if (!['classic', 'deathmatch', 'ffa'].includes(this.match.mode)) this.match.mode = 'classic';
     if (![5, 10, 15].includes(this.match.killTarget)) this.match.killTarget = 10;
     this.match.teams = this.match.mode === 'classic' ? this.match.teams.slice(0, 2) : this.match.teams.slice(0, 4);
@@ -365,6 +375,7 @@ export class Game extends Phaser.Scene {
     this.perfOverlay = null; this.perfClock = 0; this.perfLastUpdate = 0; this.perfSamples = [];
     this.trailStart = 0; this.trailCount = 0; this.glowSources.length = 0;
     this.replay = data.replay ?? null;
+    this.replaySession = this.replay !== null || data.replaySession === true;
     this.objects = new WorldObjects();
     this.clearObjectViews();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
@@ -373,6 +384,7 @@ export class Game extends Phaser.Scene {
     this.touchUi = false; this.touchUiCreated = false; this.autoTouchActivated = false; this.touchUiLayer = null;
     this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
     this.barkAction = null; this.barkSelectCount = 0; this.barkFireSeen = false; this.barkTurn = -1; this.barkUntil = 0;
+    this.nemesisStartTauntShown = false; this.nemesisTauntTurn = -1; this.nemesisMemoryUpdated = false; this.nemesisBubbleActorId = null;
     this.gangObservedAction = null; this.gangObservedShotCount = 0; this.gangVictoryTeam = -1;
     this.scorches = [];
     this.pendingWeapon = null; this.uiPointer = false; this.fuseMs = 3000; this.bounceMode = 'low'; this.pendingSkip = false;
@@ -2250,6 +2262,7 @@ export class Game extends Phaser.Scene {
 
   private createPlagaInput(active: Actor, team: number): PlagaInput {
     const random = matchRandom(this.roundSeed, this.action.seq, 41);
+    const adaptation = !this.online && this.match.teams[team]?.controller === 'cpu' ? this.match.nemesis?.adaptation ?? null : null;
     let allowMovement = active.grounded;
     const createPlanner = (): PlagaPlanner => {
       const actorPreviews = this.actors.map((actor) => ({
@@ -2261,7 +2274,8 @@ export class Game extends Phaser.Scene {
       const positions = [{ position: { x: active.position.x, y: active.position.y }, walk: 0 }];
       if (allowMovement) {
         const tangent = new Phaser.Math.Vector2(-active.localUp.y, active.localUp.x);
-        for (const offset of [-66, 66, 132]) {
+        const offsets = adaptation === 'melee' ? [-66, 66, 132, -198, 198, -264, 264] : [-66, 66, 132];
+        for (const offset of offsets) {
           const probe = { x: active.position.x + tangent.x * offset, y: active.position.y + tangent.y * offset };
           const surface = findSurface(probe, active.localUp, 8, 8, this.terrain);
           if (!surface || !this.safePlagaSurface(active, surface)) continue;
@@ -2276,6 +2290,30 @@ export class Game extends Phaser.Scene {
         active: activePreview, actors: actorPreviews, weapons: this.availableWeapons(), stocks: this.inventory[team] ?? {},
         defaultWeaponId: this.defaultWeaponId(), remainingMs: () => this.match.turnTimeSec * 1000 - this.flow.turnMs,
         fuseFixed: this.match.scheme.fuseChoice === 'fixed', positions,
+        adaptation,
+        positionBias: (position) => {
+          if (!adaptation) return 0;
+          const center = { x: position.x + active.localUp.x * 20, y: position.y + active.localUp.y * 20 };
+          const enemies = actorPreviews.filter((actor) => actor.hp > 0 && actor.team !== team);
+          if (!enemies.length) return 0;
+          const nearest = Math.min(...enemies.map((enemy) => Math.hypot(enemy.position.x - center.x, enemy.position.y - center.y)));
+          const covered = enemies.some((enemy) => {
+            for (let step = 1; step < 7; step++) {
+              const ratio = step / 7;
+              if (this.terrain.isSolid({ x: center.x + (enemy.position.x - center.x) * ratio, y: center.y + (enemy.position.y - center.y) * ratio })) return true;
+            }
+            return false;
+          });
+          const caveRoof = [40, 58, 76].some((distance) => this.terrain.isSolid({
+            x: center.x + active.localUp.x * distance, y: center.y + active.localUp.y * distance,
+          }));
+          if (adaptation === 'grenades') return Math.min(nearest, 500) * 0.035 + (covered ? 14 : 0) + (caveRoof ? 10 : 0);
+          if (adaptation === 'launchers') return (covered ? 18 : 0) + (caveRoof ? 10 : 0) + Math.max(-8, Math.min(8, (position.y - active.position.y) * 0.025));
+          return Math.min(nearest, 500) * 0.05 + (nearest < 96 ? -24 : 0);
+        },
+        weaponBias: (weapon) => adaptation === 'melee'
+          ? weapon.kind === 'melee' ? -8 : 3
+          : adaptation === 'grenades' || adaptation === 'launchers' ? weapon.id === 'bazooka' ? 5 : 0 : 0,
         preview: (weapon, angle, power, fuseMs, bounceMode, windScale, origin) => previewShot({
           weapon, origin, localUp: activePreview.localUp, angle, power, fuseMs, bounce: bounceMode,
           wind: { x: this.wind.x * windScale, y: this.wind.y * windScale }, gravityAt: this.gravityAt,
@@ -2626,19 +2664,42 @@ export class Game extends Phaser.Scene {
       this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, finish, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
       return;
     }
-    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+    let nemesisTaunt: string | undefined;
+    const rivalTeam = this.nemesisTeamIndex();
+    if (this.match.nemesis && !this.replaySession && !this.replay && !this.nemesisMemoryUpdated) {
+      this.nemesisMemoryUpdated = true;
+      const playerWon = winner === 0 ? true : winner === rivalTeam ? false : null;
+      recordNemesisResult(this.match.nemesis.id, playerWon, this.nemesisDamageCategory());
+      if (playerWon === true) nemesisTaunt = selectNemesisTaunt('rivalLoses');
+      else if (playerWon === false) nemesisTaunt = selectNemesisTaunt('rivalWins');
+    }
+    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId, ...(nemesisTaunt ? { nemesisTaunt } : {}) });
+  }
+
+  private nemesisDamageCategory(): NemesisWeaponCategory | null {
+    const totals: Record<NemesisWeaponCategory, number> = { launchers: 0, grenades: 0, melee: 0, other: 0 };
+    for (const [id, amount] of Object.entries(this.matchStats[0]?.weaponDamage ?? {})) {
+      const action = weaponCategories.find((category) => category.weapons.includes(id))?.action;
+      const category = action === 'category1' ? 'launchers' : action === 'category2' ? 'grenades' : action === 'category4' ? 'melee' : 'other';
+      totals[category] += amount;
+    }
+    const best = (Object.keys(totals) as NemesisWeaponCategory[]).reduce((left, right) => totals[right] > totals[left] ? right : left);
+    return totals[best] > 0 ? best : null;
   }
 
   private profileForTeam(index: number): TeamProfile {
     const saved = (this.online ? teamFromPayload(this.onlineStart?.roster[index]?.profile) : null) ?? profileState.teams[index];
-    if (saved) return saved;
     const fallback = teamDefaults[index] ?? teamDefaults[0]!;
     const color = TEAM_TRIMS[index] ?? TEAM_TRIMS[0];
-    return {
+    const profile = saved ?? {
       name: fallback.name, species: fallback.species, color, insectNames: ['', '', '', ''],
       accessory: ACCESSORY_IDS[index] ?? ACCESSORY_IDS[0], tombstone: TOMBSTONE_IDS[index] ?? TOMBSTONE_IDS[0],
       emblem: { icon: EMBLEM_ICONS[index] ?? EMBLEM_ICONS[0], color }, voice: VOICE_IDS[index] ?? VOICE_IDS[0],
     };
+    const nemesisId = !this.online && this.match.teams[index]?.controller === 'cpu' ? this.match.nemesis?.id : undefined;
+    if (!nemesisId) return profile;
+    const definition = nemesisDefinitions[nemesisId];
+    return nemesisProfile(nemesisId, profile, t(definition.nameKey), definition.insectNameKeys.map((key) => t(key)));
   }
 
   private scoreInsectNames(): string[][] { return this.match.teams.map((_team, index) => this.actors.filter((actor) => actor.team === index).map((actor) => actor.displayName)); }
@@ -2658,7 +2719,7 @@ export class Game extends Phaser.Scene {
       const profile = this.profileForTeam(teamIndex);
       const playerName = this.online ? this.onlineStart?.roster[teamIndex]?.name ?? profileState.playerName : teamIndex === profileState.activeTeam ? profileState.playerName : profile.name;
       return {
-        teamIndex, playerName, teamName: profile.name, species: team.species, insectNames: this.scoreInsectNames()[teamIndex] ?? [],
+        teamIndex, playerName, teamName: profile.name, species: team.species, faction: profile.faction, insectNames: this.scoreInsectNames()[teamIndex] ?? [],
         kills: this.match.mode === 'deathmatch' ? this.flow.kills[teamIndex] ?? 0 : this.matchStats[teamIndex]?.kills ?? 0, damageDealt: this.matchStats[teamIndex]?.damageDealt ?? 0,
         roundsWon: scores[teamIndex] ?? 0,
       };
@@ -3140,7 +3201,7 @@ export class Game extends Phaser.Scene {
     if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind, this.flow.kills,
       this.match.teams.map((_team, index) => this.actors.filter((actor) => actor.team === index && actor.hp > 0).length),
-      this.inputSource instanceof PlagaInput && this.inputSource.thinking);
+      this.inputSource instanceof PlagaInput && this.inputSource.thinking, this.match.teams.map((_team, index) => this.profileForTeam(index).faction));
     const wingText = this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '';
     if (this.wingLabel.text !== wingText) this.wingLabel.setText(wingText);
     this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode, this.match.scheme.fuseChoice === 'fixed');
@@ -3160,6 +3221,10 @@ export class Game extends Phaser.Scene {
   }
 
   private observeVoiceEvents(active: Actor): void {
+    if (this.match.nemesis && !this.nemesisStartTauntShown) {
+      this.nemesisStartTauntShown = true;
+      this.showNemesisTaunt('start');
+    }
     if (this.barkAction !== this.action) { this.barkAction = this.action; this.barkSelectCount = 0; this.barkFireSeen = false; }
     const selectionCount = this.action.selects?.length ?? 0;
     const selected = selectionCount > this.barkSelectCount;
@@ -3168,8 +3233,13 @@ export class Game extends Phaser.Scene {
     if (fired) this.barkFireSeen = true;
     if (selected || fired) this.tryWeaponBark(active);
     if (this.barkBubble.visible) {
-      if (this.time.now >= this.barkUntil || this.isReplayInput()) this.barkBubble.setVisible(false);
-      else this.barkBubble.setPosition(active.position.x, active.position.y - 65);
+      if (this.time.now >= this.barkUntil || this.replaySession || this.isReplayInput()) {
+        this.barkBubble.setVisible(false); this.nemesisBubbleActorId = null;
+      } else {
+        const bubbleActor = this.nemesisBubbleActorId ? this.actors.find((actor) => actor.id === this.nemesisBubbleActorId) : undefined;
+        const speaker = bubbleActor ?? active;
+        this.barkBubble.setPosition(speaker.position.x, speaker.position.y - 65);
+      }
     }
     const turnChanged = this.voiceTurnId !== active.id;
     const previousShotActorId = turnChanged ? this.voiceShotActorId : null;
@@ -3202,6 +3272,13 @@ export class Game extends Phaser.Scene {
       const died = previousHp > 0 && actor.hp <= 0;
       const shooterId = this.voiceShotActorId ?? previousShotActorId;
       const shooter = this.actors.find((item) => item.id === shooterId) ?? active;
+      const rivalTeam = this.nemesisTeamIndex();
+      const sourceTeam = this.damageSources[actor.id];
+      if (rivalTeam >= 0 && actor.team === rivalTeam && sourceTeam === 0) this.showNemesisTaunt(died ? 'rivalDies' : 'playerHits', actor);
+      else if (rivalTeam >= 0 && actor.team === 0 && sourceTeam === rivalTeam) {
+        const rival = this.actors.find((item) => item.team === rivalTeam);
+        if (rival) this.showNemesisTaunt('rivalHits', rival);
+      }
       if (actor.team !== shooter.team) {
         if (shooterId !== null && this.damageSources[actor.id] === shooter.team) shooter.gangTauntUntil = this.time.now + 1500;
         sfx.playVoice(this.match.teams[shooter.team].species, died ? 'kill' : 'hit', this.profileForTeam(shooter.team).voice);
@@ -3219,13 +3296,33 @@ export class Game extends Phaser.Scene {
     }
   }
 
+  private nemesisTeamIndex(): number {
+    return this.match.nemesis ? this.match.teams.findIndex((team, index) => index > 0 && team.controller === 'cpu') : -1;
+  }
+
+  private showNemesisTaunt(event: NemesisTauntEvent, rival?: Actor): void {
+    if (!this.match.nemesis || this.online || this.replaySession || this.replay || !state.settings.insectBarks || this.isReplayInput()) return;
+    const rivalTeam = this.nemesisTeamIndex();
+    const speaker = rival ?? this.actors.find((actor) => actor.team === rivalTeam);
+    if (rivalTeam < 0 || !speaker || this.nemesisTauntTurn === this.action.turn) return;
+    this.nemesisTauntTurn = this.action.turn;
+    this.barkTurn = this.action.turn;
+    this.nemesisBubbleActorId = speaker.id;
+    this.barkBubble.setText(selectNemesisTaunt(event)).setPosition(speaker.position.x, speaker.position.y - 65).setVisible(true);
+    this.barkUntil = this.time.now + 1800;
+    sfx.playVoice(this.match.teams[rivalTeam]!.species, 'taunt', this.profileForTeam(rivalTeam).voice);
+  }
+
   private tryWeaponBark(active: Actor): void {
     const key = barkKeys[this.weapon.id];
-    if (!key || !state.settings.insectBarks || this.isReplayInput() || this.barkTurn === this.action.turn || sfx.hasActiveVoice() || viewRandom() >= 0.4) return;
+    if (!key || !state.settings.insectBarks || this.isReplayInput() || this.barkTurn === this.action.turn || this.nemesisTauntTurn === this.action.turn || sfx.hasActiveVoice() || viewRandom() >= 0.4) return;
     this.barkTurn = this.action.turn;
+    this.nemesisBubbleActorId = null;
     sfx.playBark(this.match.teams[active.team].species, this.profileForTeam(active.team).voice);
     const lines = t(key).split('|');
-    this.barkBubble.setText(lines[Math.floor(viewRandom() * lines.length)] ?? '').setPosition(active.position.x, active.position.y - 65).setVisible(true);
+    const faction = this.profileForTeam(active.team).faction;
+    const line = faction && viewRandom() < 0.5 ? selectFactionBark(faction) : lines[Math.floor(viewRandom() * lines.length)] ?? '';
+    this.barkBubble.setText(line).setPosition(active.position.x, active.position.y - 65).setVisible(true);
     this.barkUntil = this.time.now + 1800;
   }
 
@@ -3241,6 +3338,7 @@ export class Game extends Phaser.Scene {
         if (outcome.type === 'match') this.endMatch(outcome.winner, true);
         else this.scene.restart({
           match: this.match, scores: this.flow.scores, round: this.flow.round, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, actions: this.actions, stats: this.matchStats,
+          replaySession: this.replaySession,
           performanceLow: this.autoQualityDowngraded,
           ...(this.match.scheme.ammoBetweenRounds === 'accumulate' ? { inventory: this.inventory } : {}),
           ...(this.online ? { online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, playerId: this.onlinePlayerId, startPayload: this.onlineStart, pendingOnlineActions: this.pendingOnlineActions, pendingOnlineSnapshots: this.pendingOnlineSnapshots } : {}),

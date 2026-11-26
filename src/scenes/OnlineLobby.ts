@@ -6,6 +6,7 @@ import { t, type TextKey } from '../i18n';
 import { getLevelDef, levelDefs } from '../levels/registry';
 import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
 import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex, type TeamProfile } from '../profile/playerProfile';
+import { factionEmblemTexture, factionName } from '../profile/factions';
 import { accessoryIcon, accessoryLabel, profileEditorHtml, randomizeProfileTeam, refreshProfilePreview, updateProfileField } from '../profile/profileEditor';
 import { insectPreviewTexture } from '../game/Insect';
 import { getSpeciesDef } from '../game/species';
@@ -706,11 +707,12 @@ export class OnlineLobby extends Phaser.Scene {
     const emblem = { leaf: '🍃', flower: '✿', star: '★', moon: '☾', sun: '☀', acorn: '🌰' }[team.emblem.icon];
     const color = `#${trimHex(team.emblem.color).toString(16).padStart(6, '0')}`;
     const portrait = textureDataUrl(this, getSpeciesDef(team.species).portraitKey);
+    const faction = team.faction ? `<img src="${escapeHtml(textureDataUrl(this, factionEmblemTexture(this, team.faction)))}" alt=""><span>${escapeHtml(factionName(team.faction))}</span>` : '';
     const insects = Array.from({ length: 4 }, (_, slot) => {
       const name = team.insectNames[slot] || `${team.name} ${slot + 1}`;
       const accessory = team.insectAccessories?.[slot] ?? team.accessory;
       return `<div title="${escapeHtml(name)}"><span title="${escapeHtml(accessoryLabel(accessory))}">${accessoryIcon(accessory)}</span> ${escapeHtml(name)}</div>`;
     }).join('');
-    return `<div class="player-team"><span class="team-emblem" style="color:${color}">${emblem}</span><img src="${escapeHtml(portrait)}" alt=""><strong title="${escapeHtml(team.name)}">${escapeHtml(team.name)}</strong></div><div class="player-insects">${insects}</div>`;
+    return `<div class="player-team"><span class="team-emblem" style="color:${color}">${emblem}</span><img src="${escapeHtml(portrait)}" alt=""><strong title="${escapeHtml(team.name)}">${escapeHtml(team.name)}</strong>${faction}</div><div class="player-insects">${insects}</div>`;
   }
 }

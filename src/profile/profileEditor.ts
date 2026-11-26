@@ -1,5 +1,6 @@
 import { SPECIES_IDS } from '../game/species';
 import { t, type TextKey } from '../i18n';
+import { FACTION_IDS, factionName, factions, sanitizeFactionId } from './factions';
 import {
   ACCESSORY_IDS, EMBLEM_ICONS, TEAM_TRIMS, TOMBSTONE_IDS, VOICE_IDS, randomizeInsectNames,
   type AccessoryId, type PlayerProfile, type TeamProfile, sanitizeProfile,
@@ -46,6 +47,7 @@ function teamEditor(team: TeamProfile, index: number, imageSource: (team: TeamPr
   return `<fieldset class="profile-team"><legend>${escapeHtml(t('team'))} ${index + 1}</legend>
     <label>${escapeHtml(t('teamName'))}<input name="profile.team.${index}.name" value="${escapeHtml(team.name)}" maxlength="16" minlength="3"></label>
     <label>${escapeHtml(t('profileSpecies'))}<select name="profile.team.${index}.species">${options(SPECIES_IDS, team.species, speciesLabel)}</select></label>
+    <label>${escapeHtml(t('factionLabel'))}<select name="profile.team.${index}.faction"><option value="">${escapeHtml(t('factionNone'))}</option>${FACTION_IDS.map((id) => `<option value="${id}" ${team.faction === id ? 'selected' : ''}>${escapeHtml(factionName(id))} · ${escapeHtml(speciesLabel(factions[id].species))}</option>`).join('')}</select></label>
     <label>${escapeHtml(t('profileColor'))}<select name="profile.team.${index}.color">${options(TEAM_TRIMS, team.color, (value) => t(`trim${value[0].toUpperCase()}${value.slice(1)}` as TextKey))}</select></label>
     <label>${escapeHtml(t('profileAccessory'))}<select name="profile.team.${index}.accessory">${options(ACCESSORY_IDS, team.accessory, (value) => t(accessoryLabelKeys[value]))}</select></label>
     <label>${escapeHtml(t('profileTombstone'))}<select name="profile.team.${index}.tombstone">${options(TOMBSTONE_IDS, team.tombstone, (value) => t(tombstoneKeys[value]))}</select></label>
@@ -91,6 +93,7 @@ export function updateProfileField(profile: PlayerProfile, path: string, value: 
     }
     else if (field === 'name') team.name = value;
     else if (field === 'species') team.species = value as TeamProfile['species'];
+    else if (field === 'faction') team.faction = sanitizeFactionId(value);
     else if (field === 'color') team.color = value as TeamProfile['color'];
     else if (field === 'accessory') team.accessory = value as TeamProfile['accessory'];
     else if (field === 'victoryLine') team.victoryLine = value;

@@ -1,5 +1,6 @@
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
 import { t } from '../i18n';
+import { sanitizeFactionId, type FactionId } from './factions';
 
 export const PROFILE_KEY = 'killsect.profile';
 export const TEAM_TRIMS = ['cyan', 'magenta', 'lime', 'amber', 'violet', 'coral', 'turquoise', 'bone'] as const;
@@ -28,6 +29,7 @@ export interface TeamProfile {
   tombstone: TombstoneId;
   emblem: { icon: EmblemIcon; color: TeamTrim };
   voice: VoiceId;
+  faction?: FactionId;
 }
 export interface PlayerProfile { playerName: string; teams: TeamProfile[]; activeTeam: number }
 
@@ -68,6 +70,7 @@ function cleanText(value: unknown, max: number): string {
 }
 function cleanTeam(value: unknown, fallback: TeamProfile): TeamProfile {
   const data = record(value); const emblem = record(data.emblem);
+  const faction = sanitizeFactionId(data.faction);
   const insectNames = Array.isArray(data.insectNames) ? data.insectNames.slice(0, 4).map((name) => cleanText(name, 16)) : [];
   const insectAccessories: AccessoryId[] | undefined = Array.isArray(data.insectAccessories) ? [] : undefined;
   if (insectAccessories && Array.isArray(data.insectAccessories)) {
@@ -89,6 +92,7 @@ function cleanTeam(value: unknown, fallback: TeamProfile): TeamProfile {
     tombstone: choice(data.tombstone, TOMBSTONE_IDS, fallback.tombstone),
     emblem: { icon: choice(emblem.icon, EMBLEM_ICONS, fallback.emblem.icon), color: choice(emblem.color, TEAM_TRIMS, fallback.emblem.color) },
     voice: choice(data.voice, VOICE_IDS, fallback.voice),
+    ...(faction ? { faction } : {}),
   };
 }
 export function sanitizeProfile(value: unknown): PlayerProfile {
@@ -104,7 +108,12 @@ export function sanitizeProfile(value: unknown): PlayerProfile {
 export function loadProfile(): PlayerProfile {
   try {
     const saved = localStorage.getItem(PROFILE_KEY);
-    if (saved !== null) return sanitizeProfile(JSON.parse(saved));
+    if (saved !== null) {
+      const data = record(JSON.parse(saved));
+      const profile = sanitizeProfile(data);
+      if (data.v !== 1) profile.teams.forEach((team) => { delete team.faction; });
+      return profile;
+    }
   } catch { /* Use a new profile if storage is unavailable or invalid. */ }
   const profile = sanitizeProfile(null);
   const names = t('defaultTeamNames').split('|');
@@ -112,12 +121,12 @@ export function loadProfile(): PlayerProfile {
   team.name = names[Math.floor(Math.random() * names.length)]!;
   team.color = TEAM_TRIMS[Math.floor(Math.random() * TEAM_TRIMS.length)]!;
   team.emblem = { icon: EMBLEM_ICONS[Math.floor(Math.random() * EMBLEM_ICONS.length)]!, color: team.color };
-  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); } catch { /* Storage may be unavailable. */ }
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...profile, v: 1 })); } catch { /* Storage may be unavailable. */ }
   return profile;
 }
 export const profileState: PlayerProfile = loadProfile();
 export function saveProfile(): void {
-  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(sanitizeProfile(profileState))); }
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...sanitizeProfile(profileState), v: 1 })); }
   catch { /* Storage may be unavailable. */ }
 }
 export function trimHex(color: TeamTrim): number { return TRIM_COLORS[color]; }
@@ -135,7 +144,8 @@ export function profilePayload(profile: PlayerProfile, activeTeam = profile.acti
     playerName: safe.playerName,
     team: { name: team.name, species: team.species, color: team.color, insectNames: [...team.insectNames], accessory: team.accessory,
       insectAccessories: Array.from({ length: 4 }, (_, index) => team.insectAccessories?.[index] ?? team.accessory),
-      victoryLine: team.victoryLine ?? '', tombstone: team.tombstone, emblem: { icon: team.emblem.icon, color: team.emblem.color }, voice: team.voice },
+      victoryLine: team.victoryLine ?? '', tombstone: team.tombstone, emblem: { icon: team.emblem.icon, color: team.emblem.color }, voice: team.voice,
+      ...(team.faction ? { faction: team.faction } : {}) },
   };
 }
 export function teamFromPayload(value: unknown): TeamProfile | null {

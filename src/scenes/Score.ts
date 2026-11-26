@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { t, type TextKey } from '../i18n';
+import { createNemesisMatch, nemesisDefinitions } from '../nemesis/nemesis';
+import { factionEmblemTexture, factionName, type FactionId } from '../profile/factions';
 import { state, type MatchConfig } from '../config/matchConfig';
 import { hasGang } from '../assets/gangSprites';
 import { GANG_SCALE } from '../game/Insect';
@@ -34,6 +36,7 @@ export interface ScoreEntry {
   teamIndex: number;
   playerName: string;
   teamName: string;
+  faction?: FactionId;
   species: string;
   insectNames: string[];
   kills: number;
@@ -66,12 +69,14 @@ export class Score extends MenuScene {
   private schemeId?: string;
   private playlistOffset = 0;
   private playlistAnchorId = '';
+  private nemesisTaunt?: string;
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; victoryLines?: (string | undefined)[]; scoreEntries?: ScoreEntry[]; matchStats?: Partial<TeamMatchStats>[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; victoryLines?: (string | undefined)[]; scoreEntries?: ScoreEntry[]; matchStats?: Partial<TeamMatchStats>[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string; nemesisTaunt?: string }): void {
     this.activeTab = 0; this.voicePlayed = false; this.scoreSaveStatus = 'saving';
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
     this.roomCode = data.roomCode ?? ''; this.playerToken = data.playerToken ?? ''; this.finish = data.finish;
     this.killCounts = data.killCounts ?? []; this.topKillerName = data.topKillerName ?? '';
+    this.nemesisTaunt = data.nemesisTaunt;
     this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.victoryLines = data.victoryLines ?? []; this.scoreEntries = data.scoreEntries ?? [];
     this.matchStats = createMatchStats(this.match.teams.length, data.matchStats ?? []);
     this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId ?? data.match.levelId; this.schemeId = data.schemeId;
@@ -82,10 +87,15 @@ export class Score extends MenuScene {
   protected render(): void {
     this.background('bg-victory', 0);
     const team = this.match.teams[this.winner];
-    if (team && !this.voicePlayed) { sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp'); this.voicePlayed = true; }
+    if (team && !this.voicePlayed) {
+      const rivalIndex = this.match.nemesis ? this.match.teams.findIndex((item, index) => index > 0 && item.controller === 'cpu') : -1;
+      if (this.nemesisTaunt && rivalIndex >= 0) sfx.playVoice(this.match.teams[rivalIndex]!.species, 'taunt', this.voices[rivalIndex] ?? 'croak');
+      else sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
+      this.voicePlayed = true;
+    }
     this.text(960, 44, team ? `${t('winner')}: ${teamPatternMark(this.winner)} ${team.name}` : t('draw'), 38,
       team ? `#${teamDisplayColor(team.color, this.winner).toString(16).padStart(6, '0')}` : '#ffffff', FONT_TITLE);
-    const victoryLine = this.activeTab === 0 ? this.victoryLines[this.winner]?.trim() : undefined;
+    const victoryLine = this.activeTab === 0 ? this.nemesisTaunt ?? this.victoryLines[this.winner]?.trim() : undefined;
     if (team && victoryLine) {
       const color = teamDisplayColor(team.color, this.winner);
       const bubble = this.add.graphics().fillStyle(0x0b1220, 0.9).lineStyle(2, color, 0.95)
@@ -102,9 +112,13 @@ export class Score extends MenuScene {
     else if (this.activeTab === 1) this.renderTeamStats();
     else if (this.activeTab === 2) this.renderInsectStats();
     else this.renderTimeline();
-    if (!this.online) this.button(770, 1000, 360, 72, t('rematch'), () => this.startScene('Game', {
-      match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
-    }));
+    if (!this.online) this.button(770, 1000, 360, 72, t('rematch'), () => {
+      if (this.match.nemesis) {
+        const definition = nemesisDefinitions[this.match.nemesis.id];
+        const match = createNemesisMatch(this.match, this.match.nemesis.id, t(definition.nameKey));
+        this.startScene('NemesisIntro', { match, scheme: match.scheme });
+      } else this.startScene('Game', { match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+    });
     this.button(this.online ? 960 : 1150, 1000, 360, 72, t('menu'), () => this.back());
   }
 
@@ -115,6 +129,13 @@ export class Score extends MenuScene {
       : this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.scores[i]}`).join('   ·   ');
     this.text(960, 225, scoreText, this.match.mode === 'deathmatch' ? 27 : 32);
     this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 225, emblem, index));
+    this.match.teams.forEach((_team, index) => {
+      const faction = this.scoreEntries.find((entry) => entry.teamIndex === index)?.faction;
+      if (!faction) return;
+      const x = this.match.teams.length === 2 ? 520 + index * 880 : 300 + index * 430;
+      this.layer.add(this.add.image(x, 280, factionEmblemTexture(this, faction)).setDisplaySize(34, 34));
+      this.text(x, 310, factionName(faction), 16);
+    });
     if (this.match.mode === 'deathmatch') this.text(960, 272, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 21);
     this.text(960, 310, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${teamPatternMark(i)} ${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 20);
     this.text(960, 350, t(getLevelDef(this.levelId).nameKey as TextKey), 24, '#72e0cb');

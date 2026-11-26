@@ -3,6 +3,7 @@ import { state, type MatchConfig } from '../config/matchConfig';
 import { t } from '../i18n';
 import { textStyle } from './theme';
 import { accessibleTextSize, teamDisplayColor, teamPatternMark } from './accessibility';
+import { factionEmblemTexture, factionName, type FactionId } from '../profile/factions';
 
 const WIDTH = 1920;
 const HEIGHT = 1080;
@@ -13,6 +14,8 @@ export class Hud {
   private readonly windLabel: Phaser.GameObjects.Text;
   private readonly plagaLabel: Phaser.GameObjects.Text;
   private readonly teamLabels: Phaser.GameObjects.Text[] = [];
+  private readonly factionLabels: Phaser.GameObjects.Text[] = [];
+  private readonly factionImages: Phaser.GameObjects.Image[] = [];
   private lastWindSpeed = Number.NaN;
   private lastWindAngle = Number.NaN;
   private lastAccessibility = '';
@@ -28,7 +31,7 @@ export class Hud {
     layer.add(this.graphics);
   }
 
-  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }, kills: number[] = [], aliveCounts: number[] = [], plagaThinking = false): void {
+  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }, kills: number[] = [], aliveCounts: number[] = [], plagaThinking = false, factions: (FactionId | undefined)[] = []): void {
     this.plagaLabel.setVisible(plagaThinking);
     const accessibilityKey = `${state.settings.textSize}:${state.settings.highContrastHud}`;
     if (this.lastAccessibility !== accessibilityKey) {
@@ -56,6 +59,20 @@ export class Hud {
     if (this.turnLabel.text !== turnText) this.turnLabel.setText(turnText);
     this.turnLabel.setScale(Math.min(1, (WIDTH - 60) / Math.max(1, this.turnLabel.width)));
     this.graphics.clear();
+    match.teams.forEach((_team, index) => {
+      const faction = factions[index];
+      if (!faction) { this.factionLabels[index]?.setVisible(false); this.factionImages[index]?.setVisible(false); return; }
+      const x = match.teams.length > 2 ? 20 + (WIDTH - 40) / match.teams.length * index + 25 : index ? 1450 : 200;
+      const y = match.teams.length > 2 ? 100 : 104;
+      let label = this.factionLabels[index];
+      if (!label) { label = this.scene.add.text(0, 0, '', textStyle(15)).setOrigin(0, 0.5).setDepth(11); this.factionLabels[index] = label; this.layer.add(label); }
+      let image = this.factionImages[index];
+      if (!image) { image = this.scene.add.image(0, 0, factionEmblemTexture(this.scene, faction)).setDisplaySize(26, 26).setDepth(11); this.factionImages[index] = image; this.layer.add(image); }
+      image.setTexture(factionEmblemTexture(this.scene, faction)).setPosition(x, y).setVisible(true);
+      label.setText(factionName(faction)).setPosition(x + 19, y).setVisible(true);
+    });
+    this.factionLabels.slice(match.teams.length).forEach((label) => label.setVisible(false));
+    this.factionImages.slice(match.teams.length).forEach((image) => image.setVisible(false));
     if (match.teams.length > 2) {
       this.turnLabel.setPosition(960, 22);
       this.windLabel.setPosition(960, 104);

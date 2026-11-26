@@ -6,6 +6,7 @@ import { FONT_TITLE, palette } from '../ui/theme';
 import { createMenuBackdrop, type MenuBackdrop } from './menuBackdrop';
 import { hasGang } from '../assets/gangSprites';
 import { getInstallPresentation, onInstallStateChange, promptInstall } from '../pwa/install';
+import { createNemesisMatch } from '../nemesis/nemesis';
 
 type CardIcon = 'local' | 'online' | 'ranking' | 'how' | 'options' | 'credits';
 type IconPixel = [number, number, number, number, number];
@@ -54,16 +55,18 @@ function prepareMenuIcons(scene: Phaser.Scene): void {
 
 export class MainMenu extends MenuScene {
   private showingCredits = false;
+  private showTrainingOffer = false;
   private menuBackdrop: MenuBackdrop | null = null;
   private removeInstallListener: (() => void) | null = null;
   constructor() { super('MainMenu'); }
   create(): void {
-    this.showingCredits = false; this.menuBackdrop = null; super.create();
+    this.showingCredits = false; this.showTrainingOffer = !state.settings.trainingSeen; this.menuBackdrop = null; super.create();
     this.removeInstallListener = onInstallStateChange(() => { if (this.scene.isActive()) this.refresh(); });
     this.events.once('shutdown', () => { this.removeInstallListener?.(); this.removeInstallListener = null; });
   }
   protected back(): void {
-    if (this.showingCredits) { this.showingCredits = false; this.refresh(); }
+    if (this.showTrainingOffer) this.skipTrainingOffer();
+    else if (this.showingCredits) { this.showingCredits = false; this.refresh(); }
     else this.startScene('Title');
   }
   protected render(): void {
@@ -73,6 +76,14 @@ export class MainMenu extends MenuScene {
       this.button(960, 650, 260, 70, t('close'), () => this.back()); return;
     }
     this.drawTitle();
+    if (this.showTrainingOffer) {
+      this.panel(960, 535, 760, 390);
+      this.text(960, 435, t('trainingOffer'), 36, palette.amber, FONT_TITLE).setWordWrapWidth(680);
+      this.text(960, 510, t('trainingOfferDesc'), 25, '#d7e4ca').setWordWrapWidth(650);
+      this.button(770, 635, 270, 70, t('trainingStart'), () => this.startTraining(), undefined, true);
+      this.button(1150, 635, 220, 70, t('trainingSkip'), () => this.skipTrainingOffer(), undefined, true);
+      return;
+    }
     this.addWalkingInsect();
     prepareMenuIcons(this);
     let activeDescription: TextKey = 'localDesc';
@@ -87,6 +98,12 @@ export class MainMenu extends MenuScene {
         this.tweens.add({ targets: description, alpha: 1, duration: 110 });
       } });
     };
+    const nemesisCard = this.button(960, 255, 720, 78, t('nemesisCard'), () => this.startNemesisDuel(),
+      () => updateDescription('nemesisCardDesc'), true);
+    nemesisCard.add(this.add.image(-310, 0, 'menu-icon-local').setDisplaySize(36, 36));
+    const trainingCard = this.button(1530, 255, 360, 78, t('trainingMenu'), () => this.startTraining(),
+      () => updateDescription('trainingMenuDesc'), true);
+    trainingCard.add(this.add.image(-145, 0, 'menu-icon-how').setDisplaySize(34, 34));
     const cards: { key: TextKey; desc: TextKey; action: () => void }[] = [
       { key: 'local', desc: 'localDesc', action: () => this.startScene('MatchSetup') },
       { key: 'online', desc: 'onlineDesc', action: () => this.startScene('OnlineLobby') },
@@ -117,6 +134,26 @@ export class MainMenu extends MenuScene {
   }
   update(time: number, delta: number): void { this.menuBackdrop?.update(time, delta); }
   applyGraphicsSettings(): void { this.menuBackdrop?.applySettings(); }
+
+  private startNemesisDuel(): void {
+    const scheme = structuredClone(state.scheme);
+    const match = createNemesisMatch({ ...structuredClone(state.match), scheme }, 'carnicero', t('nemesisCarnicero'));
+    this.startScene('NemesisIntro', { match, scheme: match.scheme });
+  }
+
+  private startTraining(): void {
+    state.settings.trainingSeen = true;
+    saveSettings();
+    this.showTrainingOffer = false;
+    this.startScene('Training');
+  }
+
+  private skipTrainingOffer(): void {
+    state.settings.trainingSeen = true;
+    saveSettings();
+    this.showTrainingOffer = false;
+    this.refresh();
+  }
 
 
   private drawTitle(): void {

@@ -3,6 +3,7 @@ import { SPECIES_IDS, type SpeciesId } from '../game/species';
 import { applySchemeToMatch, loadScheme, sanitizeScheme, type SchemeDef } from './scheme';
 import { getLevelDef, isLevelId } from '../levels/registry';
 import { sanitizeControls, type ControlSettings } from '../input/bindings';
+import { sanitizeNemesisMatch, type NemesisMatch } from '../nemesis/nemesis';
 export type PlanetPreset = 'small' | 'medium' | 'large';
 export type Species = SpeciesId;
 export type MatchMode = 'classic' | 'deathmatch' | 'ffa';
@@ -34,6 +35,7 @@ export interface MatchConfig {
   matchTimeSec: 90 | 150 | 300 | 0;
   wind?: 'off' | 'soft' | 'strong' | 'gale';
   scheme: SchemeDef;
+  nemesis?: NemesisMatch;
 }
 export interface Settings {
   volume: number; musicVolume: number; sfxVolume: number; voiceVolume: number; ambientVolume: number; muteWhenHidden: boolean; vibration: boolean;
@@ -48,6 +50,7 @@ export interface Settings {
   insectBarks: boolean;
   controls: ControlSettings;
   controlsHelpSeen: boolean;
+  trainingSeen: boolean;
 }
 
 export const defaultMatch: MatchConfig = {
@@ -67,6 +70,7 @@ export const defaultSettings: Settings = {
   goo: 'familiar',
   controls: { profile: 'artillery' },
   controlsHelpSeen: false,
+  trainingSeen: false,
 };
 
 function read(key: string): unknown {
@@ -121,6 +125,7 @@ export function loadSettings(): Settings {
     insectBarks: typeof data.insectBarks === 'boolean' ? data.insectBarks : true,
     controls: sanitizeControls(data.controls, hasSavedSettings ? 'modern' : defaultSettings.controls.profile),
     controlsHelpSeen: typeof data.controlsHelpSeen === 'boolean' ? data.controlsHelpSeen : false,
+    trainingSeen: data.v === 1 && typeof data.trainingSeen === 'boolean' ? data.trainingSeen : false,
   };
 }
 export function applyFpsLimit(game: Phaser.Game): void {
@@ -168,10 +173,11 @@ export function loadMatch(scheme = loadScheme()): MatchConfig {
       ? choice(data.matchTimeSec, [150, 300] as const, defaultMatch.matchTimeSec === 0 ? 150 : defaultMatch.matchTimeSec)
       : choice(data.matchTimeSec, [90, 150, 300, 0] as const, defaultMatch.matchTimeSec),
     wind: choice(data.wind, ['off', 'soft', 'strong', 'gale'] as const, scheme.wind), scheme: sanitizeScheme(scheme),
+    ...(sanitizeNemesisMatch(data.nemesis) ? { nemesis: sanitizeNemesisMatch(data.nemesis) } : {}),
   };
 }
 export const state = { settings: loadSettings(), scheme: loadScheme(), match: loadMatch(loadScheme()) };
 state.match.scheme = state.scheme;
 applySchemeToMatch(state.match, state.scheme);
-export function saveSettings(): void { write('killsect.settings', state.settings); }
+export function saveSettings(): void { write('killsect.settings', { ...state.settings, v: 1 }); }
 export function saveMatch(): void { state.match.scheme = state.scheme; applySchemeToMatch(state.match, state.scheme); write('killsect.match', state.match); }
