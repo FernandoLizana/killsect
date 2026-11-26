@@ -4,7 +4,7 @@ import { padActionDown, padBindingsFor, type PadProfile, type PadSnapshot } from
 
 export type KeyBindings = Set<string>;
 
-export interface InputProvider { read(): InputState }
+export interface InputProvider { read(localUp?: { x: number; y: number }): InputState }
 
 export class InputSource implements InputProvider {
   suspended = false;
@@ -29,18 +29,31 @@ export class InputSource implements InputProvider {
 
   hasAnyKey(): boolean { return this.keys.size > 0; }
 
-  read(): InputState {
+  read(localUp?: { x: number; y: number }): InputState {
     if (this.suspended) return { walk: 0, jump: false, aim: 0, charge: false, backflip: false, precise: false };
     const pad = this.pad?.();
     const down = (action: Action): boolean => this.isDown(action) || (!!pad && padActionDown(pad, action, this.padBindings));
     const fire = this.pointerDown() || down('fire');
+    const joystickWalk = pad?.walk ?? 0;
+    const walk = Number(down('walkRight')) - Number(down('walkLeft'));
+    const keyboardAim = Number(down('aimDown')) - Number(down('aimUp'));
+    const aim = Math.max(-1, Math.min(1, Math.round((keyboardAim + (pad?.aim ?? 0)) * 2) / 2));
+    let aimTo: number | undefined;
+    if (pad?.aimPoint && localUp) {
+      const worldAngle = Math.atan2(pad.aimVectorY, pad.aimVectorX);
+      const difference = worldAngle - Math.atan2(localUp.y, localUp.x);
+      const localAngle = ((difference + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      const turn = Math.PI * 2 / 256;
+      aimTo = Math.round(localAngle / turn) * turn;
+    }
     return {
-      walk: Number(down('walkRight')) - Number(down('walkLeft')),
+      walk: Math.sign(walk || joystickWalk),
       jump: down('jump'),
-      aim: Number(down('aimDown')) - Number(down('aimUp')),
+      aim,
       charge: fire,
       backflip: down('backflip'),
       precise: down('precise'),
+      ...(aimTo !== undefined ? { aimTo } : {}),
     };
   }
 }

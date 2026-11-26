@@ -1,6 +1,6 @@
 export interface InputState {
   walk: number; jump: boolean; aim: number; charge: boolean; backflip?: boolean; precise?: boolean;
-  cancelCharge?: boolean; confirmSkip?: boolean; pointAngle?: number; point?: { x: number; y: number };
+  cancelCharge?: boolean; confirmSkip?: boolean; pointAngle?: number; point?: { x: number; y: number }; aimTo?: number;
 }
 export interface TurnAction {
   turn: number;

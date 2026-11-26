@@ -56,6 +56,11 @@ export class CameraRig {
     this.framed = false;
   }
 
+  setThrottle(value: number): void {
+    this.zoom = Phaser.Math.Linear(this.fitZoom, this.maxZoom, Phaser.Math.Clamp(value, 0, 1));
+    this.framed = false;
+  }
+
   holdImpact(pos: Vec2, until: number): void { this.impactFocus = { x: pos.x, y: pos.y, until }; }
   shake(duration: number, intensity: number): void { this.pendingShake = { duration, intensity }; }
   setReducedMotion(reduced: boolean): void {

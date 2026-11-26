@@ -19,14 +19,15 @@ import { sfx } from '../audio/Sfx';
 import { createInsect, createTombstone, drawInsectView, updateHeldWeaponView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
-import { bindingsFor, codeKeyCode, type Action } from '../input/bindings';
+import { actions, bindingsFor, codeKeyCode, type Action } from '../input/bindings';
 import { weaponCategories } from '../input/weaponCategories';
-import { livePads, padActionDown, padBindingsFor, padInUse, readStandardPad, takeNonstandardPadWarning, type PadSnapshot } from '../input/gamepad';
+import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBindingsFor, padInUse, readJoystickProfiles, readStandardPad, type PadSnapshot } from '../input/gamepad';
+import { claimJoystickPrompt, deviceProfileKey, joystickLabel, markLastUsedDevice } from '../input/joystick';
 import { MatchFlow, type FlowEvent, type MatchModeSnapshot } from '../game/MatchFlow';
 import { CameraRig, type CameraFrame } from '../game/CameraRig';
 import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
-import { createControlsHelp } from '../ui/ControlsHelp';
+import { createControlsHelp, deviceActionGlyph } from '../ui/ControlsHelp';
 import { Particles } from '../fx/Particles';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
@@ -101,10 +102,21 @@ export class Game extends Phaser.Scene {
   private controlsHelpVisible = false;
   private controlsEditorOpen = false;
   private capturedMatchKeyCodes: number[] = [];
-  private padSnapshot: PadSnapshot = { buttons: new Set(), leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
-  private previousPad: PadSnapshot = { buttons: new Set(), leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
+  private padSnapshot: PadSnapshot = createPadSnapshot();
+  private previousPad: PadSnapshot = createPadSnapshot();
   private padDevices = new Set<number>();
+  private sparePadDevices = new Set<number>();
+  private joystickDevices = new Set<string>();
+  private spareJoystickDevices = new Set<string>();
+  private polledGamepads: readonly (Gamepad | null)[] = [];
+  private joystickWizardOpen = false;
   private lastInputPad = false;
+  private lastInputDeviceKey = '';
+  private readonly onUncalibratedJoystick = (key: string): void => {
+    if (!claimJoystickPrompt(key)) return;
+    const id = key.slice(key.indexOf('|') + 1);
+    this.showPadToast(`${t('joystick')} ${joystickLabel(id)} · ${t('joystickNeedsCalibration')}`, () => this.scene.launch('JoystickSetup', { caller: 'Game' }));
+  };
   private inputSource!: InputProvider;
   private liveInput!: InputSource;
   private liveKeys!: KeyBindings;
@@ -510,7 +522,9 @@ export class Game extends Phaser.Scene {
     const matchKeyboard = this.input.keyboard!;
     const onMatchKeyDown = (event: KeyboardEvent): void => {
       if (!event.ctrlKey && !event.metaKey && !event.altKey) this.liveKeys.add(event.code);
-      if (this.lastInputPad && !this.controlsEditorOpen) { this.lastInputPad = false; this.refreshControlsHelp(); }
+      if (this.lastInputPad && !this.controlsEditorOpen) {
+        this.lastInputPad = false; this.lastInputDeviceKey = ''; markLastUsedDevice(null); this.refreshControlsHelp(); this.updateGameHint();
+      }
     };
     const onMatchKeyUp = (event: KeyboardEvent): void => { this.liveKeys.delete(event.code); };
     this.updateMatchKeyCapture(state.settings.controls);
@@ -519,11 +533,17 @@ export class Game extends Phaser.Scene {
       matchKeyboard.off('keydown', onMatchKeyDown); matchKeyboard.off('keyup', onMatchKeyUp);
       matchKeyboard.removeCapture(this.capturedMatchKeyCodes); this.capturedMatchKeyCodes = []; this.liveKeys.clear();
     });
-    this.padDevices.clear(); this.lastInputPad = false;
-    this.padSnapshot = { buttons: new Set(), leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
-    this.previousPad = this.padSnapshot;
+    this.padDevices.clear(); this.sparePadDevices.clear(); this.joystickDevices.clear(); this.spareJoystickDevices.clear(); this.lastInputPad = false; this.lastInputDeviceKey = '';
+    this.padSnapshot = createPadSnapshot();
+    this.previousPad = createPadSnapshot();
     this.liveInput = new InputSource(this.liveKeys, () => this.touchFire || (!this.uiPointer && this.input.activePointer.leftButtonDown()), state.settings.controls, () => this.padSnapshot);
     this.inputSource = this.liveInput;
+    this.events.on('joystick-wizard-open', () => { this.joystickWizardOpen = true; this.liveInput.suspended = true; });
+    this.events.on('joystick-wizard-close', () => { this.joystickWizardOpen = false; this.liveInput.suspended = false; });
+    this.events.on('device-shell-portrait', this.handleDeviceShellPortrait, this);
+    this.events.once('shutdown', () => { this.events.off('joystick-wizard-open'); this.events.off('joystick-wizard-close'); });
+    this.events.once('shutdown', () => this.events.off('device-shell-portrait', this.handleDeviceShellPortrait, this));
+    if (isTouchDevice() && window.innerHeight > window.innerWidth) this.handleDeviceShellPortrait(true);
     this.weapons = this.registry.get('weapons') as WeaponRegistry;
     this.inventory = this.match.teams.map((_team, teamIndex) => Object.fromEntries(this.weapons.all().map((weapon) => {
       const rule = this.match.scheme.weapons[weapon.id as keyof typeof this.match.scheme.weapons];
@@ -1006,17 +1026,49 @@ export class Game extends Phaser.Scene {
 
   private updatePad(delta: number): void {
     const devices = livePads();
-    const connected = new Set(devices.filter((device): device is Gamepad => !!device?.connected && device.mapping === 'standard').map((device) => device.index));
+    this.polledGamepads = devices;
+    let lastDeviceConnected = !this.lastInputDeviceKey;
+    for (const device of devices) if (device?.connected && deviceProfileKey(device.id) === this.lastInputDeviceKey) lastDeviceConnected = true;
+    if (!lastDeviceConnected) {
+      this.lastInputPad = false; this.lastInputDeviceKey = ''; markLastUsedDevice(null); this.refreshControlsHelp(); this.updateGameHint();
+    }
+    const connected = this.sparePadDevices;
+    connected.clear();
+    for (const device of devices) if (device?.connected && device.mapping === 'standard') connected.add(device.index);
     for (const id of connected) if (!this.padDevices.has(id)) this.showPadToast(t('padConnected'));
     for (const id of this.padDevices) if (!connected.has(id)) this.showPadToast(t('padDisconnected'));
+    this.sparePadDevices = this.padDevices;
     this.padDevices = connected;
-    if (takeNonstandardPadWarning()) this.showPadToast(t('padNonstandard'));
-    this.previousPad = this.padSnapshot;
-    this.padSnapshot = readStandardPad(this.input.gamepad);
-    const pad = this.padSnapshot;
-    if (padInUse(pad) && !this.lastInputPad && !this.controlsEditorOpen) {
-      this.lastInputPad = true; this.refreshControlsHelp();
+    this.sparePadDevices.clear();
+    const connectedJoysticks = this.spareJoystickDevices;
+    connectedJoysticks.clear();
+    for (const device of devices) {
+      if (!device?.connected || device.mapping === 'standard') continue;
+      const identity = deviceProfileKey(device.id);
+      connectedJoysticks.add(identity);
+      if (!this.joystickDevices.has(identity)) this.showPadToast(`${t('joystick')} ${joystickLabel(device.id)} · ${t('deviceConnected')}`);
     }
+    for (const key of this.joystickDevices) {
+      if (connectedJoysticks.has(key)) continue;
+      this.showPadToast(`${t('joystick')} ${joystickLabel(key.slice(key.indexOf('|') + 1))} · ${t('deviceDisconnected')}`);
+    }
+    this.spareJoystickDevices = this.joystickDevices;
+    this.joystickDevices = connectedJoysticks;
+    this.spareJoystickDevices.clear();
+    copyPadSnapshot(this.padSnapshot, this.previousPad);
+    const profiles = state.settings.controls.devices ?? {};
+    readStandardPad(devices, this.padSnapshot, profiles);
+    readJoystickProfiles(devices, profiles, actions, this.padSnapshot, this.onUncalibratedJoystick);
+    const pad = this.padSnapshot;
+    if (this.joystickWizardOpen) return;
+    if (padInUse(pad) && pad.deviceKey && !this.controlsEditorOpen) {
+      if (!this.lastInputPad || this.lastInputDeviceKey !== pad.deviceKey) {
+        this.lastInputPad = true; this.lastInputDeviceKey = pad.deviceKey;
+        markLastUsedDevice(pad.deviceKey, pad.deviceKind === 'standard');
+        this.refreshControlsHelp(); this.updateGameHint();
+      }
+    }
+    if (pad.throttle !== null) this.cameraRig.setThrottle(pad.throttle);
     const padBindings = padBindingsFor(state.settings.controls);
     const pressed = (action: Action): boolean => padActionDown(pad, action, padBindings) && !padActionDown(this.previousPad, action, padBindings);
     if (!this.controlsEditorOpen && pressed('help')) { this.controlsHelpVisible = !this.controlsHelpVisible; this.controlsHelp.setVisible(this.controlsHelpVisible); }
@@ -1051,9 +1103,19 @@ export class Game extends Phaser.Scene {
     }
   }
 
-  private showPadToast(message: string): void {
+  getPolledGamepads(): readonly (Gamepad | null)[] { return this.polledGamepads; }
+
+  private handleDeviceShellPortrait(visible: boolean): void {
+    if (!visible || this.online || this.ending || this.joystickWizardOpen || this.scene.isActive('Pause')) return;
+    this.charging = false; this.fireHeld = true; this.cancelCharge = true;
+    this.scene.pause(); this.scene.launch('Pause');
+  }
+
+
+  private showPadToast(message: string, onClick?: () => void): void {
     const toast = this.add.text(WIDTH / 2, 170, message, { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } })
       .setOrigin(0.5).setDepth(15000);
+    if (onClick) toast.setInteractive({ useHandCursor: true }).on('pointerdown', onClick);
     this.uiLayer.add(toast);
     this.tweens.add({ targets: toast, alpha: 0, delay: 2200, duration: 300, onComplete: () => toast.destroy() });
   }
@@ -1223,14 +1285,25 @@ export class Game extends Phaser.Scene {
 
   private gameHintText(): string {
     if (this.touchUi) return t('touchGameHint');
+    if (this.lastInputPad) {
+      const profile = this.lastInputDeviceKey ? state.settings.controls.devices?.[this.lastInputDeviceKey] : undefined;
+      const keyFor = (action: Action): string => profile
+        ? deviceActionGlyph(profile, action)?.label ?? '—'
+        : padBindingsFor(state.settings.controls)[action] ?? '—';
+      return t(profile ? 'gameHintJoystick' : 'gameHintPad').replace(/\{(left|up|jump|fire|pause)\}/g, (_match, name: string) => {
+        const action = name === 'left' ? 'walkLeft' : name === 'up' ? 'aimUp' : name as Action;
+        return keyFor(action);
+      });
+    }
     return t(state.settings.controls.profile === 'artillery' ? 'gameHintArtillery' : 'gameHint');
   }
 
   private refreshControlsHelp(): void {
     this.controlsHelp?.destroy();
+    const deviceProfile = this.lastInputDeviceKey ? state.settings.controls.devices?.[this.lastInputDeviceKey] ?? null : null;
     this.controlsHelp = createControlsHelp(this, this.uiLayer, {
       x: WIDTH / 2, y: HEIGHT / 2, width: 1450, height: 800, background: true, title: true, rowHeight: 28, fontSize: 17,
-      onRebind: () => this.openControlsEditor(), gamepad: this.lastInputPad,
+      onRebind: () => this.openControlsEditor(), gamepad: this.lastInputPad && !deviceProfile, deviceProfile: this.lastInputPad ? deviceProfile : null,
     }).setVisible(this.controlsHelpVisible).setDepth(20000);
   }
 
@@ -1298,9 +1371,10 @@ export class Game extends Phaser.Scene {
     this.touchUiLayer = controls;
     this.uiLayer.add(controls);
     const addButton = (x: number, y: number, size: number, label: string, callback: () => void, pointerOut?: () => void): Phaser.GameObjects.Text => {
+      const targetSize = Math.max(size, 120);
       const button = this.add.text(x, y, label, {
         ...textStyle(size >= 130 ? 25 : 28),
-        backgroundColor: '#253d55', align: 'center', fixedWidth: size, fixedHeight: size,
+        backgroundColor: '#253d55', align: 'center', fixedWidth: targetSize, fixedHeight: targetSize,
         padding: { x: 8, y: 8 },
       }).setOrigin(0.5).setInteractive({ useHandCursor: true });
       button.on('pointerdown', callback);
@@ -1575,7 +1649,7 @@ export class Game extends Phaser.Scene {
       held = this.liveInput.hasAnyKey();
       if (!held && !padInUse(this.padSnapshot) && !this.input.activePointer.leftButtonDown() && !this.touchFly && this.touchWalk === 0 && !this.touchFire) this.menuInputLatch = false;
     }
-    this.liveInput.suspended = this.controlsEditorOpen || this.weaponMenu.isOpen || this.menuInputLatch;
+    this.liveInput.suspended = this.controlsEditorOpen || this.joystickWizardOpen || this.weaponMenu.isOpen || this.menuInputLatch;
     const elapsed = Math.floor((this.simTicks + 1) * 1000 / 60) - Math.floor(this.simTicks * 1000 / 60);
     this.simTicks++;
     if (this.ending) return;
@@ -1597,7 +1671,7 @@ export class Game extends Phaser.Scene {
       }
     }
     if (!this.turnTimeAvailable() || active.hp <= 0) this.charging = false;
-    const sampled = this.inputSource.read();
+    const sampled = this.inputSource.read(active.localUp);
     if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
     if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
       const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
@@ -1617,9 +1691,14 @@ export class Game extends Phaser.Scene {
     this.cancelCharge = false;
     if (sampled.cancelCharge) { this.charging = false; this.fireHeld = true; }
     const aimSpeed = elapsed * 0.002 * (sampled.precise ? 0.25 : 1);
-    active.aimAngle = sampled.pointAngle ?? (this.weapon.aimMode === 'point'
+    if (sampled.pointAngle !== undefined) active.aimAngle = sampled.pointAngle;
+    else if (sampled.aimTo !== undefined) {
+      const target = this.weapon.aimMode === 'point' ? sampled.aimTo : Phaser.Math.Clamp(sampled.aimTo, -Math.PI / 2, Math.PI / 2);
+      const difference = Phaser.Math.Angle.Wrap(target - active.aimAngle);
+      active.aimAngle = Phaser.Math.Angle.Wrap(active.aimAngle + Phaser.Math.Clamp(difference, -elapsed * 0.002, elapsed * 0.002));
+    } else active.aimAngle = this.weapon.aimMode === 'point'
       ? Phaser.Math.Angle.Wrap(active.aimAngle + sampled.aim * aimSpeed)
-      : Phaser.Math.Clamp(active.aimAngle + sampled.aim * aimSpeed, -Math.PI / 2, Math.PI / 2));
+      : Phaser.Math.Clamp(active.aimAngle + sampled.aim * aimSpeed, -Math.PI / 2, Math.PI / 2);
     const fire = sampled.charge;
     const canFireWeapon = this.inventory[active.team][this.weapon.id]?.ammo !== 0 && this.inventory[active.team][this.weapon.id]?.delay === 0;
     if (this.weapon.aimMode === 'arc' && canFireWeapon && active.hp > 0 && fire && !this.fireHeld && this.flow.shotMs < 0 && this.turnTimeAvailable() && this.projectiles.bodies.length === 0) {
@@ -1726,7 +1805,7 @@ export class Game extends Phaser.Scene {
     const jump = canMove && sampled.jump;
     const input: InputState = { ...sampled };
     const previousInput = this.action.moves.at(-1)?.input;
-    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.charge !== input.charge || Boolean(previousInput.backflip) !== Boolean(input.backflip) || Boolean(previousInput.precise) !== Boolean(input.precise) || previousInput.cancelCharge !== input.cancelCharge || previousInput.confirmSkip !== input.confirmSkip || previousInput.pointAngle !== input.pointAngle || previousInput.point?.x !== input.point?.x || previousInput.point?.y !== input.point?.y) this.action.moves.push({ tick: this.tick, input });
+    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.aimTo !== input.aimTo || previousInput.charge !== input.charge || Boolean(previousInput.backflip) !== Boolean(input.backflip) || Boolean(previousInput.precise) !== Boolean(input.precise) || previousInput.cancelCharge !== input.cancelCharge || previousInput.confirmSkip !== input.confirmSkip || previousInput.pointAngle !== input.pointAngle || previousInput.point?.x !== input.point?.x || previousInput.point?.y !== input.point?.y) this.action.moves.push({ tick: this.tick, input });
     this.tick++;
     if (sampled.confirmSkip && this.weapon.id === 'wings' && active.hp > 0 && this.flow.shotMs < 0 && !this.wingActive) {
       const stock = this.inventory[active.team].wings;

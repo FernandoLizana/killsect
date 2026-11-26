@@ -11,8 +11,10 @@ import { Score } from './scenes/Score';
 import { OnlineLobby } from './scenes/OnlineLobby';
 import { Leaderboard } from './scenes/Leaderboard';
 import { Controls } from './scenes/Controls';
+import { JoystickSetup } from './scenes/JoystickSetup';
+import { installDeviceShell } from './ui/deviceShell';
 
-new Phaser.Game({
+const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'app',
   width: 1920,
@@ -22,5 +24,6 @@ new Phaser.Game({
   input: { gamepad: true },
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   dom: { createContainer: true },
-  scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, Game, Pause, Options, Controls, HowToPlay, Score],
+  scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, Game, Pause, Options, Controls, JoystickSetup, HowToPlay, Score],
 });
+installDeviceShell(game);

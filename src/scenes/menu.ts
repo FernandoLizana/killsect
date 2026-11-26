@@ -3,8 +3,11 @@ import { sfx } from '../audio/Sfx';
 import { artKey, type ArtKey } from '../assets/art';
 import { state } from '../config/matchConfig';
 import { FONT_UI, palette, textStyle } from '../ui/theme';
-import { readStandardPad, takeNonstandardPadWarning } from '../input/gamepad';
+import { actions } from '../input/bindings';
+import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBindingsFor, padInUse, readJoystickProfiles, readStandardPad } from '../input/gamepad';
+import { claimJoystickPrompt, joystickLabel, markLastUsedDevice } from '../input/joystick';
 import { t } from '../i18n';
+import { isTouchDevice } from '../ui/device';
 
 type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void };
 
@@ -44,10 +47,12 @@ export abstract class MenuScene extends Phaser.Scene {
     this.tweens.add({
       targets: this.layer, alpha: 1, y: 0, duration: 220, ease: 'Sine.Out',
     });
+    let lastDeviceKey = '';
     const keyboard = this.input.keyboard!;
     const handleKey = (event: KeyboardEvent): void => {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(event.target.tagName))) return;
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      lastDeviceKey = ''; markLastUsedDevice(null);
       if (event.key === 'Escape') { this.back(); return; }
       if (event.key === 'Enter' || event.key === ' ') { this.items[this.selected]?.action(); return; }
       const directions: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -57,25 +62,44 @@ export abstract class MenuScene extends Phaser.Scene {
       this.moveFocus(direction[0], direction[1]);
     };
     keyboard.on('keydown', handleKey);
-    let previous = readStandardPad(this.input.gamepad);
+    const previous = createPadSnapshot(); const pad = createPadSnapshot();
+    let profiles = state.settings.controls.devices ?? {};
+    const initialDevices = livePads();
+    readStandardPad(initialDevices, pad, profiles); readJoystickProfiles(initialDevices, profiles, actions, pad);
+    copyPadSnapshot(pad, previous);
     const updatePad = (): void => {
-      if (takeNonstandardPadWarning()) {
-        const notice = this.add.text(960, 100, t('padNonstandard'), { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } }).setOrigin(0.5).setDepth(20000);
+      profiles = state.settings.controls.devices ?? {};
+      copyPadSnapshot(pad, previous);
+      const devices = livePads();
+      readStandardPad(devices, pad, profiles);
+      readJoystickProfiles(devices, profiles, actions, pad, (key) => {
+        if (!claimJoystickPrompt(key)) return;
+        const id = key.slice(key.indexOf('|') + 1);
+        const notice = this.add.text(960, 100, `${t('joystick')} ${joystickLabel(id)} · ${t('joystickNeedsCalibration')}`, { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } }).setOrigin(0.5).setDepth(20000).setInteractive({ useHandCursor: true });
+        notice.on('pointerdown', () => { this.scene.launch('JoystickSetup', { caller: this.scene.key }); this.scene.pause(this.scene.key); });
         this.tweens.add({ targets: notice, alpha: 0, delay: 3000, duration: 300, onComplete: () => notice.destroy() });
+      });
+      const bindings = padBindingsFor(state.settings.controls);
+      const actionDownFor = (snapshot: typeof pad, action: Parameters<typeof padActionDown>[1]): boolean => padActionDown(snapshot, action, bindings);
+      const actionDown = (action: Parameters<typeof padActionDown>[1]): boolean => actionDownFor(pad, action);
+      const actionPressed = (action: Parameters<typeof padActionDown>[1]): boolean => actionDown(action) && !padActionDown(previous, action, bindings);
+      if (padInUse(pad) && pad.deviceKey && pad.deviceKey !== lastDeviceKey) {
+        lastDeviceKey = pad.deviceKey; markLastUsedDevice(pad.deviceKey, pad.deviceKind === 'standard');
       }
-      const pad = readStandardPad(this.input.gamepad);
-      const pressed = (name: 'A' | 'B'): boolean => pad.buttons.has(name) && !previous.buttons.has(name);
-      const left = pad.buttons.has('Left') || pad.leftX < 0, right = pad.buttons.has('Right') || pad.leftX > 0;
-      const up = pad.buttons.has('Up') || pad.leftY < 0, down = pad.buttons.has('Down') || pad.leftY > 0;
-      const wasLeft = previous.buttons.has('Left') || previous.leftX < 0, wasRight = previous.buttons.has('Right') || previous.leftX > 0;
-      const wasUp = previous.buttons.has('Up') || previous.leftY < 0, wasDown = previous.buttons.has('Down') || previous.leftY > 0;
-      if (pressed('B')) this.back();
-      else if (pressed('A')) this.items[this.selected]?.action();
+      const left = actionDown('walkLeft') || (pad.aimPoint && pad.aimVectorX < -0.5);
+      const right = actionDown('walkRight') || (pad.aimPoint && pad.aimVectorX > 0.5);
+      const up = actionDown('aimUp') || (pad.aim !== null && pad.aim < 0) || (pad.aimPoint && pad.aimVectorY < -0.5);
+      const down = actionDown('aimDown') || (pad.aim !== null && pad.aim > 0) || (pad.aimPoint && pad.aimVectorY > 0.5);
+      const wasLeft = actionDownFor(previous, 'walkLeft') || (previous.aimPoint && previous.aimVectorX < -0.5);
+      const wasRight = actionDownFor(previous, 'walkRight') || (previous.aimPoint && previous.aimVectorX > 0.5);
+      const wasUp = actionDownFor(previous, 'aimUp') || (previous.aim !== null && previous.aim < 0) || (previous.aimPoint && previous.aimVectorY < -0.5);
+      const wasDown = actionDownFor(previous, 'aimDown') || (previous.aim !== null && previous.aim > 0) || (previous.aimPoint && previous.aimVectorY > 0.5);
+      if (pad.buttons.has('B') && !previous.buttons.has('B') || actionPressed('pause')) this.back();
+      else if (pad.buttons.has('A') && !previous.buttons.has('A') || actionPressed('fire')) this.items[this.selected]?.action();
       else if (left && !wasLeft) this.moveFocus(-1, 0);
       else if (right && !wasRight) this.moveFocus(1, 0);
       else if (up && !wasUp) this.moveFocus(0, -1);
       else if (down && !wasDown) this.moveFocus(0, 1);
-      previous = pad;
     };
     this.events.on('update', updatePad);
     this.events.once('shutdown', () => { keyboard.off('keydown', handleKey); this.events.off('update', updatePad); });
@@ -151,7 +175,7 @@ export abstract class MenuScene extends Phaser.Scene {
     const panel = this.add.graphics(); container.add(panel);
     const text = this.add.text(0, 0, label, { ...textStyle(h > 100 ? 38 : 28, { shadow: true }), align: 'center' }).setOrigin(0.5);
     container.add(text);
-    const hit = this.add.zone(0, 0, w, h).setInteractive({ useHandCursor: true }); container.add(hit);
+    const hit = this.add.zone(0, 0, w, isTouchDevice() ? Math.max(h, 120) : h).setInteractive({ useHandCursor: true }); container.add(hit);
     const item: Item = { x, y, container, panel, glow, label: text, hit, action, hover };
     const index = this.items.push(item) - 1;
     panel.setData('w', w); panel.setData('h', h); this.paint(item, index === this.selected);

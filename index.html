@@ -2,14 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>Killsect</title>
     <style>
       @font-face { font-family: "Pixelify Sans"; src: url("/assets/fonts/PixelifySans.woff2") format("woff2"); font-style: normal; font-weight: 400 700; font-display: block; }
       @font-face { font-family: "Silkscreen"; src: url("/assets/fonts/Silkscreen-Regular.woff2") format("woff2"); font-style: normal; font-weight: 400; font-display: block; }
       @font-face { font-family: "Silkscreen"; src: url("/assets/fonts/Silkscreen-Bold.woff2") format("woff2"); font-style: normal; font-weight: 700; font-display: block; }
-      html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080b14; }
-      #app { width: 100%; height: 100%; }
+      html, body { margin: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden; background: #080b14; overscroll-behavior: none; }
+      #app { position: relative; box-sizing: border-box; width: 100%; height: 100vh; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); overflow: hidden; overscroll-behavior: none; }
+      #app canvas { display: block; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+      .device-shell-overlay { position: absolute; inset: 0; z-index: 99999; box-sizing: border-box; display: grid; place-content: center; justify-items: center; gap: 30px; padding: 32px; background: #080b14; color: #e5eaf2; text-align: center; }
+      .device-shell-overlay[hidden] { display: none; }
+      .device-shell-phone { width: 94px; height: 150px; position: relative; border: 8px solid #9cae8c; border-radius: 12px; box-shadow: inset 0 0 0 5px #253d55; animation: device-shell-rotate 1.8s steps(4, end) infinite; }
+      .device-shell-phone::before { content: ""; position: absolute; left: 14px; right: 14px; top: 16px; bottom: 20px; background: repeating-linear-gradient(0deg,#162435 0 10px,#253d55 10px 20px); image-rendering: pixelated; }
+      .device-shell-phone::after { content: ""; position: absolute; bottom: 5px; left: 50%; width: 9px; height: 5px; transform: translateX(-50%); background: #ffcf6b; }
+      @keyframes device-shell-rotate { 0%,20% { transform: rotate(0deg); } 70%,100% { transform: rotate(90deg); } }
+      .device-shell-message { max-width: 90vw; font: 700 28px "Silkscreen", sans-serif; color: #72e0cb; }
+      .device-shell-button { min-height: 56px; padding: 12px 22px; border: 3px solid #5a3d2b; border-radius: 4px; background: #3f6b3a; color: #fff2c9; font: 700 19px "Silkscreen", sans-serif; }
+      .device-shell-button:focus-visible { outline: 3px solid #ffcf6b; outline-offset: 3px; }
     </style>
   </head>
   <body>

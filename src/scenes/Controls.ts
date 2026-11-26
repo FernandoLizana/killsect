@@ -2,13 +2,14 @@ import Phaser from 'phaser';
 import { state, saveSettings } from '../config/matchConfig';
 import { actions, bindingsFor, isKnownKeyCode, type Action, type ControlProfile, type ControlSettings } from '../input/bindings';
 import { t, type TextKey } from '../i18n';
-import { controlsHelpGroups, formatKeyCode } from '../ui/ControlsHelp';
+import { controlsHelpGroups, deviceActionGlyph, formatKeyCode } from '../ui/ControlsHelp';
 import { MenuScene } from './menu';
 import { FONT_TITLE, textStyle } from '../ui/theme';
-import { padBindingsFor, readStandardPad, type PadButton } from '../input/gamepad';
+import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBindingsFor, padInUse, readJoystickProfiles, readStandardPad, type PadButton } from '../input/gamepad';
+import { getLastUsedDevice, markLastUsedDevice } from '../input/joystick';
 
 type CapTarget = { action: Action; slot: 0 | 1 | 2 };
-type ButtonId = 'profile' | 'reset' | 'accept' | 'swap' | 'cancelConflict';
+type ButtonId = 'profile' | 'reset' | 'accept' | 'swap' | 'cancelConflict' | 'joystick';
 type FocusTarget = { kind: 'cap'; action: Action; slot: 0 | 1 | 2 } | { kind: 'button'; id: ButtonId };
 type CapView = { targetIndex: number; x: number; y: number; background: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text };
 type ButtonView = { targetIndex: number; x: number; y: number; width: number; height: number; background: Phaser.GameObjects.Graphics; label: Phaser.GameObjects.Text };
@@ -41,12 +42,28 @@ export class Controls extends MenuScene {
     this.render();
     this.layer.setAlpha(0).setY(state.settings.reducedMotion ? 0 : 20);
     this.tweens.add({ targets: this.layer, alpha: 1, y: 0, duration: 200, ease: 'Sine.Out' });
+    let lastDeviceKey = getLastUsedDevice()?.key ?? '';
     const keyboard = this.input.keyboard!;
-    const handleKey = (event: KeyboardEvent): void => this.handleKey(event);
+    const handleKey = (event: KeyboardEvent): void => { lastDeviceKey = ''; markLastUsedDevice(null); this.handleKey(event); };
     keyboard.on('keydown', handleKey);
-    let previous = readStandardPad(this.input.gamepad);
+    const previous = createPadSnapshot(); const pad = createPadSnapshot();
+    let profiles = state.settings.controls.devices ?? {};
+    const initialDevices = livePads();
+    readStandardPad(initialDevices, pad, profiles); readJoystickProfiles(initialDevices, profiles, actions, pad);
+    copyPadSnapshot(pad, previous);
     const updatePad = (): void => {
-      const pad = readStandardPad(this.input.gamepad);
+      profiles = state.settings.controls.devices ?? {};
+      copyPadSnapshot(pad, previous);
+      const devices = livePads();
+      readStandardPad(devices, pad, profiles);
+      readJoystickProfiles(devices, profiles, actions, pad);
+      const bindings = padBindingsFor(state.settings.controls);
+      const actionDown = (snapshot: typeof pad, action: Action): boolean => padActionDown(snapshot, action, bindings);
+      const actionPressed = (action: Action): boolean => actionDown(pad, action) && !actionDown(previous, action);
+      if (padInUse(pad) && pad.deviceKey && pad.deviceKey !== lastDeviceKey) {
+        lastDeviceKey = pad.deviceKey; markLastUsedDevice(pad.deviceKey, pad.deviceKind === 'standard');
+        if (!this.listening && !this.conflict) this.rebuild();
+      }
       const newButton = [...pad.buttons].find((button) => !previous.buttons.has(button));
       if (this.listening?.slot === 2 && newButton) this.requestPadBinding(this.listening, newButton);
       else if (!this.listening && newButton) {
@@ -64,13 +81,21 @@ export class Controls extends MenuScene {
         this.updateFocus();
       }
       if (!this.listening && !this.conflict) {
-        const now = pad.buttons.has('Down') || pad.leftY > 0 || pad.buttons.has('Right') || pad.leftX > 0 ? 1
-          : pad.buttons.has('Up') || pad.leftY < 0 || pad.buttons.has('Left') || pad.leftX < 0 ? -1 : 0;
-        const before = previous.buttons.has('Down') || previous.leftY > 0 || previous.buttons.has('Right') || previous.leftX > 0 ? 1
-          : previous.buttons.has('Up') || previous.leftY < 0 || previous.buttons.has('Left') || previous.leftX < 0 ? -1 : 0;
-        if (now && now !== before) { this.focusIndex = (this.focusIndex + now + this.focusTargets.length) % this.focusTargets.length; this.updateFocus(); }
+        if (actionPressed('pause')) { if (this.conflict) this.dismissConflict(); else this.finish(false); }
+        else if (actionPressed('fire')) {
+          const target = this.focusTargets[this.focusIndex];
+          if (target?.kind === 'cap') this.startListening(target);
+          else if (target?.kind === 'button') this.activateButton(target.id);
+        }
+        const left = actionDown(pad, 'walkLeft'); const right = actionDown(pad, 'walkRight');
+        const up = actionDown(pad, 'aimUp') || (pad.aim !== null && pad.aim < 0);
+        const down = actionDown(pad, 'aimDown') || (pad.aim !== null && pad.aim > 0);
+        const beforeLeft = actionDown(previous, 'walkLeft'); const beforeRight = actionDown(previous, 'walkRight');
+        const beforeUp = actionDown(previous, 'aimUp') || (previous.aim !== null && previous.aim < 0);
+        const beforeDown = actionDown(previous, 'aimDown') || (previous.aim !== null && previous.aim > 0);
+        const direction = right && !beforeRight ? 1 : left && !beforeLeft ? -1 : down && !beforeDown ? 1 : up && !beforeUp ? -1 : 0;
+        if (direction) { this.focusIndex = (this.focusIndex + direction + this.focusTargets.length) % this.focusTargets.length; this.updateFocus(); }
       }
-      previous = pad;
     };
     this.events.on('update', updatePad);
     this.events.once('shutdown', () => { keyboard.off('keydown', handleKey); this.events.off('update', updatePad); });
@@ -106,6 +131,7 @@ export class Controls extends MenuScene {
     this.addButton('profile', `${t('controlsProfile')}: ${t(profileKey)}`, 410, 930, 500, 60);
     this.addButton('reset', t('resetControls'), 970, 930, 250, 60);
     this.addButton('accept', t('accept'), 1510, 930, 300, 60);
+    this.addButton('joystick', t('joystickSetup'), 960, 855, 470, 58);
     if (this.conflict) this.renderConflict();
     this.focusIndex = Phaser.Math.Clamp(this.focusIndex, 0, Math.max(0, this.focusTargets.length - 1));
     if (this.conflict) this.focusIndex = this.focusTargets.findIndex((target) => target.kind === 'button' && target.id === 'swap');
@@ -115,7 +141,12 @@ export class Controls extends MenuScene {
   private addCap(target: CapTarget, x: number, y: number): void {
     const targetIndex = this.focusTargets.push({ kind: 'cap', ...target }) - 1;
     const background = this.add.graphics();
-    const key = target.slot === 2 ? padBindingsFor(this.draft)[target.action] : bindingsFor(this.draft)[target.action][target.slot];
+    const lastDevice = getLastUsedDevice();
+    const deviceProfile = lastDevice && !lastDevice.standard ? state.settings.controls.devices?.[lastDevice.key] : undefined;
+    const glyph = target.slot === 2 && deviceProfile ? deviceActionGlyph(deviceProfile, target.action) : null;
+    const key = target.slot === 2
+      ? lastDevice && !lastDevice.standard ? glyph ? `${glyph.kind === 'hat' ? '◯' : ''}${glyph.label}` : '—' : padBindingsFor(this.draft)[target.action]
+      : bindingsFor(this.draft)[target.action][target.slot];
     const isListening = this.listening?.action === target.action && this.listening.slot === target.slot;
     const label = this.add.text(x, y, isListening ? '…' : key ? formatKeyCode(key) : t('controlsEmpty'), {
       ...textStyle(17, { color: '#fff2c9' }), align: 'center', fixedWidth: 56, fixedHeight: 34,
@@ -347,6 +378,10 @@ export class Controls extends MenuScene {
     } else if (id === 'accept') this.finish(true);
     else if (id === 'swap') this.swapConflict();
     else if (id === 'cancelConflict') this.dismissConflict();
+    else if (id === 'joystick') {
+      this.scene.launch('JoystickSetup', { caller: 'Controls' });
+      this.scene.pause('Controls');
+    }
   }
 
   private rebuild(): void {
@@ -355,7 +390,11 @@ export class Controls extends MenuScene {
   }
 
   private finish(accept: boolean): void {
-    if (accept) { state.settings.controls = structuredClone(this.draft); saveSettings(); }
+    if (accept) {
+      const controls = structuredClone(this.draft);
+      controls.devices = state.settings.controls.devices;
+      state.settings.controls = controls; saveSettings();
+    }
     this.fadeOut(() => {
       if (this.caller === 'Game') {
         this.scene.stop();

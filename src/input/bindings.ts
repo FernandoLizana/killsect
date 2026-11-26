@@ -1,4 +1,5 @@
 import { padButtonIndices, type PadButton } from './gamepad';
+import { sanitizeDeviceProfiles, type DeviceProfile } from './joystick';
 
 export const actions = [
   'walkLeft', 'walkRight', 'aimUp', 'aimDown', 'jump', 'backflip', 'fire', 'precise', 'weaponPanel', 'nextWeapon',
@@ -8,7 +9,7 @@ export const actions = [
 
 export type Action = typeof actions[number];
 export type ControlProfile = 'artillery' | 'modern' | 'custom';
-export type ControlSettings = { profile: ControlProfile; custom?: Partial<Record<Action, string[]>>; padCustom?: Partial<Record<Action, PadButton | null>> };
+export type ControlSettings = { profile: ControlProfile; custom?: Partial<Record<Action, string[]>>; padCustom?: Partial<Record<Action, PadButton | null>>; devices?: Record<string, DeviceProfile> };
 export type ActionBindings = Record<Action, string[]>;
 
 const artillery: ActionBindings = {
@@ -47,7 +48,8 @@ export function sanitizeControls(value: unknown, fallback: ControlProfile = 'art
     const button = padRecord[action];
     if (button === null || (typeof button === 'string' && Object.hasOwn(padButtonIndices, button))) padCustom[action] = button as PadButton | null;
   }
-  return { profile, ...(Object.keys(custom).length ? { custom } : {}), ...(Object.keys(padCustom).length ? { padCustom } : {}) };
+  const devices = sanitizeDeviceProfiles(record.devices, actions);
+  return { profile, ...(Object.keys(custom).length ? { custom } : {}), ...(Object.keys(padCustom).length ? { padCustom } : {}), ...(Object.keys(devices).length ? { devices } : {}) };
 }
 
 export function bindingsFor(controls: ControlSettings): ActionBindings {
