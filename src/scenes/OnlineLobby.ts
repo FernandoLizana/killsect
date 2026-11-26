@@ -526,7 +526,7 @@ export class OnlineLobby extends Phaser.Scene {
     else if (this.room) content = this.roomHtml();
     else content = this.browseHtml();
     const enterClass = this.initialRender ? ' online-panel-enter' : '';
-    this.root.innerHTML = `${style}<main class="online-panel${enterClass}"><h1>${escapeHtml(t('onlineTitle'))}</h1>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    this.root.innerHTML = `${style}<main class="online-panel${enterClass}"><h1>${escapeHtml(t('onlineTitle'))}</h1><p class="small-note">${escapeHtml(t('onlineKeyboardOnly'))}</p>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
     this.initialRender = false;
     this.root.scrollTop = rootScroll;
     const nextPanel = this.root.querySelector<HTMLElement>('.online-panel');

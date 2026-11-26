@@ -3,6 +3,8 @@ import { sfx } from '../audio/Sfx';
 import { artKey, type ArtKey } from '../assets/art';
 import { state } from '../config/matchConfig';
 import { FONT_UI, palette, textStyle } from '../ui/theme';
+import { readStandardPad, takeNonstandardPadWarning } from '../input/gamepad';
+import { t } from '../i18n';
 
 type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void };
 
@@ -31,6 +33,7 @@ export abstract class MenuScene extends Phaser.Scene {
   protected abstract render(): void;
   protected abstract back(): void;
   protected initialSelection(): number { return 0; }
+  protected resetTransition(): void { this.transitionPending = false; }
   create(): void {
     if (this.scene.key !== 'Pause' && this.scene.key !== 'Options') sfx.setMusic('menu');
     this.items = []; this.selected = 0; this.transitionPending = false;
@@ -44,25 +47,50 @@ export abstract class MenuScene extends Phaser.Scene {
     const keyboard = this.input.keyboard!;
     const handleKey = (event: KeyboardEvent): void => {
       if (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(event.target.tagName))) return;
-      if (event.repeat) return;
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'Escape') { this.back(); return; }
       if (event.key === 'Enter' || event.key === ' ') { this.items[this.selected]?.action(); return; }
       const directions: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       const direction = directions[event.key];
       if (!direction || !this.items.length) return;
       event.preventDefault();
-      const current = this.items[this.selected];
-      let best = -1; let score = Infinity;
-      this.items.forEach((item, index) => {
-        const dx = item.x - current.x; const dy = item.y - current.y;
-        const forward = dx * direction[0] + dy * direction[1];
-        const sideways = Math.abs(dx * direction[1] - dy * direction[0]);
-        if (forward > 0 && forward + sideways * 2 < score) { best = index; score = forward + sideways * 2; }
-      });
-      if (best >= 0) this.select(best);
+      this.moveFocus(direction[0], direction[1]);
     };
     keyboard.on('keydown', handleKey);
-    this.events.once('shutdown', () => keyboard.off('keydown', handleKey));
+    let previous = readStandardPad(this.input.gamepad);
+    const updatePad = (): void => {
+      if (takeNonstandardPadWarning()) {
+        const notice = this.add.text(960, 100, t('padNonstandard'), { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } }).setOrigin(0.5).setDepth(20000);
+        this.tweens.add({ targets: notice, alpha: 0, delay: 3000, duration: 300, onComplete: () => notice.destroy() });
+      }
+      const pad = readStandardPad(this.input.gamepad);
+      const pressed = (name: 'A' | 'B'): boolean => pad.buttons.has(name) && !previous.buttons.has(name);
+      const left = pad.buttons.has('Left') || pad.leftX < 0, right = pad.buttons.has('Right') || pad.leftX > 0;
+      const up = pad.buttons.has('Up') || pad.leftY < 0, down = pad.buttons.has('Down') || pad.leftY > 0;
+      const wasLeft = previous.buttons.has('Left') || previous.leftX < 0, wasRight = previous.buttons.has('Right') || previous.leftX > 0;
+      const wasUp = previous.buttons.has('Up') || previous.leftY < 0, wasDown = previous.buttons.has('Down') || previous.leftY > 0;
+      if (pressed('B')) this.back();
+      else if (pressed('A')) this.items[this.selected]?.action();
+      else if (left && !wasLeft) this.moveFocus(-1, 0);
+      else if (right && !wasRight) this.moveFocus(1, 0);
+      else if (up && !wasUp) this.moveFocus(0, -1);
+      else if (down && !wasDown) this.moveFocus(0, 1);
+      previous = pad;
+    };
+    this.events.on('update', updatePad);
+    this.events.once('shutdown', () => { keyboard.off('keydown', handleKey); this.events.off('update', updatePad); });
+  }
+  private moveFocus(x: number, y: number): void {
+    const current = this.items[this.selected];
+    if (!current) return;
+    let best = -1; let score = Infinity;
+    this.items.forEach((item, index) => {
+      const dx = item.x - current.x; const dy = item.y - current.y;
+      const forward = dx * x + dy * y;
+      const sideways = Math.abs(dx * y - dy * x);
+      if (forward > 0 && forward + sideways * 2 < score) { best = index; score = forward + sideways * 2; }
+    });
+    if (best >= 0) this.select(best);
   }
   protected refresh(): void {
     const selected = this.selected;

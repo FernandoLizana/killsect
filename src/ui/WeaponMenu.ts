@@ -3,13 +3,16 @@ import { t } from '../i18n';
 import type { WeaponDef } from '../weapons/types';
 import type { WeaponIconId } from './weaponIcons';
 import { textStyle } from './theme';
+import { weaponCategories } from '../input/weaponCategories';
+import { bindingsFor } from '../input/bindings';
+import { state } from '../config/matchConfig';
 
 type Stock = { ammo: number | 'infinite'; delay: number };
 type Card = {
   weapon: WeaponDef; zone: Phaser.GameObjects.Zone; background: Phaser.GameObjects.Graphics;
   icon: Phaser.GameObjects.Image; name: Phaser.GameObjects.Text; ammo: Phaser.GameObjects.Text;
   lockOverlay: Phaser.GameObjects.Graphics; lock: Phaser.GameObjects.Text; selectable: boolean;
-  focused: boolean; state: string;
+  focused: boolean; state: string; column: number; row: number;
 };
 type ControlValue = number | 'low' | 'high';
 
@@ -67,10 +70,22 @@ export class WeaponMenu {
     this.panel.add(background);
     this.title = scene.add.text(-330, -310, t('weapons'), { ...textStyle(34, { color: '#72e0cb' }) }).setOrigin(0, 0.5);
     this.keyHint = scene.add.text(330, -310, t('weaponPanelHint'), { ...textStyle(20, { color: '#aab6c8' }) }).setOrigin(1, 0.5);
-    this.description = scene.add.text(0, 180, '', { ...textStyle(20, { color: '#d8e4ed' }), align: 'center', fixedWidth: 700 }).setOrigin(0.5);
+    this.description = scene.add.text(0, 158, '', { ...textStyle(20, { color: '#d8e4ed' }), align: 'center', fixedWidth: 700 }).setOrigin(0.5);
     this.panel.add([this.title, this.keyHint, this.description]);
 
-    weapons.forEach((weapon, index) => this.createCard(weapon, index));
+    const bindings = bindingsFor(state.settings.controls);
+    weaponCategories.forEach((category, column) => {
+      const x = -315 + column * 126;
+      const keys = bindings[category.action].map((code) => this.keyLabel(code)).join(' / ');
+      const header = scene.add.text(x, -252, `${keys}\n${t(category.label)}`, {
+        ...textStyle(16, { color: '#a9cad3' }), align: 'center', fixedWidth: 116, fixedHeight: 48,
+      }).setOrigin(0.5);
+      this.panel.add(header);
+      category.weapons.forEach((id, row) => {
+        const weapon = weapons.find((entry) => entry.id === id);
+        if (weapon) this.createCard(weapon, column, row, this.cards.length);
+      });
+    });
     const controlValues: ControlValue[] = [1, 2, 3, 4, 5, 'low', 'high'];
     controlValues.forEach((value, index) => {
       const label = typeof value === 'number' ? `⌛ ${value}s` : `${value === 'low' ? '↘' : '↗'} ${t(value)}`;
@@ -95,6 +110,9 @@ export class WeaponMenu {
   }
 
   get isOpen(): boolean { return this.opened; }
+
+  padMove(direction: -1 | 1): void { if (this.opened) this.moveFocus(0, direction); }
+  padPick(): void { if (this.opened) this.pick(this.focusIndex); }
 
   toggle(): boolean {
     if (this.opened) { this.close(); return true; }
@@ -163,38 +181,38 @@ export class WeaponMenu {
     if (weapons.length && !this.cards.some((card) => card.weapon.id === this.selectedId)) this.setFocus(0);
   }
 
-  handleKey(event: KeyboardEvent): boolean {
+  handleKey(event: KeyboardEvent, nextWeapon = event.code === 'Tab'): boolean {
     if (!this.opened) return false;
     event.preventDefault();
-    if (event.key === 'Tab' || event.key === 'Escape') this.close();
+    if (event.key === 'Escape') this.close();
+    else if (nextWeapon) this.selectNext();
     else if (['ArrowLeft', 'a', 'A'].includes(event.key)) this.moveFocus(-1, 0);
     else if (['ArrowRight', 'd', 'D'].includes(event.key)) this.moveFocus(1, 0);
     else if (['ArrowUp', 'w', 'W'].includes(event.key)) this.moveFocus(0, -1);
     else if (['ArrowDown', 's', 'S'].includes(event.key)) this.moveFocus(0, 1);
     else if (event.key === 'Enter' || event.key === ' ') this.pick(this.focusIndex);
-    else if (/^[0-9]$/.test(event.key)) this.pick(event.key === '0' ? 9 : Number(event.key) - 1);
     return true;
   }
 
-  private createCard(weapon: WeaponDef, index: number): void {
-    const x = -252 + index % 4 * 168;
-    const y = -210 + Math.floor(index / 4) * 150;
+  private createCard(weapon: WeaponDef, column: number, row: number, index: number): void {
+    const x = -315 + column * 126;
+    const y = -116 + row * 130;
     const background = this.scene.add.graphics();
-    const zone = this.scene.add.zone(x, y, 160, 150).setInteractive({ useHandCursor: true });
-    const icon = this.scene.add.image(x, y - 25, `wicon-${weapon.id}`).setDisplaySize(64, 64);
+    const zone = this.scene.add.zone(x, y, 112, 124).setInteractive({ useHandCursor: true });
+    const icon = this.scene.add.image(x, y - 20, `wicon-${weapon.id}`).setDisplaySize(50, 50);
     icon.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
     const name = this.scene.add.text(x, y + 36, t(weapon.nameKey), {
-      ...textStyle(17), align: 'center', fixedWidth: 150, fixedHeight: 42,
-      wordWrap: { width: 148, useAdvancedWrap: true },
+      ...textStyle(16), align: 'center', fixedWidth: 104, fixedHeight: 42,
+      wordWrap: { width: 102, useAdvancedWrap: true },
     }).setOrigin(0.5);
-    const ammo = this.scene.add.text(x + 69, y - 69, '0', {
+    const ammo = this.scene.add.text(x + 48, y - 57, '0', {
       ...textStyle(16, { color: '#fff2c9' }), backgroundColor: '#18251e', padding: { x: 5, y: 2 },
     }).setOrigin(1, 0);
     const lockOverlay = this.scene.add.graphics().setVisible(false);
     const lock = this.scene.add.text(x, y - 25, '', {
       ...textStyle(16), backgroundColor: '#101a28', padding: { x: 4, y: 3 },
     }).setOrigin(0.5).setVisible(false);
-    const card: Card = { weapon, zone, background, icon, name, ammo, lockOverlay, lock, selectable: false, focused: false, state: '' };
+    const card: Card = { weapon, zone, background, icon, name, ammo, lockOverlay, lock, selectable: false, focused: false, state: '', column, row };
     this.cards.push(card);
     this.panel.add([background, icon, name, ammo, lockOverlay, lock, zone]);
     zone.on('pointerover', () => this.setFocus(index));
@@ -226,18 +244,24 @@ export class WeaponMenu {
     this.close();
   }
 
-  private moveFocus(dx: number, dy: number): void {
+  private selectNext(): void {
     if (!this.cards.length) return;
-    const rowCount = Math.ceil(this.cards.length / 4);
-    let row = Math.floor(this.focusIndex / 4);
-    let column = this.focusIndex % 4;
-    const steps = Math.max(rowCount, 4);
-    for (let step = 0; step < steps; step++) {
-      row = Phaser.Math.Clamp(row + dy, 0, rowCount - 1);
-      column = Phaser.Math.Clamp(column + dx, 0, 3);
-      const target = Math.min(row * 4 + column, this.cards.length - 1);
-      if (this.cards[target]?.selectable) { this.setFocus(target); return; }
+    for (let offset = 1; offset <= this.cards.length; offset++) {
+      const index = (this.focusIndex + offset) % this.cards.length;
+      if (this.cards[index]?.selectable) { this.setFocus(index); this.select(this.cards[index]!.weapon.id); return; }
     }
+  }
+
+  private moveFocus(dx: number, dy: number): void {
+    const current = this.cards[this.focusIndex];
+    if (!current) return;
+    const candidates = this.cards.map((card, index) => ({ card, index })).filter(({ card }) => card.selectable &&
+      (dx ? card.row === current.row && Math.sign(card.column - current.column) === dx : card.column === current.column && Math.sign(card.row - current.row) === dy));
+    candidates.sort((a, b) => dx
+      ? Math.abs(a.card.column - current.column) - Math.abs(b.card.column - current.column)
+      : Math.abs(a.card.row - current.row) - Math.abs(b.card.row - current.row));
+    const candidate = candidates[0] ?? this.cards.map((card, index) => ({ card, index })).find(({ card }) => card.selectable);
+    if (candidate) this.setFocus(candidate.index);
   }
 
   private setFocus(index: number): void {
@@ -254,24 +278,30 @@ export class WeaponMenu {
   }
 
   private drawCard(card: Card, stock?: Stock): void {
-    const index = this.cards.indexOf(card);
-    const x = -252 + index % 4 * 168;
-    const y = -210 + Math.floor(index / 4) * 150 + (card.focused ? -2 : 0);
+    const x = -315 + card.column * 126;
+    const y = -116 + card.row * 130 + (card.focused ? -2 : 0);
     const selected = card.weapon.id === this.selectedId;
     card.background.clear();
     card.background.fillStyle(card.selectable ? (selected ? 0x1d3b46 : 0x162638) : 0x111a26, card.selectable ? 0.98 : 0.8)
-      .fillRoundedRect(x - 80, y - 75, 160, 150, 12);
-    if (selected) card.background.fillStyle(0x72e0cb, 0.12).fillRoundedRect(x - 77, y - 72, 154, 144, 10);
+      .fillRoundedRect(x - 56, y - 62, 112, 124, 10);
+    if (selected) card.background.fillStyle(0x72e0cb, 0.12).fillRoundedRect(x - 53, y - 59, 106, 118, 8);
     card.background.lineStyle(selected ? 3 : card.focused ? 2 : 1, selected ? 0x72e0cb : card.focused ? 0x9bc7c3 : 0x405265, selected ? 1 : 0.85)
-      .strokeRoundedRect(x - 80, y - 75, 160, 150, 12);
+      .strokeRoundedRect(x - 56, y - 62, 112, 124, 10);
     card.zone.setPosition(x, y);
-    card.icon.setPosition(x, y - 25);
-    card.name.setPosition(x, y + 36);
-    card.ammo.setPosition(x + 69, y - 69);
-    card.lock.setPosition(x, y - 25);
+    card.icon.setPosition(x, y - 20);
+    card.name.setPosition(x, y + 29);
+    card.ammo.setPosition(x + 48, y - 57);
+    card.lock.setPosition(x, y - 20);
     card.lockOverlay.clear();
-    if ((stock?.delay ?? 0) > 0) card.lockOverlay.fillStyle(0x0b121b, 0.66).fillRoundedRect(x - 34, y - 59, 68, 68, 6);
+    if ((stock?.delay ?? 0) > 0) card.lockOverlay.fillStyle(0x0b121b, 0.66).fillRoundedRect(x - 26, y - 45, 52, 52, 6);
     card.lockOverlay.setVisible((stock?.delay ?? 0) > 0);
+  }
+
+  private keyLabel(code: string): string {
+    if (code.startsWith('Key')) return code.slice(3);
+    if (code.startsWith('Digit')) return code.slice(5);
+    if (code.startsWith('Arrow')) return code.slice(5);
+    return code.replace('Numpad', 'Num ');
   }
 
   private drawButton(): void {

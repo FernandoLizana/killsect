@@ -71,7 +71,7 @@ class AudioEngine {
     playVoices(patterns[this.music], volume * mix);
     if (mix < 1) playVoices(patterns[this.previous], volume * (1 - mix));
   }
-  play(sound: Sound, size = 48): void {
+  play(sound: Sound, size = 48, pitch = 1): void {
     const sounds: Record<Sound, [number, number, number, OscillatorType]> = {
       fire: [450, 110, 0.2, 'sawtooth'], explosion: [120, 35, 0.45, 'sawtooth'], hit: [420, 160, 0.1, 'square'], death: [320, 70, 0.22, 'sine'],
       footstep: [140, 90, 0.04, 'triangle'], jump: [180, 420, 0.15, 'sine'], hover: [500, 600, 0.05, 'sine'], click: [600, 300, 0.08, 'triangle'],
@@ -81,7 +81,7 @@ class AudioEngine {
     const sfxVolume = state.settings.volume / 100 * state.settings.sfxVolume / 100;
     const sizeScale = Math.min(1.8, Math.max(0.65, size / 48));
     if (sound === 'explosion') this.tone(88 * sizeScale, 0.32, 0.14 * sfxVolume * sizeScale, 'sine', 28 * sizeScale);
-    else this.tone(start, duration, 0.09 * sfxVolume, type, end);
+    else this.tone(start * pitch, duration, 0.09 * sfxVolume, type, end * pitch);
     if (sound === 'explosion' && this.context) {
       const ctx = this.context; const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.3), ctx.sampleRate);
       const samples = buffer.getChannelData(0); for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length);

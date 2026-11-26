@@ -48,17 +48,26 @@ export class Options extends MenuScene {
       state.settings.insectStyle = state.settings.insectStyle === 'gang' ? 'classic' : 'gang';
       this.refresh();
     });
-    this.button(960, 680, 500, 65, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => {
+    this.button(960, 660, 500, 65, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => {
       state.settings.reducedMotion = !state.settings.reducedMotion;
       this.refresh();
     });
     const touchChoice = state.settings.touchControls === 'auto' ? 'qualityAuto' : state.settings.touchControls === 'on' ? 'on' : 'off';
-    this.button(960, 755, 500, 65, `${t('touchControls')}: ${t(touchChoice)}`, () => {
+    this.button(960, 725, 500, 65, `${t('touchControls')}: ${t(touchChoice)}`, () => {
       const choices = ['auto', 'on', 'off'] as const;
       state.settings.touchControls = choices[(choices.indexOf(state.settings.touchControls) + 1) % choices.length];
       this.refresh();
     });
-    this.button(960, 885, 300, 80, t('accept'), () => this.back());
+    const controlProfileKey = state.settings.controls.profile === 'modern' ? 'controlsProfileModern'
+      : state.settings.controls.profile === 'custom' ? 'controlsProfileCustom' : 'controlsProfileArtillery';
+    this.button(710, 790, 480, 60, `${t('controlsProfile')}: ${t(controlProfileKey)}`, () => {
+      const choices = ['artillery', 'modern'] as const;
+      const index = choices.indexOf(state.settings.controls.profile as typeof choices[number]);
+      state.settings.controls.profile = choices[(index + 1) % choices.length]!;
+      this.refresh();
+    });
+    this.button(1220, 790, 400, 60, t('editControls'), () => this.startScene('Controls', { caller: 'Options', optionsCaller: this.caller }));
+    this.button(960, 900, 300, 80, t('accept'), () => this.back());
   }
   private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }
 }

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { SPECIES_IDS, type SpeciesId } from '../game/species';
 import { applySchemeToMatch, loadScheme, sanitizeScheme, type SchemeDef } from './scheme';
 import { getLevelDef, isLevelId } from '../levels/registry';
+import { sanitizeControls, type ControlSettings } from '../input/bindings';
 export type PlanetPreset = 'small' | 'medium' | 'large';
 export type Species = SpeciesId;
 export type MatchMode = 'classic' | 'deathmatch' | 'ffa';
@@ -30,6 +31,8 @@ export interface Settings {
   volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean;
   quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic'; reducedMotion: boolean;
   touchControls: 'auto' | 'on' | 'off';
+  controls: ControlSettings;
+  controlsHelpSeen: boolean;
 }
 
 export const defaultMatch: MatchConfig = {
@@ -43,6 +46,8 @@ function prefersReducedMotion(): boolean {
 }
 export const defaultSettings: Settings = {
   volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(), touchControls: 'auto',
+  controls: { profile: 'artillery' },
+  controlsHelpSeen: false,
 };
 
 function read(key: string): unknown {
@@ -58,7 +63,9 @@ function choice<T>(value: unknown, choices: readonly T[], fallback: T): T {
   return choices.includes(value as T) ? value as T : fallback;
 }
 export function loadSettings(): Settings {
-  const data = record(read('killsect.settings'));
+  const saved = read('killsect.settings');
+  const data = record(saved);
+  const hasSavedSettings = saved !== null && typeof saved === 'object' && !Array.isArray(saved);
   return {
     volume: typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, Math.min(100, data.volume)) : defaultSettings.volume,
     musicVolume: typeof data.musicVolume === 'number' && Number.isFinite(data.musicVolume) ? Math.max(0, Math.min(100, data.musicVolume)) : defaultSettings.musicVolume,
@@ -69,6 +76,8 @@ export function loadSettings(): Settings {
     insectStyle: choice(data.insectStyle, ['gang', 'classic'] as const, defaultSettings.insectStyle),
     reducedMotion: typeof data.reducedMotion === 'boolean' ? data.reducedMotion : defaultSettings.reducedMotion,
     touchControls: choice(data.touchControls, ['auto', 'on', 'off'] as const, defaultSettings.touchControls),
+    controls: sanitizeControls(data.controls, hasSavedSettings ? 'modern' : defaultSettings.controls.profile),
+    controlsHelpSeen: typeof data.controlsHelpSeen === 'boolean' ? data.controlsHelpSeen : false,
   };
 }
 export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {

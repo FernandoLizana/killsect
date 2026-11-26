@@ -1,0 +1,130 @@
+import Phaser from 'phaser';
+import { state } from '../config/matchConfig';
+import { bindingsFor, type Action } from '../input/bindings';
+import { weaponCategories } from '../input/weaponCategories';
+import { t, type TextKey } from '../i18n';
+import { textStyle } from './theme';
+import { padBindingsFor } from '../input/gamepad';
+
+export type ControlsHelpRow = { action?: Action; label: TextKey; keys?: string[] };
+export type ControlsHelpGroup = { title: TextKey; rows: ControlsHelpRow[] };
+export type ControlsHelpOptions = {
+  x: number; y: number; width: number; height: number; compact?: boolean; background?: boolean; title?: boolean;
+  rowHeight?: number; fontSize?: number; onRebind?: () => void; gamepad?: boolean;
+};
+
+export const controlsHelpGroups: ControlsHelpGroup[] = [
+  { title: 'controlsGroupMove', rows: [
+    { action: 'walkLeft', label: 'controlMove' }, { action: 'walkRight', label: 'controlMoveRight' },
+    { action: 'jump', label: 'controlJump' }, { action: 'backflip', label: 'controlBackflip' },
+  ] },
+  { title: 'controlsGroupAim', rows: [
+    { action: 'aimUp', label: 'controlAimUp' }, { action: 'aimDown', label: 'controlAimDown' },
+    { action: 'fire', label: 'controlFire' }, { action: 'precise', label: 'controlPrecise' }, { label: 'controlMouseFire', keys: ['Mouse 1'] },
+  ] },
+  { title: 'controlsGroupWeapons', rows: [
+    { action: 'weaponPanel', label: 'controlWeaponPanel' }, { label: 'controlMousePanel', keys: ['Mouse 2'] }, { action: 'nextWeapon', label: 'controlNextWeapon' },
+    ...weaponCategories.map((category) => ({ action: category.action, label: category.label })),
+    { action: 'fuse1', label: 'controlFuse1' }, { action: 'fuse2', label: 'controlFuse2' },
+    { action: 'fuse3', label: 'controlFuse3' }, { action: 'fuse4', label: 'controlFuse4' }, { action: 'fuse5', label: 'controlFuse5' },
+    { action: 'bounceToggle', label: 'controlBounce' },
+  ] },
+  { title: 'controlsGroupCamera', rows: [
+    { action: 'frame', label: 'controlFrame' }, { action: 'zoomIn', label: 'controlZoomIn' }, { action: 'zoomOut', label: 'controlZoomOut' },
+    { action: 'centerCamera', label: 'controlCenterCamera' }, { action: 'help', label: 'controlHelp' }, { action: 'pause', label: 'controlPause' },
+  ] },
+];
+
+export function formatKeyCode(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  const names: Record<string, string> = {
+    ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Space: 'Space', Backspace: 'Backspace',
+    Enter: 'Enter', Escape: 'Esc', ShiftLeft: 'Shift', ShiftRight: 'Shift', Equal: '+', Minus: '−', NumpadAdd: 'Num +', NumpadSubtract: 'Num −',
+  };
+  return names[code] ?? code;
+}
+
+export function createControlsHelp(scene: Phaser.Scene, parent: Phaser.GameObjects.Container | Phaser.GameObjects.Layer, options: ControlsHelpOptions): Phaser.GameObjects.Container {
+  const { x, y, width, height, compact = false, background = false, title = false, onRebind, gamepad = false } = options;
+  if (gamepad) createPadGlyphs(scene);
+  const rowHeight = options.rowHeight ?? (compact ? 23 : 27);
+  const fontSize = options.fontSize ?? (compact ? 15 : 17);
+  const bindings = bindingsFor(state.settings.controls);
+  const root = scene.add.container(x, y);
+  parent.add(root);
+  if (background) {
+    const panel = scene.add.graphics().fillStyle(0x0b1220, 0.94).fillRect(-width / 2, -height / 2, width, height)
+      .lineStyle(3, 0x5a3d2b).strokeRect(-width / 2, -height / 2, width, height)
+      .lineStyle(1, 0x9cae8c, 0.8).strokeRect(-width / 2 + 5, -height / 2 + 5, width - 10, height - 10);
+    root.add(panel);
+  }
+  let contentTop = -height / 2 + 16;
+  if (title) {
+    root.add(scene.add.text(0, contentTop + 14, t('controlsHelpTitle'), { ...textStyle(34, { color: '#72e0cb' }) }).setOrigin(0.5));
+    const helpKeys = bindings.help.map(formatKeyCode).join(' / ');
+    root.add(scene.add.text(width / 2 - 22, contentTop + 14, `${helpKeys} · ${t('controlsClose')}`, {
+      ...textStyle(18, { color: '#aab6c8' }), align: 'right',
+    }).setOrigin(1, 0.5));
+    contentTop += 48;
+  }
+  const columns = compact ? [[controlsHelpGroups[0]!, controlsHelpGroups[1]!], [controlsHelpGroups[2]!, controlsHelpGroups[3]!]] : controlsHelpGroups.map((group) => [group]);
+  const columnWidth = width / columns.length;
+  columns.forEach((columnGroups, columnIndex) => {
+    const columnLeft = -width / 2 + columnIndex * columnWidth + 12;
+    let cursorY = contentTop;
+    for (const group of columnGroups) {
+      root.add(scene.add.text(columnLeft, cursorY, t(group.title), {
+        ...textStyle(fontSize + 3, { color: '#ffe080' }),
+      }).setOrigin(0, 0));
+      cursorY += rowHeight + 3;
+      for (const row of group.rows) {
+        const rowY = cursorY + rowHeight / 2;
+        const padKey = row.action ? padBindingsFor(state.settings.controls)[row.action] : undefined;
+        const keys = gamepad && row.action ? (padKey ? [padKey] : ['—']) : row.action ? bindings[row.action].slice(0, 2).map(formatKeyCode) : [...(row.keys ?? [])];
+        if (!keys.length) keys.push('—');
+        let right = columnLeft + columnWidth - 18;
+        for (const key of keys.reverse()) {
+          const capWidth = Math.max(34, Math.min(82, key.length * (fontSize * 0.58) + 12));
+          if (gamepad && /^[ABXY]$/.test(key)) {
+            root.add(scene.add.image(right - 12, rowY, `pad-glyph-${key}`).setDisplaySize(24, 24));
+            root.add(scene.add.text(right - 12, rowY, key, { ...textStyle(14, { color: '#ffffff' }), align: 'center' }).setOrigin(0.5));
+            right -= 29;
+            continue;
+          }
+          const cap = scene.add.graphics().fillStyle(0x293d4d, 1).fillRect(right - capWidth, rowY - 12, capWidth, 24)
+            .lineStyle(2, 0x9cae8c, 0.9).strokeRect(right - capWidth, rowY - 12, capWidth, 24);
+          root.add(cap);
+          root.add(scene.add.text(right - capWidth / 2, rowY, key, {
+            ...textStyle(fontSize - 1, { color: '#fff2c9' }), align: 'center', fixedWidth: capWidth - 4,
+          }).setOrigin(0.5));
+          right -= capWidth + 5;
+        }
+        root.add(scene.add.text(columnLeft, rowY, t(row.label), {
+          ...textStyle(fontSize, { color: '#e5eaf2' }), fixedWidth: Math.max(64, right - columnLeft - 8),
+        }).setOrigin(0, 0.5));
+        cursorY += rowHeight;
+      }
+      cursorY += 8;
+    }
+  });
+  if (onRebind) {
+    const button = scene.add.text(0, height / 2 - 28, t('editControls'), {
+      ...textStyle(20, { color: '#ffe080' }), backgroundColor: '#253d55', padding: { x: 14, y: 7 },
+    }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+    button.on('pointerdown', onRebind);
+    root.add(button);
+  }
+  return root;
+}
+
+function createPadGlyphs(scene: Phaser.Scene): void {
+  const colors: Record<string, number> = { A: 0x58ab65, B: 0xd65353, X: 0x5886ce, Y: 0xd4b246 };
+  for (const [label, color] of Object.entries(colors)) {
+    const key = `pad-glyph-${label}`;
+    if (scene.textures.exists(key)) continue;
+    const graphics = scene.make.graphics({ x: 0, y: 0 });
+    graphics.fillStyle(color).fillCircle(16, 16, 15).lineStyle(2, 0xffffff).strokeCircle(16, 16, 14);
+    graphics.generateTexture(key, 32, 32); graphics.destroy();
+  }
+}

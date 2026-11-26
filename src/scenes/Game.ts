@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { effectiveQuality, state, teamDefaults, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
+import { effectiveQuality, saveSettings, state, teamDefaults, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
 import { applySchemeToMatch, sanitizeScheme } from '../config/scheme';
 import { artKey, type ArtKey } from '../assets/art';
 import { t } from '../i18n';
@@ -19,10 +19,14 @@ import { sfx } from '../audio/Sfx';
 import { createInsect, createTombstone, drawInsectView, updateHeldWeaponView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
+import { bindingsFor, codeKeyCode, type Action } from '../input/bindings';
+import { weaponCategories } from '../input/weaponCategories';
+import { livePads, padActionDown, padBindingsFor, padInUse, readStandardPad, takeNonstandardPadWarning, type PadSnapshot } from '../input/gamepad';
 import { MatchFlow, type FlowEvent, type MatchModeSnapshot } from '../game/MatchFlow';
 import { CameraRig, type CameraFrame } from '../game/CameraRig';
 import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
+import { createControlsHelp } from '../ui/ControlsHelp';
 import { Particles } from '../fx/Particles';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
@@ -67,7 +71,7 @@ type OnlineSnapshot = {
   wind: Vec2; simParticles: (SimParticle | null)[]; worldObjects: WorldObjectsSnapshot; projectiles: ProjectileSnapshot;
   sprayHits: Record<string, Record<string, number>>; fireCooldown: Record<string, number>;
   scorches: { pos: Vec2; team: number }[]; wingEnergy: number; wingActive: boolean; sprayMs: number; emitted: number;
-  simTicks: number; tick: number; hitStop: number; charging: boolean; chargeMs: number; fireHeld: boolean; jumpHeld: boolean;
+  simTicks: number; tick: number; hitStop: number; charging: boolean; chargeMs: number; fireHeld: boolean; jumpHeld: boolean; backflipHeld?: boolean;
   shotCount: number;
   currentAction: TurnAction;
   matchStats?: TeamMatchStats[];
@@ -93,14 +97,24 @@ export class Game extends Phaser.Scene {
   private playlistAnchorId = '';
   private terrain!: TerrainWorld;
   private hint!: Phaser.GameObjects.Text;
+  private controlsHelp!: Phaser.GameObjects.Container;
+  private controlsHelpVisible = false;
+  private controlsEditorOpen = false;
+  private capturedMatchKeyCodes: number[] = [];
+  private padSnapshot: PadSnapshot = { buttons: new Set(), leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
+  private previousPad: PadSnapshot = { buttons: new Set(), leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
+  private padDevices = new Set<number>();
+  private lastInputPad = false;
   private inputSource!: InputProvider;
   private liveInput!: InputSource;
   private liveKeys!: KeyBindings;
   private replay: Replay | null = null;
   private jumpHeld = false;
+  private backflipHeld = false;
   private weapon!: WeaponDef;
   private weapons!: WeaponRegistry;
   private weaponMenu!: WeaponMenu;
+  private weaponToast: Phaser.GameObjects.Container | null = null;
   private inventory: Record<string, { ammo: number | 'infinite'; delay: number }>[] = [];
   private pendingWeapon: string | null = null;
   private uiPointer = false;
@@ -279,7 +293,7 @@ export class Game extends Phaser.Scene {
     this.carriedInventory = data.inventory ? structuredClone(data.inventory) : null;
     this.matchStats = this.match.teams.map((_team, index) => data.stats?.[index] ?? { kills: 0, damageDealt: 0 });
     this.damageSources = {}; this.damageActorSources = {}; this.actorKills = {}; this.statusSources = {}; this.statusActorSources = {};
-    this.jumpHeld = false;
+    this.jumpHeld = false; this.backflipHeld = false;
     this.menuInputLatch = false;
     this.charging = false; this.fireHeld = true; this.cancelCharge = false;
     this.chargeMs = 0; this.starLayers = []; this.waterGraphics = null;
@@ -491,8 +505,24 @@ export class Game extends Phaser.Scene {
     this.handoffBanner = this.add.text(WIDTH / 2, 135, '', { ...textStyle(38), backgroundColor: '#182b3d', padding: { x: 24, y: 14 } }).setOrigin(0.5).setVisible(false);
     this.uiLayer.add(this.handoffBanner);
     this.atmosphereGraphics = this.add.graphics(); this.uiLayer.add(this.atmosphereGraphics);
-    this.liveKeys = this.input.keyboard!.addKeys('A,D,W,LEFT,RIGHT,SPACE,Q,E,UP,DOWN,ENTER') as KeyBindings;
-    this.liveInput = new InputSource(this.liveKeys, () => this.touchFire || (!this.uiPointer && this.input.activePointer.leftButtonDown()));
+    this.liveKeys = new Set();
+    this.controlsEditorOpen = false; this.capturedMatchKeyCodes = [];
+    const matchKeyboard = this.input.keyboard!;
+    const onMatchKeyDown = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey && !event.metaKey && !event.altKey) this.liveKeys.add(event.code);
+      if (this.lastInputPad && !this.controlsEditorOpen) { this.lastInputPad = false; this.refreshControlsHelp(); }
+    };
+    const onMatchKeyUp = (event: KeyboardEvent): void => { this.liveKeys.delete(event.code); };
+    this.updateMatchKeyCapture(state.settings.controls);
+    matchKeyboard.on('keydown', onMatchKeyDown); matchKeyboard.on('keyup', onMatchKeyUp);
+    this.events.once('shutdown', () => {
+      matchKeyboard.off('keydown', onMatchKeyDown); matchKeyboard.off('keyup', onMatchKeyUp);
+      matchKeyboard.removeCapture(this.capturedMatchKeyCodes); this.capturedMatchKeyCodes = []; this.liveKeys.clear();
+    });
+    this.padDevices.clear(); this.lastInputPad = false;
+    this.padSnapshot = { buttons: new Set(), leftX: 0, leftY: 0, rightX: 0, rightY: 0 };
+    this.previousPad = this.padSnapshot;
+    this.liveInput = new InputSource(this.liveKeys, () => this.touchFire || (!this.uiPointer && this.input.activePointer.leftButtonDown()), state.settings.controls, () => this.padSnapshot);
     this.inputSource = this.liveInput;
     this.weapons = this.registry.get('weapons') as WeaponRegistry;
     this.inventory = this.match.teams.map((_team, teamIndex) => Object.fromEntries(this.weapons.all().map((weapon) => {
@@ -608,45 +638,94 @@ export class Game extends Phaser.Scene {
     this.armCameraReveal([this.cameras.main, backgroundCamera, foregroundCamera], revealCover);
     this.perfEnabled = this.perfEnabled || new URLSearchParams(window.location.search).has('perf');
     if (this.perfEnabled) this.setPerfOverlay(true);
-    const zoomKey = (event: KeyboardEvent): void => { if (!this.weaponMenu.isOpen) this.cameraRig.key(event.key); };
-    const wheel = (_pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void => { if (!this.weaponMenu.isOpen) this.cameraRig.wheel(dy); };
+    const zoomKey = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen || this.weaponMenu.isOpen) return;
+      if (this.liveInput.isBound('frame', event.code)) this.cameraRig.key('z');
+      if (this.liveInput.isBound('zoomIn', event.code)) this.cameraRig.key('+');
+      if (this.liveInput.isBound('zoomOut', event.code)) this.cameraRig.key('-');
+      if (this.liveInput.isBound('centerCamera', event.code)) this.cameraRig.centerOnActive();
+    };
+    const wheel = (_pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void => { if (!this.controlsEditorOpen && !this.weaponMenu.isOpen) this.cameraRig.wheel(dy); };
     this.input.keyboard!.on('keydown', zoomKey); this.input.on('wheel', wheel);
     this.events.once('shutdown', () => { this.input.keyboard!.off('keydown', zoomKey); this.input.off('wheel', wheel); });
-    const keyboard = this.input.keyboard!;
-    keyboard.addCapture('TAB');
+    const keyboard = matchKeyboard;
     const panelKey = (event: KeyboardEvent): void => {
-      if (this.weaponMenu.isOpen) { this.weaponMenu.handleKey(event); return; }
-      if (event.key === 'Tab') { event.preventDefault(); this.weaponMenu.toggle(); }
+      if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen) return;
+      if (this.weaponMenu.isOpen) { this.weaponMenu.handleKey(event, this.liveInput.isBound('nextWeapon', event.code)); return; }
+      if (this.liveInput.isBound('weaponPanel', event.code)) { event.preventDefault(); this.weaponMenu.toggle(); }
+      else if (this.liveInput.isBound('nextWeapon', event.code)) { event.preventDefault(); this.cycleWeapon(1); }
+    };
+    const weaponShortcut = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || this.controlsEditorOpen) return;
+      const category = weaponCategories.find((item) => this.liveInput.isBound(item.action, event.code));
+      if (category) { event.preventDefault(); this.selectWeaponCategory(category.action); return; }
+      const fuse = [1, 2, 3, 4, 5].find((seconds) => this.liveInput.isBound(`fuse${seconds}` as Action, event.code));
+      if (fuse && this.canOpenWeaponMenu() && this.match.scheme.fuseChoice !== 'fixed' && this.weapon.fuse?.selectable) {
+        event.preventDefault(); this.fuseMs = fuse * 1000; return;
+      }
+      if (this.liveInput.isBound('bounceToggle', event.code) && this.canOpenWeaponMenu() &&
+        this.match.scheme.fuseChoice !== 'fixed' && this.weapon.fuse?.selectable) {
+        event.preventDefault(); this.bounceMode = this.bounceMode === 'low' ? 'high' : 'low';
+      }
     };
     const rightClick = (pointer: Phaser.Input.Pointer): void => {
-      if (pointer.button === 2) this.weaponMenu.toggle();
+      if (!this.controlsEditorOpen && pointer.button === 2) this.weaponMenu.toggle();
     };
     const contextMenu = (event: MouseEvent): void => event.preventDefault();
-    keyboard.on('keydown', panelKey);
+    keyboard.on('keydown', panelKey); keyboard.on('keydown', weaponShortcut);
     this.input.on('pointerdown', rightClick);
     this.game.canvas.addEventListener('contextmenu', contextMenu);
     this.events.once('shutdown', () => {
-      keyboard.off('keydown', panelKey); keyboard.removeCapture('TAB');
+      keyboard.off('keydown', panelKey); keyboard.off('keydown', weaponShortcut);
       this.input.off('pointerdown', rightClick); this.game.canvas.removeEventListener('contextmenu', contextMenu);
     });
-    const pause = (): void => {
+    const toggleControlsHelp = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen || event.repeat || !this.liveInput.isBound('help', event.code)) return;
+      event.preventDefault();
+      this.controlsHelpVisible = !this.controlsHelpVisible;
+      this.controlsHelp.setVisible(this.controlsHelpVisible);
+    };
+    keyboard.on('keydown', toggleControlsHelp);
+    this.events.once('shutdown', () => keyboard.off('keydown', toggleControlsHelp));
+    const pause = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen || event.defaultPrevented || !this.liveInput.isBound('pause', event.code)) return;
       if (this.weaponMenu.close()) return;
       if (this.online) { this.requestOnlineExit(); return; }
       this.charging = false; this.fireHeld = true; this.cancelCharge = true;
       this.scene.pause(); this.scene.launch('Pause');
     };
-    const resume = (): void => { this.updateTouchUi(); this.updateGameHint(); this.hint.setVisible(state.settings.showHints); };
-    keyboard.on('keydown-ESC', pause);
-    const togglePerf = (): void => { if (!this.weaponMenu.isOpen) this.setPerfOverlay(!this.perfEnabled); };
-    if (import.meta.env.DEV) keyboard.on('keydown-F3', togglePerf);
-    const replay = (): void => {
-      if (this.weaponMenu.isOpen || this.online || !this.actions.length || this.replay) return;
+    const resume = (): void => {
+      this.liveInput.setControls(state.settings.controls);
+      this.updateMatchKeyCapture(state.settings.controls);
+      this.refreshControlsHelp();
+      this.updateTouchUi(); this.updateGameHint(); this.hint.setVisible(state.settings.showHints);
+    };
+    const controlsClosed = (): void => {
+      this.controlsEditorOpen = false;
+      this.menuInputLatch = true;
+      this.liveInput.setControls(state.settings.controls);
+      this.updateMatchKeyCapture(state.settings.controls);
+      this.refreshControlsHelp(); this.updateGameHint();
+    };
+    this.events.on('controls-closed', controlsClosed);
+    keyboard.on('keydown', pause);
+    const togglePerf = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !this.liveInput.hasBinding(event.code) && !this.controlsEditorOpen && !this.weaponMenu.isOpen) this.setPerfOverlay(!this.perfEnabled);
+    };
+    if (import.meta.env.DEV) keyboard.on('keydown-F9', togglePerf);
+    const replay = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.metaKey || event.altKey || this.liveInput.hasBinding(event.code) || this.controlsEditorOpen || this.weaponMenu.isOpen || this.online || !this.actions.length || this.replay) return;
       this.scene.restart({ match: this.match, playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
         replay: { actions: structuredClone(this.actions), failed: false, ticks: 0 } });
     };
     if (import.meta.env.DEV) keyboard.on('keydown-R', replay);
     this.events.on('resume', resume);
-    this.events.once('shutdown', () => { keyboard.off('keydown-ESC', pause); keyboard.off('keydown-R', replay); keyboard.off('keydown-F3', togglePerf); this.events.off('resume', resume); });
+    this.events.once('shutdown', () => {
+      keyboard.off('keydown', pause); keyboard.off('keydown-R', replay); keyboard.off('keydown-F9', togglePerf);
+      this.events.off('resume', resume); this.events.off('controls-closed', controlsClosed);
+    });
+    this.refreshControlsHelp();
+    this.showControlsFirstHint();
     this.renderFrame(0, 0);
     if (this.online) {
       this.drawOnlineControls();
@@ -898,6 +977,7 @@ export class Game extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    this.updatePad(delta);
     if (this.weaponMenu?.isOpen && !this.canOpenWeaponMenu()) this.weaponMenu.close();
     this.updatePerfOverlay(delta);
     if (this.replay && !this.ending) {
@@ -922,6 +1002,75 @@ export class Game extends Phaser.Scene {
     }
     this.updatePerformanceGuardian(delta);
     this.renderFrame(_time, delta);
+  }
+
+  private updatePad(delta: number): void {
+    const devices = livePads();
+    const connected = new Set(devices.filter((device): device is Gamepad => !!device?.connected && device.mapping === 'standard').map((device) => device.index));
+    for (const id of connected) if (!this.padDevices.has(id)) this.showPadToast(t('padConnected'));
+    for (const id of this.padDevices) if (!connected.has(id)) this.showPadToast(t('padDisconnected'));
+    this.padDevices = connected;
+    if (takeNonstandardPadWarning()) this.showPadToast(t('padNonstandard'));
+    this.previousPad = this.padSnapshot;
+    this.padSnapshot = readStandardPad(this.input.gamepad);
+    const pad = this.padSnapshot;
+    if (padInUse(pad) && !this.lastInputPad && !this.controlsEditorOpen) {
+      this.lastInputPad = true; this.refreshControlsHelp();
+    }
+    const padBindings = padBindingsFor(state.settings.controls);
+    const pressed = (action: Action): boolean => padActionDown(pad, action, padBindings) && !padActionDown(this.previousPad, action, padBindings);
+    if (!this.controlsEditorOpen && pressed('help')) { this.controlsHelpVisible = !this.controlsHelpVisible; this.controlsHelp.setVisible(this.controlsHelpVisible); }
+    if (this.controlsEditorOpen || !this.canControlActive() || this.isReplayInput()) return;
+    const newly = (button: 'A' | 'LB' | 'RB' | 'Up' | 'Down'): boolean => pad.buttons.has(button) && !this.previousPad.buttons.has(button);
+    this.cameraRig.pan(pad.rightX, pad.rightY, delta);
+    if (pressed('pause')) {
+      if (!this.weaponMenu.close()) {
+        if (this.online) this.requestOnlineExit();
+        else { this.charging = false; this.fireHeld = true; this.cancelCharge = true; this.scene.pause(); this.scene.launch('Pause'); }
+      }
+      return;
+    }
+    if (pressed('centerCamera')) this.cameraRig.centerOnActive();
+    if (pressed('frame')) this.cameraRig.key('z');
+    if (pressed('zoomIn')) this.cameraRig.key('+');
+    if (pressed('zoomOut')) this.cameraRig.key('-');
+    const both = pad.buttons.has('LB') && pad.buttons.has('RB');
+    if (both && !(this.previousPad.buttons.has('LB') && this.previousPad.buttons.has('RB'))) this.cameraRig.key('z');
+    else if (!both && newly('LB')) this.cycleWeapon(-1);
+    else if (!both && pressed('nextWeapon')) this.cycleWeapon(1);
+    if (this.weaponMenu.isOpen) {
+      if (newly('Up')) this.weaponMenu.padMove(-1);
+      if (newly('Down')) this.weaponMenu.padMove(1);
+      if (newly('A')) this.weaponMenu.padPick();
+      else if (pressed('weaponPanel')) this.weaponMenu.close();
+    } else if (pressed('weaponPanel')) this.weaponMenu.toggle();
+    for (const category of weaponCategories) if (pressed(category.action)) this.selectWeaponCategory(category.action);
+    if (this.canOpenWeaponMenu() && this.match.scheme.fuseChoice !== 'fixed' && this.weapon.fuse?.selectable) {
+      for (let seconds = 1; seconds <= 5; seconds++) if (pressed(`fuse${seconds}` as Action)) this.fuseMs = seconds * 1000;
+      if (pressed('bounceToggle')) this.bounceMode = this.bounceMode === 'low' ? 'high' : 'low';
+    }
+  }
+
+  private showPadToast(message: string): void {
+    const toast = this.add.text(WIDTH / 2, 170, message, { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } })
+      .setOrigin(0.5).setDepth(15000);
+    this.uiLayer.add(toast);
+    this.tweens.add({ targets: toast, alpha: 0, delay: 2200, duration: 300, onComplete: () => toast.destroy() });
+  }
+
+  private cycleWeapon(direction: -1 | 1): void {
+    if (!this.canOpenWeaponMenu()) return;
+    const actor = this.actors[this.turns.active];
+    if (!actor) return;
+    const weapons = this.availableWeapons().filter((weapon) => {
+      const stock = this.inventory[actor.team]?.[weapon.id];
+      return stock && stock.ammo !== 0 && stock.delay === 0;
+    });
+    if (!weapons.length) return;
+    const index = weapons.findIndex((weapon) => weapon.id === this.weapon.id);
+    const weapon = weapons[(index + direction + weapons.length) % weapons.length]!;
+    if (weapon.id !== this.weapon.id) this.pendingWeapon = weapon.id;
+    this.showWeaponToast(weapon);
   }
 
   private updatePerformanceGuardian(delta: number): void {
@@ -1073,7 +1222,48 @@ export class Game extends Phaser.Scene {
   }
 
   private gameHintText(): string {
-    return t(this.touchUi ? 'touchGameHint' : 'gameHint');
+    if (this.touchUi) return t('touchGameHint');
+    return t(state.settings.controls.profile === 'artillery' ? 'gameHintArtillery' : 'gameHint');
+  }
+
+  private refreshControlsHelp(): void {
+    this.controlsHelp?.destroy();
+    this.controlsHelp = createControlsHelp(this, this.uiLayer, {
+      x: WIDTH / 2, y: HEIGHT / 2, width: 1450, height: 800, background: true, title: true, rowHeight: 28, fontSize: 17,
+      onRebind: () => this.openControlsEditor(), gamepad: this.lastInputPad,
+    }).setVisible(this.controlsHelpVisible).setDepth(20000);
+  }
+
+  private openControlsEditor(): void {
+    if (this.controlsEditorOpen) return;
+    this.controlsEditorOpen = true;
+    if (this.canControlActive() && !this.isReplayInput()) this.cancelCharge = true;
+    this.controlsHelpVisible = false;
+    this.controlsHelp.setVisible(false);
+    this.scene.launch('Controls', { caller: 'Game' });
+  }
+
+  private updateMatchKeyCapture(controls: typeof state.settings.controls): void {
+    const keyboard = this.input.keyboard;
+    if (!keyboard) return;
+    const codes = [...new Set([...Object.values(bindingsFor(controls)).flat(), 'F5'])]
+      .map(codeKeyCode).filter((code): code is number => code !== undefined);
+    const add = codes.filter((code) => !this.capturedMatchKeyCodes.includes(code));
+    const remove = this.capturedMatchKeyCodes.filter((code) => !codes.includes(code));
+    if (add.length) keyboard.addCapture(add);
+    if (remove.length) keyboard.removeCapture(remove);
+    this.capturedMatchKeyCodes = codes;
+  }
+
+  private showControlsFirstHint(): void {
+    if (state.settings.controlsHelpSeen) return;
+    state.settings.controlsHelpSeen = true;
+    saveSettings();
+    const hint = this.add.text(WIDTH / 2, 125, t('controlsFirstHint'), {
+      ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 },
+    }).setOrigin(0.5).setDepth(15000);
+    this.uiLayer.add(hint);
+    this.time.delayedCall(10000, () => this.tweens.add({ targets: hint, alpha: 0, duration: 300, onComplete: () => hint.destroy() }));
   }
 
   private updateGameHint(): void {
@@ -1250,7 +1440,8 @@ export class Game extends Phaser.Scene {
       simParticles: this.simParticles.pool, worldObjects: this.objects.snapshot(), projectiles: this.projectiles.snapshot(),
       sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, scorches: this.scorches, wingEnergy: this.wingEnergy,
       wingActive: this.wingActive, sprayMs: this.sprayMs, emitted: this.emitted, simTicks: this.simTicks, tick: this.tick,
-      hitStop: this.hitStop, charging: this.charging, chargeMs: this.chargeMs, fireHeld: this.fireHeld, jumpHeld: this.jumpHeld, shotCount: this.shotCount,
+      hitStop: this.hitStop, charging: this.charging, chargeMs: this.chargeMs, fireHeld: this.fireHeld, jumpHeld: this.jumpHeld,
+      backflipHeld: this.backflipHeld, shotCount: this.shotCount,
       currentAction: this.action, matchStats: this.matchStats, damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources,
       suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf,
       ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}),
@@ -1331,7 +1522,8 @@ export class Game extends Phaser.Scene {
     this.scorches = structuredClone(snapshot.scorches); this.wingEnergy = snapshot.wingEnergy; this.wingActive = snapshot.wingActive;
     this.sprayMs = snapshot.sprayMs; this.emitted = snapshot.emitted; this.simTicks = snapshot.simTicks; this.tick = snapshot.tick;
     this.hitStop = snapshot.hitStop; this.charging = snapshot.charging; this.chargeMs = snapshot.chargeMs;
-    this.fireHeld = snapshot.fireHeld; this.jumpHeld = snapshot.jumpHeld; this.shotCount = snapshot.shotCount; this.action = structuredClone(snapshot.currentAction);
+    this.fireHeld = snapshot.fireHeld; this.jumpHeld = snapshot.jumpHeld; this.backflipHeld = snapshot.backflipHeld ?? false;
+    this.shotCount = snapshot.shotCount; this.action = structuredClone(snapshot.currentAction);
     this.weapon = this.weaponOr(this.action.weaponId); this.turnRandom = matchRandom(this.roundSeed, this.action.seq, 1); this.turnRandom();
     this.onlineLastSeq = Math.max(this.onlineLastSeq, snapshot.seq); this.onlineSnapshotAppliedSeq = snapshot.seq;
     this.onlineRecoverySeq = null; this.onlineRecoveryDeadline = 0; this.onlineDesyncText.setText(''); this.onlineRecoveryNeedsNextAction = false;
@@ -1380,10 +1572,10 @@ export class Game extends Phaser.Scene {
     if (!active || (this.online && this.onlineRecoverySeq !== null && Date.now() < this.onlineRecoveryDeadline) || (this.online && active.team !== this.onlineTeam && !this.onlineReplayAction)) return;
     if (this.menuInputLatch) {
       let held = false;
-      for (const key of Object.values(this.liveKeys)) if (key.isDown) { held = true; break; }
-      if (!held && !this.input.activePointer.leftButtonDown() && !this.touchFly && this.touchWalk === 0 && !this.touchFire) this.menuInputLatch = false;
+      held = this.liveInput.hasAnyKey();
+      if (!held && !padInUse(this.padSnapshot) && !this.input.activePointer.leftButtonDown() && !this.touchFly && this.touchWalk === 0 && !this.touchFire) this.menuInputLatch = false;
     }
-    this.liveInput.suspended = this.weaponMenu.isOpen || this.menuInputLatch;
+    this.liveInput.suspended = this.controlsEditorOpen || this.weaponMenu.isOpen || this.menuInputLatch;
     const elapsed = Math.floor((this.simTicks + 1) * 1000 / 60) - Math.floor(this.simTicks * 1000 / 60);
     this.simTicks++;
     if (this.ending) return;
@@ -1413,12 +1605,21 @@ export class Game extends Phaser.Scene {
       const center = active.position.clone().add(active.localUp.clone().scale(20));
       sampled.pointAngle = Phaser.Math.Angle.Wrap(Math.atan2(pointer.y - center.y, pointer.x - center.x) - Math.atan2(active.localUp.y, active.localUp.x));
     }
+    if (!replayAction && this.lastInputPad && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.id === 'antlion_pit' && sampled.charge && !sampled.point) {
+      const tangent = new Phaser.Math.Vector2(-active.localUp.y, active.localUp.x);
+      const candidate = active.position.clone().add(tangent.scale(Math.sign(active.aimAngle || 1) * 24));
+      const surface = findSurface(candidate, active.localUp, 12, 12, this.terrain);
+      if (surface) sampled.point = { x: surface.x - active.localUp.x, y: surface.y - active.localUp.y };
+    }
     if (!replayAction && this.pendingSkip) sampled.confirmSkip = true;
     this.pendingSkip = false;
     if (!replayAction && !this.weaponMenu.isOpen && this.cancelCharge) sampled.cancelCharge = true;
     this.cancelCharge = false;
     if (sampled.cancelCharge) { this.charging = false; this.fireHeld = true; }
-    active.aimAngle = sampled.pointAngle ?? (this.weapon.aimMode === 'point' ? Phaser.Math.Angle.Wrap(active.aimAngle + sampled.aim * elapsed * 0.002) : Phaser.Math.Clamp(active.aimAngle + sampled.aim * elapsed * 0.002, -Math.PI / 2, Math.PI / 2));
+    const aimSpeed = elapsed * 0.002 * (sampled.precise ? 0.25 : 1);
+    active.aimAngle = sampled.pointAngle ?? (this.weapon.aimMode === 'point'
+      ? Phaser.Math.Angle.Wrap(active.aimAngle + sampled.aim * aimSpeed)
+      : Phaser.Math.Clamp(active.aimAngle + sampled.aim * aimSpeed, -Math.PI / 2, Math.PI / 2));
     const fire = sampled.charge;
     const canFireWeapon = this.inventory[active.team][this.weapon.id]?.ammo !== 0 && this.inventory[active.team][this.weapon.id]?.delay === 0;
     if (this.weapon.aimMode === 'arc' && canFireWeapon && active.hp > 0 && fire && !this.fireHeld && this.flow.shotMs < 0 && this.turnTimeAvailable() && this.projectiles.bodies.length === 0) {
@@ -1525,7 +1726,7 @@ export class Game extends Phaser.Scene {
     const jump = canMove && sampled.jump;
     const input: InputState = { ...sampled };
     const previousInput = this.action.moves.at(-1)?.input;
-    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.charge !== input.charge || previousInput.cancelCharge !== input.cancelCharge || previousInput.confirmSkip !== input.confirmSkip || previousInput.pointAngle !== input.pointAngle || previousInput.point?.x !== input.point?.x || previousInput.point?.y !== input.point?.y) this.action.moves.push({ tick: this.tick, input });
+    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.charge !== input.charge || Boolean(previousInput.backflip) !== Boolean(input.backflip) || Boolean(previousInput.precise) !== Boolean(input.precise) || previousInput.cancelCharge !== input.cancelCharge || previousInput.confirmSkip !== input.confirmSkip || previousInput.pointAngle !== input.pointAngle || previousInput.point?.x !== input.point?.x || previousInput.point?.y !== input.point?.y) this.action.moves.push({ tick: this.tick, input });
     this.tick++;
     if (sampled.confirmSkip && this.weapon.id === 'wings' && active.hp > 0 && this.flow.shotMs < 0 && !this.wingActive) {
       const stock = this.inventory[active.team].wings;
@@ -1550,7 +1751,20 @@ export class Game extends Phaser.Scene {
       this.announceTurn(this.match.teams[this.actors[this.turns.active].team].name);
       return;
     }
-    if (jump && !this.jumpHeld && active.grounded && !this.wingActive) {
+    const backflip = canMove && Boolean(sampled.backflip);
+    if (backflip && !this.backflipHeld && active.grounded && !this.wingActive) {
+      sfx.play('jump', 48, 0.68);
+      const normal = active.localUp;
+      const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
+      const backward = -Math.sign(active.aimAngle || 1);
+      active.velocity.copy(normal).scale(JUMP_SPEED * 1.45).add(tangent.scale(backward * WALK_SPEED * 0.35));
+      const gravity = this.gravityAt(active.position);
+      const gravityAlongNormal = Math.abs(gravity.x * normal.x + gravity.y * normal.y);
+      active.backflipDuration = Phaser.Math.Clamp(2 * JUMP_SPEED * 1.45 / Math.max(100, gravityAlongNormal) * 1000, 600, 2400);
+      active.backflipStartedAt = _time;
+      active.grounded = false;
+      active.tookOffAt = _time;
+    } else if (jump && !this.jumpHeld && active.grounded && !this.wingActive && !backflip) {
       sfx.play('jump');
       const normal = active.localUp;
       active.velocity.copy(normal).scale(JUMP_SPEED);
@@ -1559,6 +1773,7 @@ export class Game extends Phaser.Scene {
       active.tookOffAt = _time;
     }
     this.jumpHeld = jump;
+    this.backflipHeld = backflip;
     if (direction && active.grounded && _time > this.footstepAt) { sfx.play('footstep'); this.footstepAt = _time + 250; }
 
     this.walkDirection = direction;
@@ -1580,6 +1795,7 @@ export class Game extends Phaser.Scene {
         stepInsect(actor, { walk: actor === active ? direction : 0 }, this.terrain, this.gravityAt, STEP);
         if (!wasGrounded && actor.grounded) {
           actor.landedAt = this.time.now;
+          actor.backflipStartedAt = null;
           this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
           this.applyFallDamage(actor, landingSpeed);
         }
@@ -1788,6 +2004,43 @@ export class Game extends Phaser.Scene {
   private availableWeapons(): WeaponDef[] {
     const enabled = this.weapons.all().filter((weapon) => weapon.id === 'skip' || this.match.scheme.weapons[weapon.id as keyof typeof this.match.scheme.weapons]?.enabled);
     return enabled.length ? enabled : [this.weapons.get('skip')!];
+  }
+
+  private selectWeaponCategory(action: Action): void {
+    if (!this.canOpenWeaponMenu()) return;
+    const category = weaponCategories.find((item) => item.action === action);
+    const active = this.actors[this.turns.active];
+    if (!category || !active) return;
+    const enabled = new Set(this.availableWeapons().map((weapon) => weapon.id));
+    const usable = category.weapons.filter((id) => {
+      const stock = this.inventory[active.team]?.[id];
+      return enabled.has(id) && stock !== undefined && stock.ammo !== 0 && stock.delay === 0;
+    });
+    if (!usable.length) return;
+    const current = usable.indexOf(this.weapon.id);
+    const next = usable[current < 0 ? 0 : (current + 1) % usable.length]!;
+    if (next !== this.weapon.id) this.pendingWeapon = next;
+    this.weaponMenu.close();
+    const weapon = this.weapons.get(next);
+    if (weapon) this.showWeaponToast(weapon);
+  }
+
+  private showWeaponToast(weapon: WeaponDef): void {
+    if (this.weaponToast) { this.tweens.killTweensOf(this.weaponToast); this.weaponToast.destroy(); }
+    const label = this.add.text(0, 0, t(weapon.nameKey), textStyle(23)).setOrigin(0, 0.5);
+    const width = label.width + 78;
+    const background = this.add.graphics().fillStyle(0x142436, 0.96).fillRoundedRect(-width / 2, -31, width, 62, 12)
+      .lineStyle(2, 0x72e0cb).strokeRoundedRect(-width / 2, -31, width, 62, 12);
+    const icon = this.add.image(-width / 2 + 28, 0, `wicon-${weapon.id}`).setDisplaySize(38, 38);
+    icon.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    label.setPosition(-width / 2 + 54, 0);
+    const toast = this.add.container(WIDTH / 2, 100, [background, icon, label]).setAlpha(1).setScale(0.94).setDepth(10000);
+    this.uiLayer.add(toast);
+    this.weaponToast = toast;
+    this.tweens.add({ targets: toast, scale: 1, alpha: 0, delay: 950, duration: 250, onComplete: () => {
+      if (this.weaponToast === toast) this.weaponToast = null;
+      toast.destroy();
+    } });
   }
 
   private weaponOr(id: string): WeaponDef {
@@ -2333,7 +2586,7 @@ export class Game extends Phaser.Scene {
     const flame = this.simParticles.pool.find((particle) => particle?.kind === 'fire');
     this.lightRig.update(delta, time, this.projectiles.bodies, this.glowSources, flame ?? undefined, this.surfaceProps.glowSources);
     this.postFx.update(delta);
-    this.liveInput.suspended = this.weaponMenu.isOpen || this.menuInputLatch;
+    this.liveInput.suspended = this.controlsEditorOpen || this.weaponMenu.isOpen || this.menuInputLatch;
     const liveInput = this.liveInput.read();
     const canBreathe = this.projectiles.bodies.length === 0 && !this.charging && this.walkDirection === 0 && this.touchWalk === 0
       && liveInput.walk === 0 && liveInput.aim === 0 && !liveInput.charge;
@@ -2456,6 +2709,14 @@ export class Game extends Phaser.Scene {
   private drawWeapons(delta: number, active: Actor): void {
     const g = this.weaponGraphics;
     g.clear();
+    if (this.inputSource.read().precise && active.hp > 0) {
+      const direction = active.localUp.clone().rotate(active.aimAngle);
+      const origin = active.position.clone().add(active.localUp.clone().scale(30));
+      g.fillStyle(0xd7f4ff, 0.72);
+      for (let distance = 12; distance <= 240; distance += 18) {
+        g.fillCircle(origin.x + direction.x * distance, origin.y + direction.y * distance, 2);
+      }
+    }
     if (this.wingActive && active.hp > 0 && this.wingEnergy > 0) {
       const up = active.localUp, tangent = new Phaser.Math.Vector2(-up.y, up.x);
       const center = active.position.clone().add(up.clone().scale(18));

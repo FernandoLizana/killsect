@@ -50,6 +50,8 @@ export interface InsectActor {
   labelColorValue: number;
   landedAt: number;
   tookOffAt: number;
+  backflipStartedAt: number | null;
+  backflipDuration: number;
   deadAt: number | null;
   respawnable: boolean;
   waitingToRespawn: boolean;
@@ -320,7 +322,8 @@ export function createInsect(scene: Phaser.Scene, options: {
     gangView: { time: 0, active: false, walking: false, charging: false, walkDirection: 0, wingHover: false, victorious: false },
     gangAnimation: null, gangHurtUntil: -1, gangFireUntil: -1, gangTauntUntil: -1,
     marker, label, labelText: '', labelColor: '', labelHp: -1, labelDisplayName: '', labelColorValue: -1,
-    landedAt: -1000, tookOffAt: -1000, deadAt: null, respawnable: options.respawnable === true, waitingToRespawn: false, spawnShield: false, spawnViewAt: null,
+    landedAt: -1000, tookOffAt: -1000, backflipStartedAt: null, backflipDuration: 1000,
+    deadAt: null, respawnable: options.respawnable === true, waitingToRespawn: false, spawnShield: false, spawnViewAt: null,
   };
 }
 
@@ -455,9 +458,11 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   }
   const rotation = Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2;
   const tumble = actor.deadAt === null ? 0 : (Number(actor.id) % 2 ? -1 : 1) * deathProgress * Math.PI * 2;
+  const backflipRotation = actor.backflipStartedAt === null ? 0
+    : Phaser.Math.Clamp((time - actor.backflipStartedAt) / actor.backflipDuration, 0, 1) * Math.PI * 2;
   const spawnProgress = actor.spawnViewAt === null ? 1 : Phaser.Math.Clamp((time - actor.spawnViewAt) / 350, 0, 1);
   actor.insect.setPosition(actor.position.x + actor.localUp.x * 25, actor.position.y + actor.localUp.y * 25)
-    .setRotation(rotation + tumble).setScale(actor.spawnViewAt === null ? 1 : 0.72 + spawnProgress * 0.28)
+    .setRotation(rotation + tumble + backflipRotation).setScale(actor.spawnViewAt === null ? 1 : 0.72 + spawnProgress * 0.28)
     .setAlpha(actor.deadAt === null ? spawnProgress : 1 - deathProgress);
   if (spawnProgress >= 1) actor.spawnViewAt = null;
   if (actor.deadAt !== null) {

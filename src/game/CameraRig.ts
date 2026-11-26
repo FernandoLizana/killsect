@@ -18,6 +18,7 @@ export class CameraRig {
   private reducedMotion = false;
   private breathing = 0;
   private zoomBreath = 1;
+  private panOffset = { x: 0, y: 0 };
 
   constructor(private readonly camera: Phaser.Cameras.Scene2D.Camera, frame: CameraFrame) {
     this.center = frame.center;
@@ -35,6 +36,18 @@ export class CameraRig {
     const zoomStep = (this.maxZoom - this.fitZoom) * 0.2;
     if (key === '+' || key === '=') { this.zoom = Math.min(this.maxZoom, this.zoom + zoomStep); this.framed = false; }
     if (key === '-') { this.zoom = Math.max(this.fitZoom, this.zoom - zoomStep); this.framed = false; }
+  }
+
+  centerOnActive(): void {
+    this.framed = false;
+    this.impactFocus = null;
+    this.snapBase = true;
+    this.panOffset = { x: 0, y: 0 };
+  }
+
+  pan(x: number, y: number, delta: number): void {
+    this.panOffset.x += x * delta * 0.6 / this.camera.zoom;
+    this.panOffset.y += y * delta * 0.6 / this.camera.zoom;
   }
 
   wheel(deltaY: number): void {
@@ -75,7 +88,7 @@ export class CameraRig {
       this.base.x = Phaser.Math.Linear(this.base.x, focus.x, 0.08);
       this.base.y = Phaser.Math.Linear(this.base.y, focusY, 0.08);
     }
-    this.camera.centerOn(this.base.x + offset.x, this.base.y + offset.y);
+    this.camera.centerOn(this.base.x + offset.x + this.panOffset.x, this.base.y + offset.y + this.panOffset.y);
     if (this.pendingShake) {
       this.camera.shake(this.pendingShake.duration, this.pendingShake.intensity * (this.reducedMotion ? 0.3 : 1));
       this.pendingShake = null;
