@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import { onlineRequest } from '../online/api';
+import { OnlineApiError, onlineRequest } from '../online/api';
 import { profileState } from '../profile/playerProfile';
 import { getSpeciesDef, SPECIES_IDS, type SpeciesId } from '../game/species';
 import { MenuScene } from './menu';
@@ -17,7 +17,7 @@ interface LeaderboardEntry {
 export class Leaderboard extends MenuScene {
   private entries: LeaderboardEntry[] = [];
   private loading = true;
-  private error = false;
+  private error: 'offline' | 'failed' | null = null;
   private requestGeneration = 0;
 
   constructor() { super('Leaderboard'); }
@@ -34,11 +34,11 @@ export class Leaderboard extends MenuScene {
     this.background(); this.text(960, 82, t('ranking'), 62, '#72e0cb', FONT_TITLE);
     this.panel(960, 530, 1770, 770);
     if (this.loading) this.text(960, 520, t('loading'), 34);
-    else if (this.error) this.text(960, 520, t('leaderboardError'), 30, '#ffb2a5');
+    else if (this.error) this.text(960, 520, t(this.error === 'offline' ? 'offline' : 'leaderboardError'), 30, '#ffb2a5');
     else if (!this.entries.length) this.text(960, 520, t('leaderboardEmpty'), 30);
     else this.drawRows();
     this.button(600, 985, 300, 75, t('back'), () => this.back());
-    this.button(1320, 985, 320, 75, t('refresh'), () => { void this.loadLeaderboard(); });
+    this.button(1320, 985, 320, 75, t(this.error ? 'retry' : 'refresh'), () => { void this.loadLeaderboard(); });
   }
 
   private drawRows(): void {
@@ -62,14 +62,20 @@ export class Leaderboard extends MenuScene {
 
   private async loadLeaderboard(): Promise<void> {
     const generation = ++this.requestGeneration;
-    this.loading = true; this.error = false; this.refresh();
+    this.loading = true; this.error = null; this.refresh();
+    if (!navigator.onLine) {
+      this.loading = false; this.error = 'offline'; this.refresh();
+      return;
+    }
     try {
       const entries = await onlineRequest<LeaderboardEntry[]>('/api/leaderboard?limit=20');
       if (generation !== this.requestGeneration) return;
       this.entries = Array.isArray(entries) ? entries : []; this.loading = false; this.refresh();
-    } catch {
+    } catch (error) {
       if (generation !== this.requestGeneration) return;
-      this.entries = []; this.loading = false; this.error = true; this.refresh();
+      this.entries = []; this.loading = false;
+      this.error = !navigator.onLine || error instanceof OnlineApiError && error.status === 0 ? 'offline' : 'failed';
+      this.refresh();
     }
   }
 }

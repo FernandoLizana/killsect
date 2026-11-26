@@ -68,10 +68,10 @@ export class CameraRig {
     if (reduced) this.breathing = 0;
   }
 
-  impact(pos: Vec2, radius: number, now: number, reference: Vec2): void {
+  impact(pos: Vec2, radius: number, now: number, reference: Vec2, shakeScale = 1): void {
     this.holdImpact(pos, now + 600);
     const proximity = Phaser.Math.Clamp(1 - Math.hypot(reference.x - pos.x, reference.y - pos.y) / (radius * 3), 0.08, 1);
-    this.shake(90 + proximity * 120, 0.004 + proximity * 0.04);
+    this.shake(90 + proximity * 120, (0.004 + proximity * 0.04) * shakeScale);
   }
 
   update(active: Vec2, projectile: Vec2 | undefined, now: number, delta: number, canBreathe: boolean): Vec2 {

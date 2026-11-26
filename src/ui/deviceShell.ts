@@ -38,10 +38,19 @@ export function installDeviceShell(game: Phaser.Game): void {
     try {
       if (!document.fullscreenElement) await app.requestFullscreen();
     } catch { /* Fullscreen can be unavailable or declined by the browser. */ }
-    try { await screen.orientation?.lock?.('landscape'); }
+    try {
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (value: 'landscape') => Promise<void> };
+      await orientation.lock?.('landscape');
+    }
     catch { /* Some mobile browsers do not support orientation locking. */ }
     refresh();
   };
+  const installed = window.matchMedia('(display-mode: standalone)').matches
+    || window.matchMedia('(display-mode: fullscreen)').matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  if (installed && isTouchDevice()) {
+    document.addEventListener('pointerdown', () => { void fullscreen(); }, { once: true, capture: true });
+  }
   const onResize = (): void => refresh();
   button.addEventListener('click', () => { void fullscreen(); });
   window.addEventListener('resize', onResize);

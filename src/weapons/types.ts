@@ -51,7 +51,7 @@ export interface ProjectileBehaviour {
   onCollide?: (body: ProjectileBody, ctx: ImpactContext) => boolean | void;
 }
 
-export interface ImpactEffect { apply: (ctx: ImpactContext) => void }
+export interface ImpactEffect { apply: (ctx: ImpactContext) => void; damageRadius?: number; maxDamage?: number }
 
 export interface StepContext {
   dt: number;

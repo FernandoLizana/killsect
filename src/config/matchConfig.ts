@@ -31,6 +31,8 @@ export interface Settings {
   volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean;
   quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic'; reducedMotion: boolean;
   touchControls: 'auto' | 'on' | 'off';
+  iosInstallHintDismissed: boolean;
+  insectBarks: boolean;
   controls: ControlSettings;
   controlsHelpSeen: boolean;
 }
@@ -45,7 +47,7 @@ function prefersReducedMotion(): boolean {
   catch { return false; }
 }
 export const defaultSettings: Settings = {
-  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(), touchControls: 'auto',
+  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(), touchControls: 'auto', iosInstallHintDismissed: false, insectBarks: true,
   controls: { profile: 'artillery' },
   controlsHelpSeen: false,
 };
@@ -76,6 +78,8 @@ export function loadSettings(): Settings {
     insectStyle: choice(data.insectStyle, ['gang', 'classic'] as const, defaultSettings.insectStyle),
     reducedMotion: typeof data.reducedMotion === 'boolean' ? data.reducedMotion : defaultSettings.reducedMotion,
     touchControls: choice(data.touchControls, ['auto', 'on', 'off'] as const, defaultSettings.touchControls),
+    iosInstallHintDismissed: data.iosInstallHintDismissed === true,
+    insectBarks: typeof data.insectBarks === 'boolean' ? data.insectBarks : true,
     controls: sanitizeControls(data.controls, hasSavedSettings ? 'modern' : defaultSettings.controls.profile),
     controlsHelpSeen: typeof data.controlsHelpSeen === 'boolean' ? data.controlsHelpSeen : false,
   };

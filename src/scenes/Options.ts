@@ -74,11 +74,12 @@ export class Options extends MenuScene {
       this.refresh();
     });
     this.button(1210, controlsY, 500, 60, t('editControls'), () => this.startScene('Controls', { caller: 'Options', optionsCaller: this.caller }));
-    this.button(710, finalRow, 500, 55, t('joystickSetup'), () => {
+    this.button(650, finalRow, 320, 55, t('joystickSetup'), () => {
       this.scene.launch('JoystickSetup', { caller: 'Options' });
       this.scene.pause('Options');
     });
-    this.button(1210, finalRow, 300, 65, t('accept'), () => this.back());
+    this.button(1030, finalRow, 420, 55, `${t('insectBarks')}: ${t(state.settings.insectBarks ? 'on' : 'off')}`, () => { state.settings.insectBarks = !state.settings.insectBarks; this.refresh(); });
+    this.button(1370, finalRow, 200, 55, t('accept'), () => this.back());
   }
   private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }
 }

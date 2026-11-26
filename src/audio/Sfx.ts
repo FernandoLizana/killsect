@@ -2,6 +2,8 @@ import { state } from '../config/matchConfig';
 import type { SpeciesId } from '../game/species';
 import type { VoiceId } from '../profile/playerProfile';
 import { playVoiceClip, preloadVoiceClips, type VoiceEvent } from './voiceClips';
+import { createWeaponFlightLoop, playWeaponRecipe, weaponSoundSets, type WeaponFlightLoop, type WeaponSoundEvent, type WeaponSoundId } from './weaponSounds';
+import { viewRandom } from '../fx/viewRandom';
 
 type Sound = 'fire' | 'explosion' | 'hit' | 'death' | 'footstep' | 'jump' | 'hover' | 'click' | 'turn' | 'round' | 'win';
 
@@ -21,6 +23,11 @@ const profileVoices: Record<VoiceId, { pitch: number; wave: OscillatorType; filt
   bell: { pitch: 1.28, wave: 'sine', filter: 'highpass', cutoff: 1650 },
 };
 
+interface FlightSlot { key: number; loop: WeaponFlightLoop; frame: number }
+const WEAPON_IDS = new Set(Object.keys(weaponSoundSets));
+const WEAPON_SOUND_EVENTS = new Set<WeaponSoundEvent>(['fire', 'flight', 'bounce', 'impact']);
+const FLIGHT_KEYS: Record<WeaponSoundId, string> = Object.fromEntries(Object.keys(weaponSoundSets).map((id) => [id, `${id}:flight`])) as Record<WeaponSoundId, string>;
+
 class AudioEngine {
   private context: AudioContext | null = null;
   private music: 'menu' | 'game' = 'menu';
@@ -32,6 +39,13 @@ class AudioEngine {
   private voicePriority = 0;
   private voiceGeneration = 0;
   private musicBus: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private replayMuted = false;
+  private weaponLoad: Promise<void> | null = null;
+  private readonly weaponBuffers = new Map<string, AudioBuffer>();
+  private readonly pendingWeaponBuffers = new Map<string, ArrayBuffer>();
+  private readonly flightSlots: (FlightSlot | null)[] = [null, null, null];
+  private flightFrame = 0;
 
   constructor() {
     const unlock = (): void => {
@@ -39,6 +53,8 @@ class AudioEngine {
         if (!this.context) this.context = new AudioContext();
         void this.context.resume().catch(() => undefined);
         if (!this.musicBus) { this.musicBus = this.context.createGain(); this.musicBus.connect(this.context.destination); }
+        this.ensureSfxBus(this.context);
+        void this.decodePendingWeaponBuffers(this.context);
         void preloadVoiceClips(this.context);
         if (this.timer === null) this.timer = window.setInterval(() => this.note(), 350);
         window.removeEventListener('pointerdown', unlock); window.removeEventListener('keydown', unlock);
@@ -50,15 +66,90 @@ class AudioEngine {
   }
 
   setMusic(music: 'menu' | 'game'): void { if (music !== this.music) { this.previous = this.music; this.music = music; this.transition = performance.now(); } }
+  setReplayMuted(muted: boolean): void {
+    if (this.replayMuted === muted) return;
+    this.replayMuted = muted;
+    const now = this.context?.currentTime;
+    if (now !== undefined) {
+      if (this.musicBus) { this.musicBus.gain.cancelScheduledValues(now); this.musicBus.gain.setValueAtTime(muted ? 0 : 1, now); }
+      if (this.sfxBus) { this.sfxBus.gain.cancelScheduledValues(now); this.sfxBus.gain.setValueAtTime(muted ? 0 : Math.max(0, state.settings.volume / 100 * state.settings.sfxVolume / 100), now); }
+    }
+    if (muted) {
+      this.stopAllWeaponFlights();
+      this.stopVoices();
+    }
+  }
+
+  async loadWeaponSoundOverrides(): Promise<void> {
+    if (this.weaponLoad) return this.weaponLoad;
+    this.weaponLoad = (async () => {
+      try {
+        const response = await fetch('/assets/sfx/manifest.json');
+        if (response.status !== 200 || response.headers.get('content-type')?.toLowerCase().includes('text/html')) return;
+        const manifest = await response.json() as { files?: unknown };
+        if (!Array.isArray(manifest.files)) return;
+        const filenames = new Set<string>();
+        for (const entry of manifest.files) {
+          if (typeof entry !== 'string') continue;
+          const filename = entry.slice(entry.lastIndexOf('/') + 1);
+          const match = /^([a-z_]+)-(fire|flight|bounce|impact)\.(ogg|mp3)$/i.exec(filename);
+          if (!match || !WEAPON_IDS.has(match[1]!) || !WEAPON_SOUND_EVENTS.has(match[2] as WeaponSoundEvent)) continue;
+          if (entry !== filename && entry !== `/assets/sfx/${filename}`) continue;
+          filenames.add(filename);
+        }
+        await Promise.all([...filenames].map(async (filename) => {
+          try {
+            const audio = await fetch(`/assets/sfx/${filename}`);
+            if (audio.status !== 200 || audio.type === 'opaque' || audio.headers.get('content-type')?.toLowerCase().includes('text/html')) return;
+            const match = /^([a-z_]+)-(fire|flight|bounce|impact)\.(ogg|mp3)$/i.exec(filename);
+            if (!match) return;
+            const key = `${match[1]}:${match[2]}`;
+            const data = await audio.arrayBuffer();
+            this.pendingWeaponBuffers.set(key, data.slice(0));
+            if (this.context) await this.decodeWeaponBuffer(this.context, key, data);
+          } catch { /* Missing or undecodable sound files remain silent and use the procedural recipe. */ }
+        }));
+      } catch { /* The manifest is optional; procedural recipes remain available. */ }
+    })();
+    return this.weaponLoad;
+  }
+
+  private ensureSfxBus(context: AudioContext): number {
+    if (!this.sfxBus) {
+      this.sfxBus = context.createGain();
+      this.sfxBus.connect(context.destination);
+    }
+    const volume = this.replayMuted ? 0 : Math.max(0, state.settings.volume / 100 * state.settings.sfxVolume / 100);
+    this.sfxBus.gain.setTargetAtTime(volume, context.currentTime, 0.015);
+    return volume;
+  }
+
+  private async decodePendingWeaponBuffers(context: AudioContext): Promise<void> {
+    for (const [key, data] of this.pendingWeaponBuffers) await this.decodeWeaponBuffer(context, key, data);
+  }
+
+  private async decodeWeaponBuffer(context: AudioContext, key: string, data: ArrayBuffer): Promise<void> {
+    try {
+      const buffer = await context.decodeAudioData(data.slice(0));
+      if (buffer.length > 0) {
+        this.weaponBuffers.set(key, buffer);
+        this.pendingWeaponBuffers.delete(key);
+      }
+    } catch { /* Undecodable overrides silently fall back to their procedural recipes. */ }
+  }
+
   private tone(frequency: number, duration: number, volume: number, type: OscillatorType, end = frequency, music = false): void {
     const ctx = this.context; if (!ctx || ctx.state !== 'running' || volume <= 0) return;
+    const destination = music ? this.musicBus ?? ctx.destination : this.sfxBus ?? ctx.destination;
+    if (!music && this.ensureSfxBus(ctx) <= 0) return;
     const oscillator = ctx.createOscillator(); const gain = ctx.createGain();
     oscillator.type = type; oscillator.frequency.setValueAtTime(frequency, ctx.currentTime); oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, end), ctx.currentTime + duration);
     gain.gain.setValueAtTime(volume, ctx.currentTime); gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    oscillator.connect(gain); gain.connect(music ? this.musicBus ?? ctx.destination : ctx.destination); oscillator.start(); oscillator.stop(ctx.currentTime + duration);
+    oscillator.connect(gain); gain.connect(destination); oscillator.start(); oscillator.stop(ctx.currentTime + duration);
     oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
   }
   private note(): void {
+    if (this.replayMuted) return;
     const patterns = { menu: [220, 277, 330, 277, 247, 294, 370, 294], game: [110, 165, 196, 165, 123, 185, 220, 185] };
     const index = this.beat++ % 8; const mix = Math.min(1, (performance.now() - this.transition) / 1000);
     const volume = 0.035 * state.settings.volume / 100 * state.settings.musicVolume / 100;
@@ -72,30 +163,127 @@ class AudioEngine {
     if (mix < 1) playVoices(patterns[this.previous], volume * (1 - mix));
   }
   play(sound: Sound, size = 48, pitch = 1): void {
+    if (this.replayMuted) return;
+    const ctx = this.context;
+    if (!ctx || ctx.state !== 'running' || this.ensureSfxBus(ctx) <= 0) return;
     const sounds: Record<Sound, [number, number, number, OscillatorType]> = {
       fire: [450, 110, 0.2, 'sawtooth'], explosion: [120, 35, 0.45, 'sawtooth'], hit: [420, 160, 0.1, 'square'], death: [320, 70, 0.22, 'sine'],
       footstep: [140, 90, 0.04, 'triangle'], jump: [180, 420, 0.15, 'sine'], hover: [500, 600, 0.05, 'sine'], click: [600, 300, 0.08, 'triangle'],
       turn: [350, 600, 0.2, 'sine'], round: [300, 750, 0.35, 'triangle'], win: [440, 880, 0.6, 'sine'],
     };
     const [start, end, duration, type] = sounds[sound];
-    const sfxVolume = state.settings.volume / 100 * state.settings.sfxVolume / 100;
     const sizeScale = Math.min(1.8, Math.max(0.65, size / 48));
-    if (sound === 'explosion') this.tone(88 * sizeScale, 0.32, 0.14 * sfxVolume * sizeScale, 'sine', 28 * sizeScale);
-    else this.tone(start * pitch, duration, 0.09 * sfxVolume, type, end * pitch);
+    if (sound === 'explosion') this.tone(88 * sizeScale, 0.32, 0.14 * sizeScale, 'sine', 28 * sizeScale);
+    else this.tone(start * pitch, duration, 0.09, type, end * pitch);
     if (sound === 'explosion' && this.context) {
       const ctx = this.context; const buffer = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.3), ctx.sampleRate);
       const samples = buffer.getChannelData(0); for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length);
       const source = ctx.createBufferSource(); const gain = ctx.createGain(); source.buffer = buffer;
       source.playbackRate.value = sizeScale;
-      gain.gain.value = 0.12 * sfxVolume * sizeScale;
-      source.connect(gain); gain.connect(ctx.destination); source.start(); source.onended = () => { source.disconnect(); gain.disconnect(); };
+      gain.gain.value = 0.12 * sizeScale;
+      source.connect(gain); gain.connect(this.sfxBus ?? ctx.destination); source.start(); source.onended = () => { source.disconnect(); gain.disconnect(); };
     }
+  }
+
+  playWeapon(id: string, event: WeaponSoundEvent, x: number, y: number, cameraX: number, cameraY: number, viewWidth: number): void {
+    if (this.replayMuted) return;
+    const context = this.context;
+    if (!context || context.state !== 'running' || this.ensureSfxBus(context) <= 0) return;
+    const soundId = (id === 'larva' ? 'egg_sac' : id) as WeaponSoundId;
+    const set = weaponSoundSets[soundId];
+    const recipe = set?.[event];
+    const buffer = this.weaponBuffers.get(`${soundId}:${event}`);
+    if (!recipe && !buffer) return;
+    const { panner, spatialGain, attenuation } = this.createSpatialNodes(context, x, y, cameraX, cameraY, viewWidth);
+    spatialGain.gain.value = attenuation;
+    const pitch = 0.96 + viewRandom() * 0.08;
+    if (buffer) {
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.playbackRate.value = pitch;
+      source.connect(panner);
+      source.onended = () => { source.disconnect(); panner.disconnect(); spatialGain.disconnect(); };
+      source.start();
+      return;
+    }
+    const duration = playWeaponRecipe(context, panner, recipe!, pitch);
+    window.setTimeout(() => { panner.disconnect(); spatialGain.disconnect(); }, duration * 1000 + 100);
+  }
+
+  beginWeaponFlightFrame(): void {
+    this.flightFrame++;
+    if (!this.replayMuted && this.context) this.ensureSfxBus(this.context);
+  }
+
+  updateWeaponFlight(key: number, id: string, x: number, y: number, cameraX: number, cameraY: number, viewWidth: number): void {
+    if (this.replayMuted) return;
+    const context = this.context;
+    if (!context || context.state !== 'running' || this.ensureSfxBus(context) <= 0) return;
+    const soundId = (id === 'larva' ? 'egg_sac' : id) as WeaponSoundId;
+    const recipe = weaponSoundSets[soundId]?.flight;
+    const buffer = this.weaponBuffers.get(FLIGHT_KEYS[soundId]);
+    if (!recipe && !buffer) return;
+    let slot: FlightSlot | null = null;
+    let freeIndex = -1;
+    for (let index = 0; index < this.flightSlots.length; index++) {
+      const candidate = this.flightSlots[index];
+      if (candidate?.key === key) { slot = candidate; break; }
+      if (!candidate && freeIndex < 0) freeIndex = index;
+    }
+    if (!slot) {
+      if (freeIndex < 0) return;
+      const pitch = 0.96 + viewRandom() * 0.08;
+      const loop = buffer
+        ? this.createOverrideFlightLoop(context, buffer, pitch)
+        : createWeaponFlightLoop(context, this.sfxBus ?? context.destination, recipe!, pitch);
+      slot = { key, loop, frame: this.flightFrame };
+      this.flightSlots[freeIndex] = slot;
+    }
+    slot.frame = this.flightFrame;
+    const halfWidth = Math.max(1, viewWidth / 2);
+    const pan = Math.max(-1, Math.min(1, (x - cameraX) / halfWidth));
+    const attenuation = Math.max(0.12, 1 / (1 + Math.hypot(x - cameraX, y - cameraY) / Math.max(viewWidth * 0.75, 1)));
+    slot.loop.setSpatial(pan, attenuation);
+  }
+
+  endWeaponFlightFrame(): void {
+    for (let index = 0; index < this.flightSlots.length; index++) {
+      const slot = this.flightSlots[index];
+      if (slot && slot.frame !== this.flightFrame) {
+        slot.loop.stop();
+        this.flightSlots[index] = null;
+      }
+    }
+  }
+
+  stopWeaponFlight(key: number): void {
+    for (let index = 0; index < this.flightSlots.length; index++) {
+      const slot = this.flightSlots[index];
+      if (slot?.key !== key) continue;
+      slot.loop.stop();
+      this.flightSlots[index] = null;
+    }
+  }
+
+  stopAllWeaponFlights(): void {
+    for (let index = 0; index < this.flightSlots.length; index++) {
+      this.flightSlots[index]?.loop.stop();
+      this.flightSlots[index] = null;
+    }
+  }
+
+  hasActiveVoice(): boolean { return this.voiceSources.length > 0; }
+
+  playBark(species: SpeciesId, voice: VoiceId): void {
+    const context = this.context;
+    if (this.replayMuted || this.hasActiveVoice() || !context || context.state !== 'running' || this.ensureSfxBus(context) <= 0) return;
+    this.playSynthVoice(context, species, 'hit', 0.55, 1, ++this.voiceGeneration, voice);
   }
 
   playVoice(species: SpeciesId, event: VoiceEvent, voice: VoiceId = 'chirp'): void {
     const ctx = this.context;
-    const volume = state.settings.volume / 100 * state.settings.sfxVolume / 100;
-    if (!ctx || ctx.state !== 'running' || volume <= 0) return;
+    const volume = ctx ? this.ensureSfxBus(ctx) : 0;
+    if (this.replayMuted || !ctx || ctx.state !== 'running' || volume <= 0) return;
     const priority = voicePriority[event];
     if (this.voiceSources.length && priority <= this.voicePriority) return;
     if (this.voiceSources.length) {
@@ -107,10 +295,11 @@ class AudioEngine {
     const style = profileVoices[voice];
     const playbackRate = style.pitch * (0.97 + Math.random() * 0.06);
     const clip = playVoiceClip(ctx, species, event, {
-      volume: 0.55 * volume,
+      volume: 0.55,
       playbackRate,
       filterType: style.filter,
       filterFrequency: style.cutoff,
+      destination: this.sfxBus ?? ctx.destination,
       onEnded: () => this.finishVoice(generation),
     });
     if (clip) {
@@ -118,7 +307,40 @@ class AudioEngine {
       this.duckMusic((clip.buffer?.duration ?? 0.4) / playbackRate);
       return;
     }
-    this.playSynthVoice(ctx, species, event, volume, priority, generation, voice);
+    this.playSynthVoice(ctx, species, event, 0.55, priority, generation, voice);
+  }
+
+  private createSpatialNodes(context: AudioContext, x: number, y: number, cameraX: number, cameraY: number, viewWidth: number): { panner: StereoPannerNode; spatialGain: GainNode; attenuation: number } {
+    const panner = context.createStereoPanner();
+    const spatialGain = context.createGain();
+    const pan = Math.max(-1, Math.min(1, (x - cameraX) / Math.max(1, viewWidth / 2)));
+    const attenuation = Math.max(0.12, 1 / (1 + Math.hypot(x - cameraX, y - cameraY) / Math.max(viewWidth * 0.75, 1)));
+    panner.pan.value = pan;
+    panner.connect(spatialGain); spatialGain.connect(this.sfxBus ?? context.destination);
+    return { panner, spatialGain, attenuation };
+  }
+
+  private createOverrideFlightLoop(context: AudioContext, buffer: AudioBuffer, pitch: number): WeaponFlightLoop {
+    const source = context.createBufferSource();
+    const panner = context.createStereoPanner();
+    const spatialGain = context.createGain();
+    source.buffer = buffer; source.loop = true; source.playbackRate.value = pitch;
+    source.connect(panner); panner.connect(spatialGain); spatialGain.connect(this.sfxBus ?? context.destination);
+    source.start();
+    return {
+      setSpatial(pan, attenuation) { panner.pan.value = pan; spatialGain.gain.value = attenuation; },
+      stop() {
+        source.onended = null;
+        try { source.stop(); } catch { /* The loop may already have stopped. */ }
+        source.disconnect(); panner.disconnect(); spatialGain.disconnect();
+      },
+    };
+  }
+
+  private stopVoices(): void {
+    this.voiceGeneration++;
+    for (const source of this.voiceSources) { try { source.stop(); } catch { /* It may already have ended. */ } }
+    this.voiceSources = []; this.voicePriority = 0;
   }
 
   private playSynthVoice(ctx: AudioContext, species: SpeciesId, event: VoiceEvent, volume: number, priority: number, generation: number, voice: VoiceId): void {
@@ -146,7 +368,7 @@ class AudioEngine {
         gain.gain.setValueAtTime(0.0001, noteStart);
         gain.gain.linearRampToValueAtTime(0.1 * volume, noteStart + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + duration);
-        oscillator.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+        oscillator.connect(filter); filter.connect(gain); gain.connect(this.sfxBus ?? ctx.destination);
         oscillator.onended = () => {
           oscillator.disconnect(); filter.disconnect(); gain.disconnect();
           remaining--;

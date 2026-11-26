@@ -160,6 +160,11 @@ export class OnlineLobby extends Phaser.Scene {
   }
 
   private async resumeOrJoinLink(): Promise<void> {
+    if (!navigator.onLine) {
+      this.error = t('offline');
+      this.render();
+      return;
+    }
     const urlCode = new URLSearchParams(window.location.search).get('room');
     const savedCode = sessionStorage.getItem(CODE_KEY);
     const savedToken = sessionStorage.getItem(TOKEN_KEY);
@@ -192,6 +197,7 @@ export class OnlineLobby extends Phaser.Scene {
 
   private async action(name: string): Promise<void> {
     if (name === 'back') { await this.leaveAndReturn(); return; }
+    if (name === 'retry') { await this.retryConnection(); return; }
     if (name === 'create') { await this.createRoom(); return; }
     if (name === 'join') { await this.join(this.joinCode); return; }
     if (name === 'quick') { await this.quickJoin(); return; }
@@ -271,8 +277,8 @@ export class OnlineLobby extends Phaser.Scene {
   }
 
   private message(error: unknown): string {
+    if (!navigator.onLine || error instanceof OnlineApiError && error.status === 0) return t('offline');
     if (!(error instanceof OnlineApiError)) return t('onlineNetworkError');
-    if (error.status === 0) return t('onlineNetworkError');
     if (error.status === 404) return t('roomNotFound');
     if (error.status === 409 && /two players|ready/i.test(error.message)) return t('startRequirements');
     if (error.status === 409) return /full/i.test(error.message) ? t('roomFull') : /started|progress/i.test(error.message) ? t('roomStarted') : t('onlineError');
@@ -282,6 +288,11 @@ export class OnlineLobby extends Phaser.Scene {
   }
 
   private async fetchPublicRooms(): Promise<void> {
+    if (!navigator.onLine) {
+      this.error = t('offline');
+      this.updateMessage();
+      return;
+    }
     try {
       this.publicRooms = await onlineRequest<PublicRoom[]>('/api/rooms?status=open');
       if (this.closed) return;
@@ -290,16 +301,37 @@ export class OnlineLobby extends Phaser.Scene {
       if (this.closed) return;
       this.error = this.message(error);
       this.updateMessage();
+      if (this.error === t('offline')) this.stopRoomListPolling();
     }
   }
 
   private startRoomListPolling(): void {
     this.stopRoomListPolling();
+    if (!navigator.onLine) {
+      this.error = t('offline');
+      this.render();
+      return;
+    }
     void this.fetchPublicRooms();
     this.roomListTimer = window.setInterval(() => { if (!this.room && !this.closed) void this.fetchPublicRooms(); }, 2000);
   }
 
   private stopRoomListPolling(): void { window.clearInterval(this.roomListTimer); this.roomListTimer = 0; }
+
+  private async retryConnection(): Promise<void> {
+    if (!navigator.onLine) {
+      this.error = t('offline');
+      this.render();
+      return;
+    }
+    this.error = '';
+    if (this.room) {
+      this.render();
+      this.startRoomPolling(this.room.code);
+      return;
+    }
+    await this.resumeOrJoinLink();
+  }
 
   private startRoomPolling(code: string): void {
     window.clearInterval(this.roomTimer);
@@ -325,6 +357,7 @@ export class OnlineLobby extends Phaser.Scene {
         if (error instanceof OnlineApiError && error.status === 409) return;
         this.error = this.message(error);
         this.updateMessage();
+        if (this.error === t('offline')) { window.clearInterval(this.roomTimer); this.roomTimer = 0; }
         if (error instanceof OnlineApiError && error.status === 404) {
           sessionStorage.removeItem(CODE_KEY); sessionStorage.removeItem(TOKEN_KEY);
           this.room = null; this.playerId = ''; this.playerToken = '';
@@ -470,7 +503,15 @@ export class OnlineLobby extends Phaser.Scene {
 
   private updateMessage(): void {
     const message = this.root?.querySelector<HTMLElement>('[data-message]');
-    if (message) { message.textContent = this.error || this.notice; message.style.display = this.error || this.notice ? 'block' : 'none'; }
+    const text = this.error || this.notice;
+    if (message) message.textContent = text;
+    const box = this.root?.querySelector<HTMLElement>('[data-error-box]');
+    if (box) {
+      box.style.display = text ? 'block' : 'none';
+      box.className = this.error ? 'online-error' : 'online-notice';
+    }
+    const retry = this.root?.querySelector<HTMLButtonElement>('[data-offline-retry]');
+    if (retry) retry.hidden = this.error !== t('offline');
   }
 
   private updatePublicRooms(): void {
@@ -526,7 +567,8 @@ export class OnlineLobby extends Phaser.Scene {
     else if (this.room) content = this.roomHtml();
     else content = this.browseHtml();
     const enterClass = this.initialRender ? ' online-panel-enter' : '';
-    this.root.innerHTML = `${style}<main class="online-panel${enterClass}"><h1>${escapeHtml(t('onlineTitle'))}</h1><p class="small-note">${escapeHtml(t('onlineKeyboardOnly'))}</p>${message ? `<div class="${this.error ? 'online-error' : 'online-notice'}" data-message>${escapeHtml(message)}</div>` : '<div data-message style="display:none"></div>'}${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    this.root.innerHTML = `${style}<main class="online-panel${enterClass}"><h1>${escapeHtml(t('onlineTitle'))}</h1><p class="small-note">${escapeHtml(t('onlineKeyboardOnly'))}</p><div class="${this.error ? 'online-error' : 'online-notice'}" data-error-box${message ? '' : ' style="display:none"'}><span data-message>${escapeHtml(message)}</span><button class="online-btn" data-action="retry" data-offline-retry hidden>${escapeHtml(t('retry'))}</button></div>${content}<footer><button class="online-btn" data-action="back">${escapeHtml(t('back'))}</button></footer></main>`;
+    this.updateMessage();
     this.initialRender = false;
     this.root.scrollTop = rootScroll;
     const nextPanel = this.root.querySelector<HTMLElement>('.online-panel');

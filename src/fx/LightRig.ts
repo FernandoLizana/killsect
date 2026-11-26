@@ -6,7 +6,7 @@ import type { ProjectileBody, Vec2 } from '../weapons/types';
 
 type LightKind = 'explosion' | 'muzzle' | 'projectile' | 'flame' | 'glow';
 type LightCandidate = { x: number; y: number; radius: number; intensity: number; color: number; priority: number };
-type FlashEvent = { kind: 'explosion' | 'muzzle'; x: number; y: number; radius: number; remaining: number };
+type FlashEvent = { kind: 'explosion' | 'muzzle'; x: number; y: number; radius: number; remaining: number; color: number };
 
 const priority: Record<LightKind, number> = { explosion: 4, muzzle: 3, projectile: 2, flame: 2, glow: 1 };
 
@@ -83,9 +83,9 @@ export class LightRig {
     }
   }
 
-  flash(kind: 'explosion' | 'muzzle', pos: Vec2, radius = 0): void {
+  flash(kind: 'explosion' | 'muzzle', pos: Vec2, radius = 0, color = kind === 'explosion' ? 0xffa24a : 0xffd27a): void {
     const duration = kind === 'explosion' ? 600 : 120;
-    this.events.push({ kind, x: pos.x, y: pos.y, radius, remaining: duration });
+    this.events.push({ kind, x: pos.x, y: pos.y, radius, remaining: duration, color });
     if (this.events.length > 24) this.events.splice(0, this.events.length - 24);
   }
 
@@ -110,7 +110,7 @@ export class LightRig {
         event.x, event.y,
         event.kind === 'explosion' ? Math.max(1, event.radius * 3) : 140,
         startIntensity * remaining * remaining,
-        event.kind === 'explosion' ? 0xffa24a : 0xffd27a,
+        event.color,
         priority[event.kind],
       );
     }

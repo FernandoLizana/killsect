@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { effectiveQuality, saveSettings, state, teamDefaults, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
 import { applySchemeToMatch, sanitizeScheme } from '../config/scheme';
 import { artKey, type ArtKey } from '../assets/art';
-import { t } from '../i18n';
+import { t, type TextKey } from '../i18n';
 import { baseRadius, surfaceRadius } from '../planet';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { TerrainWorld, type FlatWorldState, type TerrainCarve } from '../terrain/TerrainWorld';
@@ -16,6 +16,7 @@ import { TurnManager, type TurnManagerSnapshot } from '../game/TurnManager';
 import { stateHash, type InputState, type TurnAction } from '../game/TurnAction';
 import { presets } from '../terrain/presets';
 import { sfx } from '../audio/Sfx';
+import type { WeaponSoundEvent } from '../audio/weaponSounds';
 import { createInsect, createTombstone, drawInsectView, updateHeldWeaponView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
@@ -29,6 +30,8 @@ import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
 import { createControlsHelp, deviceActionGlyph } from '../ui/ControlsHelp';
 import { Particles } from '../fx/Particles';
+import { WeaponFx } from '../fx/weaponFx';
+import { viewRandom } from '../fx/viewRandom';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
 import { Backdrop } from '../fx/Backdrop';
@@ -55,6 +58,11 @@ const WORLD_HALF = 1600;
 const WALK_SPEED = 220;
 const JUMP_SPEED = 420;
 const STEP = 1 / 120;
+const barkKeys: Record<string, TextKey> = {
+  bazooka: 'barkBazooka', gall_grenade: 'barkGall', egg_sac: 'barkEgg', skip: 'barkSkip', formic_spit: 'barkSpit',
+  hopper_kick: 'barkKick', blast_cocoon: 'barkCocoon', antlion_pit: 'barkPit', insecticide: 'barkInsecticide',
+  flamethrower: 'barkFlamethrower', wings: 'barkWings',
+};
 
 type Actor = InsectActor;
 type Star = { x: number; y: number; radius: number; alpha: number; twinkle: boolean; phase: number };
@@ -150,6 +158,8 @@ export class Game extends Phaser.Scene {
   private emitted = 0;
   private sprayHits: Record<string, Record<string, number>> = {};
   private fireCooldown: Record<string, number> = {};
+  private readonly sprayWeaponByTurn = new Map<number, 'insecticide' | 'flamethrower'>();
+  private sprayImpactAt = Number.NEGATIVE_INFINITY;
   private wingEnergy = 0;
   private wingActive = false;
   private touchFly = false;
@@ -182,6 +192,12 @@ export class Game extends Phaser.Scene {
   private voiceShotActorId: string | null = null;
   private voiceShotHit = false;
   private voiceActionTurn = -1;
+  private barkAction: TurnAction | null = null;
+  private barkSelectCount = 0;
+  private barkFireSeen = false;
+  private barkTurn = -1;
+  private barkUntil = 0;
+  private barkBubble!: Phaser.GameObjects.Text;
   private gangObservedAction: TurnAction | null = null;
   private gangObservedShotCount = 0;
   private gangVictoryTeam = -1;
@@ -191,6 +207,7 @@ export class Game extends Phaser.Scene {
   private cameraRig!: CameraRig;
   private backgroundCamera!: Phaser.Cameras.Scene2D.Camera;
   private particles!: Particles;
+  private weaponFx!: WeaponFx;
   private scores: number[] = [0, 0];
   private matchStats: TeamMatchStats[] = [];
   private damageSources: Record<string, number> = {};
@@ -332,9 +349,11 @@ export class Game extends Phaser.Scene {
     this.objects = new WorldObjects();
     this.clearObjectViews();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
+    this.sprayWeaponByTurn.clear(); this.sprayImpactAt = Number.NEGATIVE_INFINITY;
     this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0; this.touchFire = false;
     this.touchUi = false; this.touchUiCreated = false; this.autoTouchActivated = false; this.touchUiLayer = null;
     this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
+    this.barkAction = null; this.barkSelectCount = 0; this.barkFireSeen = false; this.barkTurn = -1; this.barkUntil = 0;
     this.gangObservedAction = null; this.gangObservedShotCount = 0; this.gangVictoryTeam = -1;
     this.scorches = [];
     this.pendingWeapon = null; this.uiPointer = false; this.fuseMs = 3000; this.bounceMode = 'low'; this.pendingSkip = false;
@@ -342,9 +361,12 @@ export class Game extends Phaser.Scene {
   }
 
   create(): void {
-    sfx.setMusic('game'); this.footstepAt = 0;
+    sfx.setMusic('game'); sfx.stopAllWeaponFlights(); sfx.setReplayMuted(this.replay !== null); this.footstepAt = 0;
+    this.events.once('shutdown', () => { sfx.stopAllWeaponFlights(); sfx.setReplayMuted(false); });
     this.legacyBackdropObjects.length = 0;
     this.worldLayer = this.add.layer();
+    this.barkBubble = this.add.text(0, 0, '', { ...textStyle(18, { color: '#172132' }), backgroundColor: '#fff2d6', padding: { x: 8, y: 5 }, align: 'center' }).setOrigin(0.5, 1).setDepth(10000).setVisible(false);
+    this.worldLayer.add(this.barkBubble);
     this.uiLayer = this.add.layer();
     const nebula = this.add.graphics();
     const nebulaColor = this.level.id === 'hollow-world' || this.level.id === 'asteroid-belt' || this.level.id === 'archipelago' ? 0x182c48 :
@@ -588,7 +610,9 @@ export class Game extends Phaser.Scene {
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
     this.particles = new Particles();
+    this.particles.setReplaySuppressed(this.replay !== null);
     this.cameraRig = new CameraRig(this.cameras.main, cameraFrame);
+    this.weaponFx = new WeaponFx(this.particles, this.lightRig, this.cameraRig);
     this.projectiles = new ProjectileSystem({
       gravityAt: this.gravityAt,
       solids: { isSolid: (pos) => this.terrain.isSolid(pos), normalAt: (pos) => this.terrain.normalAt(pos) },
@@ -599,13 +623,17 @@ export class Game extends Phaser.Scene {
         pos.y <= this.terrain.flatWorld.waterLevel
       : Math.abs(pos.x - CENTER.x) <= this.worldHalf && Math.abs(pos.y - CENTER.y) <= this.worldHalf,
     (pos, radius) => {
+      if (this.replay || this.lightRig.high && !this.autoQualityDowngraded) return;
       this.cameraRig.impact(pos, radius, this.time.now, this.actors[this.turns.active]?.position ?? pos);
       this.particles.impact(pos, radius);
       this.particles.emit(pos, 36, 260, 'explosion', presets[this.match.planetPreset].palette);
       this.lightRig.flash('explosion', pos, radius);
-      sfx.play('explosion', radius);
     }, { carve: (pos, radius) => this.carveTerrain(pos, radius) },
-    { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom());
+    { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom(), {
+      onBounce: (body) => this.playWeaponSound(body.weaponId, 'bounce', body.pos),
+      onImpact: (body, position) => { this.playWeaponSound(body.weaponId, 'impact', position); this.weaponImpactFx(body.weaponId, position); },
+      onEnd: (body) => sfx.stopWeaponFlight(Number(body.id)),
+    });
     this.hint = this.add.text(35, 35, this.gameHintText(), textStyle(28));
     this.hint.setWordWrapWidth(WIDTH - 70);
     this.uiLayer.add(this.hint);
@@ -1000,7 +1028,10 @@ export class Game extends Phaser.Scene {
     this.updatePad(delta);
     if (this.weaponMenu?.isOpen && !this.canOpenWeaponMenu()) this.weaponMenu.close();
     this.updatePerfOverlay(delta);
-    if (this.replay && !this.ending) {
+    const fastForwardReplay = Boolean(this.replay && !this.ending);
+    sfx.setReplayMuted(fastForwardReplay);
+    this.particles.setReplaySuppressed(fastForwardReplay);
+    if (fastForwardReplay) {
       for (let i = 0; i < 2000 && this.replay && !this.ending; i++) {
         if (++this.replay.ticks > 1000000) {
           console.error(`replay mismatch turn ${this.actions.length}: simulation did not finish`);
@@ -1022,6 +1053,70 @@ export class Game extends Phaser.Scene {
     }
     this.updatePerformanceGuardian(delta);
     this.renderFrame(_time, delta);
+  }
+
+  private playWeaponSound(id: string, event: WeaponSoundEvent, position: Vec2): void {
+    if (this.replay) return;
+    const view = this.cameras.main.worldView;
+    sfx.playWeapon(id, event, position.x, position.y, view.centerX, view.centerY, view.width);
+  }
+
+  private playSprayImpact(id: 'insecticide' | 'flamethrower', position: Vec2): void {
+    if (this.replay || this.time.now - this.sprayImpactAt < 140) return;
+    this.sprayImpactAt = this.time.now;
+    this.playWeaponSound(id, 'impact', position);
+    this.weaponImpactFx(id, position);
+  }
+
+  private weaponImpactFx(id: string, position: Vec2): void {
+    if (this.replay || !this.lightRig.high || this.autoQualityDowngraded) return;
+    this.weaponFx.impact(id, position, this.time.now, this.actors[this.turns.active]?.position ?? position);
+  }
+
+  private updateWeaponTrails(now: number): void {
+    if (this.replay || !this.lightRig.high || this.autoQualityDowngraded || !this.weaponFx.beginTrails(now)) return;
+    for (let index = 0; index < this.projectiles.bodyCount; index++) {
+      const body = this.projectiles.bodyAt(index);
+      if (body) this.weaponFx.trail(body.weaponId, body.pos, body.vel.x, body.vel.y);
+    }
+    for (let index = 0; index < this.objects.bodies.length; index++) {
+      const body = this.objects.bodies[index]!;
+      if (body.kind === 'blast_cocoon' || body.kind === 'antlion_pit' && body.data.triggered) this.weaponFx.trail(body.kind, body.pos);
+    }
+    for (let index = 0; index < this.simParticles.pool.length; index++) {
+      const particle = this.simParticles.pool[index];
+      if (particle && index % 8 === 0) {
+        const id = this.sprayWeaponByTurn.get(particle.data.spray);
+        if (id) this.weaponFx.trail(id, particle);
+      }
+    }
+    const active = this.actors[this.turns.active];
+    if (this.wingActive && active) this.weaponFx.trail('wings', active.position, active.velocity.x, active.velocity.y);
+  }
+
+  private syncWeaponFlightSounds(): void {
+    if (this.replay) { sfx.stopAllWeaponFlights(); return; }
+    const view = this.cameras.main.worldView;
+    sfx.beginWeaponFlightFrame();
+    for (let index = 0; index < this.projectiles.bodyCount; index++) {
+      const body = this.projectiles.bodyAt(index);
+      if (body) sfx.updateWeaponFlight(Number(body.id), body.weaponId, body.pos.x, body.pos.y, view.centerX, view.centerY, view.width);
+    }
+    for (let index = 0; index < this.objects.bodies.length; index++) {
+      const body = this.objects.bodies[index]!;
+      if (body.kind === 'blast_cocoon' || body.kind === 'antlion_pit' && body.data.triggered) {
+        sfx.updateWeaponFlight(-1000000 - body.id, body.kind, body.pos.x, body.pos.y, view.centerX, view.centerY, view.width);
+      }
+    }
+    const active = this.actors[this.turns.active];
+    if (this.sprayMs >= 0 && active && (this.weapon.id === 'insecticide' || this.weapon.id === 'flamethrower')) {
+      const upX = active.localUp.x; const upY = active.localUp.y;
+      const cosine = Math.cos(active.aimAngle); const sine = Math.sin(active.aimAngle);
+      const directionX = upX * cosine - upY * sine; const directionY = upX * sine + upY * cosine;
+      sfx.updateWeaponFlight(-2000000000, this.weapon.id, active.position.x + (upX + directionX) * 20, active.position.y + (upY + directionY) * 20, view.centerX, view.centerY, view.width);
+    }
+    if (this.wingActive && active) sfx.updateWeaponFlight(-2000000001, 'wings', active.position.x, active.position.y, view.centerX, view.centerY, view.width);
+    sfx.endWeaponFlightFrame();
   }
 
   private updatePad(delta: number): void {
@@ -1547,6 +1642,7 @@ export class Game extends Phaser.Scene {
 
   private applyOnlineSnapshot(snapshot: OnlineSnapshot): void {
     if (snapshot.seq !== this.onlineRecoverySeq || (snapshot.currentAction.seq !== snapshot.seq + 1 && !this.pendingOnlineTerminal)) return;
+    sfx.stopAllWeaponFlights();
     if (snapshot.levelMotion && this.level.motion?.length) {
       snapshot.levelMotion.offsets.forEach((offset, index) => {
         const previous = this.levelMotion.offsets[index] ?? { x: 0, y: 0 };
@@ -1723,7 +1819,7 @@ export class Game extends Phaser.Scene {
       this.lightRig.flash('muzzle', muzzle);
       const stock = this.inventory[active.team][this.weapon.id];
       if (stock.ammo !== 'infinite') stock.ammo--;
-      sfx.play('fire');
+      this.playWeaponSound(this.weapon.id, 'fire', muzzle);
       this.particles.emit(muzzle, 8, 100, 'muzzle', presets[this.match.planetPreset].palette);
       this.charging = false; this.flow.recordShot();
     }
@@ -1735,20 +1831,27 @@ export class Game extends Phaser.Scene {
       const shot = recordedShot ? structuredClone(recordedShot) : { tick: this.tick, angle: active.aimAngle, power: 0, params: { shotIndex: this.shotCount } };
       active.aimAngle = shot.angle;
       this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
+      this.playWeaponSound(this.weapon.id, 'fire', { x: center.x + direction.x * 24, y: center.y + direction.y * 24 });
+      if (!this.replay && this.lightRig.high && !this.autoQualityDowngraded) this.weaponFx.trail(this.weapon.id, center, -direction.x * 500, -direction.y * 500);
       if (this.weapon.id === 'formic_spit') {
         const hit = hitscan(center, direction, 900, (pos) => this.terrain.isSolid(pos), (pos) => this.terrain.normalAt(pos), this.actors.filter((actor) => actor !== active).map((actor) => ({ id: actor.id, alive: actor.hp > 0, pos: actor.position.clone().add(actor.localUp.clone().scale(20)) })));
         if (hit) {
+          this.playWeaponSound(this.weapon.id, 'impact', hit.pos);
+          this.weaponImpactFx(this.weapon.id, hit.pos);
           this.scorches.push({ pos: hit.pos, team: active.team });
           this.carveTerrain(hit.pos, 12);
           const target = this.actors.find((actor) => actor.id === hit.targetId);
           if (target) this.directHit(target, 25, direction, 220);
         }
       } else {
-        for (const actor of this.actors) if (actor !== active && actor.hp > 0 && meleeContains(center, direction, actor.position.clone().add(actor.localUp.clone().scale(20)), 26, 14)) this.directHit(actor, 30, direction, 920);
+        let meleeHit = false;
+        for (const actor of this.actors) if (actor !== active && actor.hp > 0 && meleeContains(center, direction, actor.position.clone().add(actor.localUp.clone().scale(20)), 26, 14)) { this.directHit(actor, 30, direction, 920); meleeHit = true; }
         for (const body of this.objects.bodies) if (meleeContains(center, direction, body.pos, 26, 8)) {
           body.vel.x = direction.x * 920; body.vel.y = direction.y * 920;
           if (body.kind === 'mushroom') this.triggerMushrooms(body.pos, 14);
+          meleeHit = true;
         }
+        if (meleeHit) { this.playWeaponSound(this.weapon.id, 'impact', center); this.weaponImpactFx(this.weapon.id, center); }
       }
       this.shotCount++;
       const stock = this.inventory[active.team][this.weapon.id];
@@ -1757,6 +1860,9 @@ export class Game extends Phaser.Scene {
     }
     if (canFireWeapon && this.weapon.kind === 'spray' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       this.sprayMs = 0; this.emitted = 0;
+      this.playWeaponSound(this.weapon.id, 'fire', active.position);
+      this.sprayWeaponByTurn.set(this.action.turn, this.weapon.id as 'insecticide' | 'flamethrower');
+      if (this.sprayWeaponByTurn.size > 8) this.sprayWeaponByTurn.delete(this.sprayWeaponByTurn.keys().next().value!);
       const direction = active.localUp.clone().rotate(active.aimAngle);
       this.lightRig.flash('muzzle', active.position.clone().add(active.localUp.clone().scale(20)).add(direction.scale(20)));
       const shot = { tick: this.tick, angle: active.aimAngle, power: 0 };
@@ -1788,6 +1894,7 @@ export class Game extends Phaser.Scene {
       const pos = valid && point ? (this.weapon.id === 'antlion_pit' ? { x: point.x + active.localUp.x * 2, y: point.y + active.localUp.y * 2 } : point) : null;
       const pitDelayMs = this.weapon.id !== 'antlion_pit' ? 1000 : this.match.scheme.pitDelay === 'random' ? Math.floor(this.turnRandom() * 3) * 1000 : this.match.scheme.pitDelay * 1000;
       if (pos && this.objects.spawn(this.weapon.id as 'blast_cocoon' | 'antlion_pit', pos, active.id, this.actions.length, this.weapon.id === 'antlion_pit' ? { delayMs: pitDelayMs } : {})) {
+        this.playWeaponSound(this.weapon.id, 'fire', pos);
         const shot = { tick: this.tick, angle: active.aimAngle, power: 0, params: { x: pos.x, y: pos.y } };
         this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
         const stock = this.inventory[active.team][this.weapon.id];
@@ -1812,10 +1919,14 @@ export class Game extends Phaser.Scene {
       if (stock.ammo !== 0 && stock.delay === 0) {
         if (stock.ammo !== 'infinite') stock.ammo--;
         this.wingActive = true; this.wingEnergy = 3000;
+        this.playWeaponSound('wings', 'fire', active.position);
         this.action.fire = { tick: this.tick - 1, angle: 0, power: 0 };
       }
     }
     if (sampled.confirmSkip && this.weapon.id === 'skip' && active.hp > 0 && this.flow.shotMs < 0) {
+      this.playWeaponSound('skip', 'fire', active.position);
+      this.playWeaponSound('skip', 'impact', active.position);
+      this.weaponImpactFx('skip', active.position);
       let event = this.flow.skip();
       if (this.match.mode === 'deathmatch') event = this.flow.evaluate(active, this.projectiles.bodies.length, elapsed) ?? event;
       this.finishAction();
@@ -1876,6 +1987,7 @@ export class Game extends Phaser.Scene {
           actor.landedAt = this.time.now;
           actor.backflipStartedAt = null;
           this.particles.emit(actor.position, 6, 70, 'dust', presets[this.match.planetPreset].palette);
+          if (actor === active && this.weapon.id === 'wings') { this.playWeaponSound('wings', 'impact', actor.position); this.weaponImpactFx('wings', actor.position); }
           this.applyFallDamage(actor, landingSpeed);
         }
         const flatAcid = this.level.motion?.some((motion) => motion.kind === 'rising-liquid' && motion.liquid === 'acid') ?? false;
@@ -1889,6 +2001,8 @@ export class Game extends Phaser.Scene {
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
       this.objects.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.gravityAt, (pos) => this.terrain.isSolid(pos), (pos) => this.terrain.normalAt(pos), this.actors.filter((actor) => actor.hp > 0).map((actor) => actor.position), (body) => {
         if (body.kind === 'mushroom') { this.explodeMushroom(body); return; }
+        this.playWeaponSound(body.kind, 'impact', body.pos);
+        this.weaponImpactFx(body.kind, body.pos);
         const cocoon = body.kind === 'blast_cocoon';
         this.carveTerrain(body.pos, cocoon ? 60 : 40);
         this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500);
@@ -2505,12 +2619,15 @@ export class Game extends Phaser.Scene {
   }
 
   private particleContact(particle: SimParticle, solid: boolean): void {
+    const sprayWeapon = this.sprayWeaponByTurn.get(particle.data.spray);
+    if (solid && sprayWeapon) this.playSprayImpact(sprayWeapon, particle);
     if (particle.kind === 'fire') {
       if (solid) this.carveTerrain(particle, 2);
       this.triggerMushrooms(particle, 14);
     }
     for (const actor of this.actors) {
       if (actor.hp <= 0 || actor.spawnShield || Math.hypot(actor.position.x + actor.localUp.x * 20 - particle.x, actor.position.y + actor.localUp.y * 20 - particle.y) > 14) continue;
+      if (sprayWeapon) this.playSprayImpact(sprayWeapon, particle);
       const owner = this.actors.find((item) => item.id === particle.data.owner);
       const attackerTeam = this.match.mode === 'deathmatch' ? owner?.team ?? -1 : this.action?.team ?? -1;
       if (particle.kind === 'gas') {
@@ -2670,6 +2787,8 @@ export class Game extends Phaser.Scene {
     const canBreathe = this.projectiles.bodies.length === 0 && !this.charging && this.walkDirection === 0 && this.touchWalk === 0
       && liveInput.walk === 0 && liveInput.aim === 0 && !liveInput.charge;
     const breathingOffset = this.cameraRig.update(active.position, this.projectiles.bodies[0]?.pos, this.time.now, delta, canBreathe);
+    this.syncWeaponFlightSounds();
+    this.updateWeaponTrails(time);
     if (this.terrain.isFlat && (this.waterCameraX !== this.cameras.main.scrollX || this.waterCameraY !== this.cameras.main.scrollY || this.waterCameraZoom !== this.cameras.main.zoom)) {
       this.waterCameraX = this.cameras.main.scrollX; this.waterCameraY = this.cameras.main.scrollY; this.waterCameraZoom = this.cameras.main.zoom;
       this.drawFlatWater(time);
@@ -2696,6 +2815,17 @@ export class Game extends Phaser.Scene {
   }
 
   private observeVoiceEvents(active: Actor): void {
+    if (this.barkAction !== this.action) { this.barkAction = this.action; this.barkSelectCount = 0; this.barkFireSeen = false; }
+    const selectionCount = this.action.selects?.length ?? 0;
+    const selected = selectionCount > this.barkSelectCount;
+    const fired = Boolean(this.action.fire) && !this.barkFireSeen;
+    this.barkSelectCount = selectionCount;
+    if (fired) this.barkFireSeen = true;
+    if (selected || fired) this.tryWeaponBark(active);
+    if (this.barkBubble.visible) {
+      if (this.time.now >= this.barkUntil || this.isReplayInput()) this.barkBubble.setVisible(false);
+      else this.barkBubble.setPosition(active.position.x, active.position.y - 65);
+    }
     const turnChanged = this.voiceTurnId !== active.id;
     const previousShotActorId = turnChanged ? this.voiceShotActorId : null;
     let previousShotHit = turnChanged && this.voiceShotHit;
@@ -2742,6 +2872,17 @@ export class Game extends Phaser.Scene {
       }
       sfx.playVoice(this.match.teams[active.team].species, 'turn_start', this.profileForTeam(active.team).voice);
     }
+  }
+
+  private tryWeaponBark(active: Actor): void {
+    const key = barkKeys[this.weapon.id];
+    if (!key || !state.settings.insectBarks || this.isReplayInput() || this.barkTurn === this.action.turn || sfx.hasActiveVoice() || viewRandom() >= 0.4) return;
+    this.barkTurn = this.action.turn;
+    sfx.playBark(this.match.teams[active.team].species, this.profileForTeam(active.team).voice);
+    if (!this.lightRig.high || this.autoQualityDowngraded) return;
+    const lines = t(key).split('|');
+    this.barkBubble.setText(lines[Math.floor(viewRandom() * lines.length)] ?? '').setPosition(active.position.x, active.position.y - 65).setVisible(true);
+    this.barkUntil = this.time.now + 1800;
   }
 
   private flushViewEvents(): void {

@@ -13,7 +13,10 @@ import { Leaderboard } from './scenes/Leaderboard';
 import { Controls } from './scenes/Controls';
 import { JoystickSetup } from './scenes/JoystickSetup';
 import { installDeviceShell } from './ui/deviceShell';
+import { registerPwa } from './pwa/register';
+import { initializeInstallPrompt } from './pwa/install';
 
+initializeInstallPrompt();
 const game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'app',
@@ -27,3 +30,4 @@ const game = new Phaser.Game({
   scene: [Boot, Title, MainMenu, MatchSetup, OnlineLobby, Leaderboard, Game, Pause, Options, Controls, JoystickSetup, HowToPlay, Score],
 });
 installDeviceShell(game);
+registerPwa(game);

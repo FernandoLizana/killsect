@@ -6,6 +6,11 @@ import { larva } from './arsenal';
 import type { ImpactContext, ProjectileBody, StepContext, Vec2, WeaponDef } from './types';
 
 export interface ProjectileSnapshot { nextId: number; bodies: ProjectileBody[] }
+export interface ProjectileViewEvents {
+  onBounce?: (body: ProjectileBody) => void;
+  onImpact?: (body: ProjectileBody, position: Vec2) => void;
+  onEnd?: (body: ProjectileBody) => void;
+}
 
 export class ProjectileSystem {
   private projectiles: { body: ProjectileBody; weapon: WeaponDef }[] = [];
@@ -18,9 +23,12 @@ export class ProjectileSystem {
     private terrain: ImpactContext['terrain'],
     private actors: ImpactContext['actors'],
     private random: () => number,
+    private readonly viewEvents: ProjectileViewEvents = {},
   ) {}
 
   get bodies(): ProjectileBody[] { return this.projectiles.map(({ body }) => body); }
+  get bodyCount(): number { return this.projectiles.length; }
+  bodyAt(index: number): ProjectileBody | undefined { return this.projectiles[index]?.body; }
 
   snapshot(): ProjectileSnapshot { return { nextId: this.nextId, bodies: structuredClone(this.bodies) }; }
 
@@ -75,12 +83,14 @@ export class ProjectileSystem {
         };
         if (hazardNormal) {
           this.showBlast(body.pos, Math.max(28, body.radius * 2));
+          this.viewEvents.onImpact?.(body, body.pos);
           def.onImpact.apply(ctx);
           body.alive = false;
         } else if (!expired && collision && weapon.kind === 'thrown') {
           const normal = ctx.normal;
           bounce(body.vel, normal, body.data.bounce === 'high' ? 0.65 : weapon.restitution ?? 0.35, weapon.friction ?? 0.8);
           body.pos = { x: previous.x + normal.x, y: previous.y + normal.y };
+          this.viewEvents.onBounce?.(body);
         } else if (expired || def.behaviour.onCollide?.(body, ctx) !== true) {
           if (expired && weapon.id === 'egg_sac') {
             const gravity = this.context.gravityAt(body.pos);
@@ -88,12 +98,14 @@ export class ProjectileSystem {
             const up = { x: -gravity.x / length, y: -gravity.y / length };
             for (const vel of splitDirections(up, 5, this.random)) children.push({ owner: body.ownerId, pos: { x: body.pos.x + up.x * 5, y: body.pos.y + up.y * 5 }, vel });
           }
+          this.viewEvents.onImpact?.(body, body.pos);
           def.onImpact.apply(ctx);
           body.alive = false;
         }
       }
       if (body.ageMs > def.maxLifetimeMs || !this.inWorld(body.pos)) body.alive = false;
     }
+    for (const { body } of this.projectiles) if (!body.alive) this.viewEvents.onEnd?.(body);
     this.projectiles = this.projectiles.filter(({ body }) => body.alive);
     children.forEach(({ owner, pos, vel }) => this.spawn(larva, owner, pos, vel));
   }

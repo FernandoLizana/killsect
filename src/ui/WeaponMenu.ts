@@ -17,9 +17,9 @@ type Card = {
 type ControlValue = number | 'low' | 'high';
 
 const descriptions: Record<WeaponIconId, Parameters<typeof t>[0]> = {
-  bazooka: 'weaponDescBazooka', gall_grenade: 'weaponDescGall', egg_sac: 'weaponDescEgg', skip: 'weaponDescSkip',
-  formic_spit: 'weaponDescSpit', hopper_kick: 'weaponDescKick', blast_cocoon: 'weaponDescCocoon',
-  antlion_pit: 'weaponDescPit', insecticide: 'weaponDescInsecticide', flamethrower: 'weaponDescFlamethrower', wings: 'weaponDescWings',
+  bazooka: 'flavourBazooka', gall_grenade: 'flavourGall', egg_sac: 'flavourEgg', skip: 'flavourSkip',
+  formic_spit: 'flavourSpit', hopper_kick: 'flavourKick', blast_cocoon: 'flavourCocoon',
+  antlion_pit: 'flavourPit', insecticide: 'flavourInsecticide', flamethrower: 'flavourFlamethrower', wings: 'flavourWings',
 };
 
 export class WeaponMenu {
@@ -31,6 +31,7 @@ export class WeaponMenu {
   private readonly title: Phaser.GameObjects.Text;
   private readonly keyHint: Phaser.GameObjects.Text;
   private readonly description: Phaser.GameObjects.Text;
+  private readonly info: Phaser.GameObjects.Text;
   private readonly cards: Card[] = [];
   private opened = false;
   private readonly controls: { text: Phaser.GameObjects.Text; color: string; visible: boolean; label: string; locked: boolean }[] = [];
@@ -42,6 +43,11 @@ export class WeaponMenu {
   private focusIndex = 0;
   private touchMode = false;
   private inventory: Record<string, Stock> = {};
+  private infoState = '';
+  private longPress: Phaser.Time.TimerEvent | null = null;
+  private heldCard = -1;
+  private holdTriggered = false;
+  private fuseLocked = false;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -67,11 +73,14 @@ export class WeaponMenu {
     const background = scene.add.graphics();
     background.fillStyle(0x111c2c, 0.97).fillRoundedRect(-380, -325, 760, 650, 18);
     background.lineStyle(2, 0x52667c).strokeRoundedRect(-380, -325, 760, 650, 18);
+    background.fillStyle(0x111c2c, 0.97).fillRoundedRect(380, -325, 360, 650, 18);
+    background.lineStyle(2, 0x52667c).strokeRoundedRect(380, -325, 360, 650, 18);
     this.panel.add(background);
     this.title = scene.add.text(-330, -310, t('weapons'), { ...textStyle(34, { color: '#72e0cb' }) }).setOrigin(0, 0.5);
     this.keyHint = scene.add.text(330, -310, t('weaponPanelHint'), { ...textStyle(20, { color: '#aab6c8' }) }).setOrigin(1, 0.5);
     this.description = scene.add.text(0, 158, '', { ...textStyle(20, { color: '#d8e4ed' }), align: 'center', fixedWidth: 700 }).setOrigin(0.5);
-    this.panel.add([this.title, this.keyHint, this.description]);
+    this.info = scene.add.text(405, -270, '', { ...textStyle(18, { color: '#d8e4ed' }), lineSpacing: 12, wordWrap: { width: 310 } });
+    this.panel.add([this.title, this.keyHint, this.description, this.info]);
 
     const bindings = bindingsFor(state.settings.controls);
     weaponCategories.forEach((category, column) => {
@@ -125,6 +134,7 @@ export class WeaponMenu {
     const wasOpen = this.opened;
     if (!wasOpen) return false;
     this.opened = false;
+    this.longPress?.remove(); this.longPress = null; this.heldCard = -1;
     this.scene.tweens.killTweensOf(this.panel);
     this.panel.setVisible(false).setAlpha(0).setScale(1);
     this.onOpenChange(false);
@@ -140,6 +150,7 @@ export class WeaponMenu {
 
   update(weapons: WeaponDef[], inventory: Record<string, { ammo: number | 'infinite'; delay: number }>, selected: WeaponDef, fuseMs: number, bounce: string, fuseLocked = false): void {
     this.inventory = inventory;
+    this.fuseLocked = fuseLocked;
     if (this.selectedId !== selected.id) {
       this.selectedId = selected.id;
       this.selectedName = t(selected.nameKey);
@@ -179,6 +190,7 @@ export class WeaponMenu {
       card.lock.setText((stock?.delay ?? 0) > 0 ? `🔒 ${stock!.delay}` : '').setVisible((stock?.delay ?? 0) > 0);
     }
     if (weapons.length && !this.cards.some((card) => card.weapon.id === this.selectedId)) this.setFocus(0);
+    if (this.opened) this.updateInfo();
   }
 
   handleKey(event: KeyboardEvent, nextWeapon = event.code === 'Tab'): boolean {
@@ -216,7 +228,18 @@ export class WeaponMenu {
     this.cards.push(card);
     this.panel.add([background, icon, name, ammo, lockOverlay, lock, zone]);
     zone.on('pointerover', () => this.setFocus(index));
-    zone.on('pointerdown', () => this.pick(index));
+    zone.on('pointerdown', () => {
+      if (!this.touchMode) { this.pick(index); return; }
+      this.heldCard = index; this.holdTriggered = false;
+      this.longPress?.remove();
+      this.longPress = this.scene.time.delayedCall(500, () => { this.holdTriggered = true; this.setFocus(index); this.updateInfo(); });
+    });
+    zone.on('pointerup', () => {
+      if (!this.touchMode || this.heldCard !== index) return;
+      this.longPress?.remove(); this.longPress = null; this.heldCard = -1;
+      if (!this.holdTriggered) this.pick(index);
+    });
+    zone.on('pointerout', () => { if (this.heldCard === index) { this.longPress?.remove(); this.longPress = null; this.heldCard = -1; } });
   }
 
   private open(): void {
@@ -271,10 +294,32 @@ export class WeaponMenu {
     this.focusIndex = index;
     const next = this.cards[index]!;
     next.focused = true; next.state = '';
-    const description = t(descriptions[next.weapon.id as WeaponIconId] ?? 'weaponDescBazooka');
+    const description = t(descriptions[next.weapon.id as WeaponIconId] ?? 'flavourBazooka');
     if (this.descriptionText !== description) { this.descriptionText = description; this.description.setText(description); }
+    this.infoState = '';
+    this.updateInfo();
     this.drawCard(next, this.inventory[next.weapon.id]);
     if (previous && previous !== next) this.drawCard(previous, this.inventory[previous.weapon.id]);
+  }
+
+  private updateInfo(): void {
+    const weapon = this.cards[this.focusIndex]?.weapon;
+    if (!weapon) return;
+    const stock = this.inventory[weapon.id];
+    const key = `${weapon.id}:${stock?.ammo}:${stock?.delay}:${this.fuseLocked}:${state.settings.language}`;
+    if (key === this.infoState) return;
+    this.infoState = key;
+    const projectile = weapon.kind === 'projectile' || weapon.kind === 'thrown';
+    const effect = projectile ? weapon.projectile.onImpact : undefined;
+    const value = (number: number | undefined): string => number === undefined ? t('weaponUnknown') : String(number);
+    const bar = (number: number | undefined): string => number === undefined ? '' : ` ${'▰'.repeat(Math.min(5, Math.ceil(number / 20)))}`;
+    const fuse = projectile ? weapon.fuse : undefined;
+    const fuseText = !fuse ? t('weaponUnknown') : fuse.selectable && !this.fuseLocked
+      ? `${t('weaponVariable')} ${fuse.minMs / 1000}–${fuse.maxMs / 1000}s`
+      : `${t('weaponFixed')} ${Math.max(fuse.minMs, Math.min(fuse.maxMs, 3000)) / 1000}s`;
+    const bounces = weapon.kind === 'thrown';
+    const wind = projectile ? Boolean(weapon.windFactor) : weapon.kind === 'spray';
+    this.info.setText(`${t(weapon.nameKey)}\n\n✦ ${t('damage')}: ${value(effect?.maxDamage)}${bar(effect?.maxDamage)}\n◉ ${t('weaponRadius')}: ${value(effect?.damageRadius)}${bar(effect?.damageRadius)}\n⌛ ${t('weaponFuse')}: ${fuseText}\n↗ ${t('weaponBounce')}: ${t(bounces ? 'on' : 'off')}\n≈ ${t('weaponWind')}: ${t(wind ? 'on' : 'off')}\n▣ ${t('ammo')}: ${stock?.ammo === 'infinite' ? '∞' : stock?.ammo ?? 0}\n◷ ${t('delay')}: ${stock?.delay ?? 0}`);
   }
 
   private drawCard(card: Card, stock?: Stock): void {

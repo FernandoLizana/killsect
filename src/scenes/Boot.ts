@@ -13,6 +13,7 @@ import { t } from '../i18n';
 import { createHeldWeaponTextures, createWeaponIconTextures, heldWeaponIds, weaponIconIds, type HeldWeaponId, type WeaponIconId } from '../ui/weaponIcons';
 import { createSchemeIconTextures } from '../ui/schemeIcons';
 import { textStyle } from '../ui/theme';
+import { sfx } from '../audio/Sfx';
 
 const hd2d2Scenes = ['moss', 'creek', 'dust', 'frost'] as const;
 const backdropLayers = ['sky', 'far', 'mid1', 'mid2', 'near', 'front'] as const;
@@ -251,6 +252,7 @@ export class Boot extends Phaser.Scene {
   preload(): void { queueGangAssets(this); }
   create(): void {
     prepareGangAssets(this);
+    void sfx.loadWeaponSoundOverrides();
     const weapons = new WeaponRegistry(); [bazooka, gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings].forEach((weapon) => weapons.register(weapon));
     this.registry.set('weapons', weapons);
     createSchemeIconTextures(this);

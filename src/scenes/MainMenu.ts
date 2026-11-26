@@ -1,10 +1,11 @@
 import Phaser from 'phaser';
 import { t, type TextKey } from '../i18n';
 import { MenuScene } from './menu';
-import { state } from '../config/matchConfig';
+import { saveSettings, state } from '../config/matchConfig';
 import { FONT_TITLE, palette } from '../ui/theme';
 import { createMenuBackdrop, type MenuBackdrop } from './menuBackdrop';
 import { hasGang } from '../assets/gangSprites';
+import { getInstallPresentation, onInstallStateChange, promptInstall } from '../pwa/install';
 
 type CardIcon = 'local' | 'online' | 'ranking' | 'how' | 'options' | 'credits';
 type IconPixel = [number, number, number, number, number];
@@ -54,8 +55,13 @@ function prepareMenuIcons(scene: Phaser.Scene): void {
 export class MainMenu extends MenuScene {
   private showingCredits = false;
   private menuBackdrop: MenuBackdrop | null = null;
+  private removeInstallListener: (() => void) | null = null;
   constructor() { super('MainMenu'); }
-  create(): void { this.showingCredits = false; this.menuBackdrop = null; super.create(); }
+  create(): void {
+    this.showingCredits = false; this.menuBackdrop = null; super.create();
+    this.removeInstallListener = onInstallStateChange(() => { if (this.scene.isActive()) this.refresh(); });
+    this.events.once('shutdown', () => { this.removeInstallListener?.(); this.removeInstallListener = null; });
+  }
   protected back(): void {
     if (this.showingCredits) { this.showingCredits = false; this.refresh(); }
     else this.startScene('Title');
@@ -98,6 +104,16 @@ export class MainMenu extends MenuScene {
       this.tweens.add({ targets: cardButton, y, alpha: 1, duration: 220, delay: i * 40, ease: 'Sine.Out' });
     });
     this.button(1710, 985, 270, 75, t('exit'), () => this.back());
+    const install = getInstallPresentation();
+    if (install === 'prompt') this.button(960, 985, 540, 70, t('installGame'), () => { void promptInstall(); });
+    else if (install === 'ios') {
+      this.text(960, 980, t('installIos'), 20, palette.amber);
+      this.button(1640, 980, 150, 54, t('dismiss'), () => {
+        state.settings.iosInstallHintDismissed = true;
+        saveSettings();
+        this.refresh();
+      });
+    }
   }
   update(time: number, delta: number): void { this.menuBackdrop?.update(time, delta); }
 
