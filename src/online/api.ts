@@ -54,24 +54,32 @@ export class OnlineApiError extends Error {
 }
 
 export async function onlineRequest<T>(path: string, data?: Record<string, unknown>, playerToken?: string): Promise<T> {
-  let response: Response;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 10000);
   try {
-    response = await fetch(path, {
+    const response = await fetch(path, {
       method: data ? 'POST' : 'GET',
       headers: { ...(data ? { 'Content-Type': 'application/json' } : {}), ...(playerToken ? { 'x-player-token': playerToken } : {}) },
       body: data ? JSON.stringify(data) : undefined,
+      signal: controller.signal,
     });
-  } catch {
+    let result: unknown;
+    try { result = await response.json(); } catch {
+      if (controller.signal.aborted) throw new OnlineApiError(0, 'Network error');
+      result = null;
+    }
+    if (!response.ok) {
+      const message = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
+        ? result.error : 'Online request failed';
+      throw new OnlineApiError(response.status, message);
+    }
+    return result as T;
+  } catch (error) {
+    if (error instanceof OnlineApiError) throw error;
     throw new OnlineApiError(0, 'Network error');
+  } finally {
+    window.clearTimeout(timeout);
   }
-  let result: unknown;
-  try { result = await response.json(); } catch { result = null; }
-  if (!response.ok) {
-    const message = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
-      ? result.error : 'Online request failed';
-    throw new OnlineApiError(response.status, message);
-  }
-  return result as T;
 }
 
 export function normalizeRoomCode(value: string): { code: string | null; ambiguous: boolean } {

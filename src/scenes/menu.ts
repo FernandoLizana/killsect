@@ -132,7 +132,10 @@ export abstract class MenuScene extends Phaser.Scene {
   protected fadeOut(action: () => void): void {
     if (this.transitionPending) return;
     this.transitionPending = true;
-    this.tweens.add({ targets: this.layer, alpha: 0, duration: 160, ease: 'Sine.In', onComplete: action });
+    const layer = this.layer;
+    this.tweens.add({ targets: layer, alpha: 0, duration: 160, ease: 'Sine.In', onComplete: () => {
+      if (layer.active && this.layer === layer && this.sys.isActive()) action();
+    } });
   }
   protected background(key: ArtKey = 'bg-title', dimAlpha = 0.5): boolean {
     const resolved = artKey(this, key);

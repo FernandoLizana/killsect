@@ -120,8 +120,8 @@ export class MainMenu extends MenuScene {
       { key: 'credits', desc: 'creditsDesc', action: () => { this.showingCredits = true; this.refresh(); } },
     ];
     cards.forEach((card, i) => {
-      const x = 550 + i % 3 * 410; const y = 365 + Math.floor(i / 3) * 260;
-      const cardButton = this.button(x, y, 370, 200, t(card.key), card.action, () => updateDescription(card.desc));
+      const x = 550 + i % 3 * 410; const y = 420 + Math.floor(i / 3) * 230;
+      const cardButton = this.button(x, y, 350, 180, t(card.key), card.action, () => updateDescription(card.desc));
       cardButton.add(this.add.image(0, -55, `menu-icon-${card.key as CardIcon}`).setDisplaySize(48, 48));
       cardButton.setAlpha(0);
       if (!state.settings.reducedMotion) cardButton.y = y + 28;
@@ -132,7 +132,7 @@ export class MainMenu extends MenuScene {
     if (install === 'prompt') this.button(960, 985, 540, 70, t('installGame'), () => { void promptInstall(); });
     else if (install === 'ios') {
       this.text(960, 980, t('installIos'), 20, palette.amber);
-      this.button(1640, 980, 150, 54, t('dismiss'), () => {
+      this.button(1280, 980, 150, 54, t('dismiss'), () => {
         state.settings.iosInstallHintDismissed = true;
         saveSettings();
         this.refresh();

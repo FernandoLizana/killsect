@@ -17,7 +17,7 @@ import { FACTION_IDS, factionName } from '../profile/factions';
 import { profileEditorHtml, randomizeProfileTeam, refreshProfilePreview, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources } from '../ui/schemeIcons';
-import { biomeForLevel, biomes, resolveBiomeForLevel } from '../fx/biomes';
+import { biomeForLevel, biomes } from '../fx/biomes';
 import { BIOME_IDS, type BiomeChoice, type BiomeId } from '../fx/biomeIds';
 import { teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 
@@ -110,7 +110,7 @@ export class MatchSetup extends MenuScene {
     this.renderPickerFilters(biomeLabel);
     this.renderWorldPicker(level);
     this.renderTeamEditor();
-    this.text(960, 895, `${t('schemeHp')}: ${state.scheme.startingHp}  ·  ${t('schemeTurnTime')}: ${state.scheme.turnTimeSec}s  ·  ${t('schemeWins')}: ${state.match.winsRequired}  ·  ${t('schemeRoundTime')}: ${state.match.matchTimeSec || t('off')}`, 23);
+    this.text(960, 907, `${t('schemeHp')}: ${state.scheme.startingHp}  ·  ${t('schemeTurnTime')}: ${state.scheme.turnTimeSec}s  ·  ${t('schemeWins')}: ${state.match.winsRequired}  ·  ${t('schemeRoundTime')}: ${state.match.matchTimeSec || t('off')}`, 23);
     this.button(230, 1010, 220, 75, t('back'), () => this.back(), undefined, true);
     this.button(650, 1010, 320, 75, t('profile'), () => { this.showingProfile = true; this.refresh(); }, undefined, true);
     this.button(1130, 1010, 370, 75, t('schemeEditor'), () => { this.showingOptions = true; this.refresh(); }, undefined, true);
@@ -118,7 +118,6 @@ export class MatchSetup extends MenuScene {
       const scheme = structuredClone(state.scheme);
       const match = structuredClone(state.match);
       delete match.nemesis;
-      if (scheme.biome === 'random') scheme.biome = resolveBiomeForLevel(getLevelDef(match.levelId), scheme.biome, match.planetSeed).id;
       match.scheme = scheme;
       saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match, scheme });
     }), undefined, true);
@@ -253,39 +252,34 @@ export class MatchSetup extends MenuScene {
       { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, cavePocket: planet.cavePocket, radiusScale: planet.radiusScale, shape: planet.shape, biome: level.biome ? biomeForLevel(level) : undefined }));
   }
   private renderPickerFilters(biomeLabel: Phaser.GameObjects.Text): void {
-    this.button(355, 735, 180, 42, `${this.levelFilter === 'planets' ? '◆ ' : ''}${t('levelPlanets')}`, () => this.setLevelFilter('planets'), undefined, true);
-    this.button(555, 735, 180, 42, `${this.levelFilter === 'flat' ? '◆ ' : ''}${t('levelFlatFilter')}`, () => this.setLevelFilter('flat'), undefined, true);
-    this.button(770, 735, 170, 42, `${this.livingOnly ? '◆ ' : ''}${t('levelLiving')}`, () => { this.livingOnly = !this.livingOnly; this.applyPickerFilters(); }, undefined, true);
-    this.button(390, 781, 230, 48, t('random'), () => this.randomLevel(), undefined, true);
-    this.button(670, 781, 280, 48, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); }, undefined, true);
+    this.button(355, 728, 180, 36, `${this.levelFilter === 'planets' ? '◆ ' : ''}${t('levelPlanets')}`, () => this.setLevelFilter('planets'), undefined, true);
+    this.button(555, 728, 180, 36, `${this.levelFilter === 'flat' ? '◆ ' : ''}${t('levelFlatFilter')}`, () => this.setLevelFilter('flat'), undefined, true);
+    this.button(770, 728, 170, 36, `${this.livingOnly ? '◆ ' : ''}${t('levelLiving')}`, () => { this.livingOnly = !this.livingOnly; this.applyPickerFilters(); }, undefined, true);
+    this.button(390, 767, 230, 36, t('random'), () => this.randomLevel(), undefined, true);
+    this.button(670, 767, 280, 36, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); }, undefined, true);
     const choices: (BiomeId | 'all')[] = ['all', ...BIOME_IDS];
     choices.forEach((choice, index) => {
-      const row = Math.floor(index / 9); const column = index % 9;
-      const x = 530 + (column - 4) * 74;
-      const y = row === 0 ? 833 : 871;
+      const row = Math.floor(index / 6); const column = index % 6;
+      const x = 242 + column * 115;
+      const y = 802 + row * 34;
       const name = choice === 'all' ? t('allBiomes') : t(biomes[choice].nameKey as TextKey);
-      const abbreviation = name.trim().split(/\s+/).length > 1
-        ? name.trim().split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toLocaleUpperCase()
-        : name.slice(0, 2).toLocaleUpperCase();
       const selected = this.biomeFilter === choice;
-      const chip = this.button(x, y, 68, 32, `${selected ? '◆ ' : ''}${abbreviation}`, () => {
+      const chip = this.button(x, y, 109, 28, '', () => {
         this.biomeFilter = choice;
         this.applyPickerFilters();
       }, () => biomeLabel.setText(name), true);
-      const biome = choice === 'all' ? biomeForLevel(getLevelDef(state.match.levelId)) : biomes[choice];
-      const swatch = this.add.graphics();
-      swatch.fillStyle(biome.recolor?.sky?.top ?? biome.lighting.ambient).fillRect(-29, 11, 12, 8);
-      swatch.fillStyle(biome.recolor?.ramp[2] ?? biome.farTint).fillRect(-29, 19, 12, 4);
-      chip.add(swatch);
+      const label = this.add.text(0, 0, `${selected ? '◆ ' : ''}${name}`, { fontFamily: FONT_UI, fontSize: '12px', color: '#ffffff', align: 'center', wordWrap: { width: 99 } }).setOrigin(0.5);
+      label.setScale(Math.min(1, 99 / label.width, 24 / label.height));
+      chip.add(label);
       chip.setData('biomeFilterName', name);
     });
   }
   private renderWorldPicker(level: LevelDef): void {
-    const worldLabel = this.text(300, 940, `${t('world')}: ${this.biomeChoiceName(state.scheme.biome, level)}`, 18, '#ffcf6b');
+    const worldLabel = this.text(300, 944, `${t('world')}: ${this.biomeChoiceName(state.scheme.biome, level)}`, 18, '#ffcf6b').setWordWrapWidth(300);
     const choices: BiomeChoice[] = ['auto', 'random', ...BIOME_IDS];
     choices.forEach((choice, index) => {
       const label = this.biomeChoiceName(choice, level);
-      const chip = this.button(510 + index * 64, 940, 58, 44, '', () => {
+      const chip = this.button(510 + index * 64, 944, 58, 44, '', () => {
         state.scheme.biome = choice;
         state.scheme.id = 'custom';
         this.changed();

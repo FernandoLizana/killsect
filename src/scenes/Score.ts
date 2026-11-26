@@ -28,10 +28,10 @@ type ScoreAward = { title: TextKey; reason: TextKey; value: (stats: InsectMatchS
 const scoreAwards: ScoreAward[] = [
   { title: 'awardSharpshooter', reason: 'awardReasonSharpshooter', value: (stats) => stats.longestHit },
   { title: 'awardDemolisher', reason: 'awardReasonDemolisher', value: (stats) => stats.damageDealt },
+  { title: 'awardBadAim', reason: 'awardReasonBadAim', value: (stats) => stats.shotsFired },
   { title: 'awardKamikaze', reason: 'awardReasonKamikaze', value: (stats) => stats.selfDamage },
   { title: 'awardSurvivor', reason: 'awardReasonSurvivor', value: (stats) => stats.turnsSurvived },
   { title: 'awardScavenger', reason: 'awardReasonScavenger', value: (stats) => stats.cratesPicked },
-  { title: 'awardBadAim', reason: 'awardReasonBadAim', value: (stats) => Math.max(0, stats.shotsFired - stats.hits) },
   { title: 'awardBiggestHit', reason: 'awardReasonBiggestHit', value: (stats) => stats.biggestHit },
 ];
 const rankKeys: Record<RankId, TextKey> = { larva: 'rankLarva', pupa: 'rankPupa', worker: 'rankWorker', soldier: 'rankSoldier', queen: 'rankQueen' };
@@ -69,8 +69,9 @@ export class Score extends MenuScene {
   private victoryLines: (string | undefined)[] = [];
   private scoreEntries: ScoreEntry[] = [];
   private matchStats: TeamMatchStats[] = [];
-  private scoreStatus!: Phaser.GameObjects.Text;
-  private scoreSaveStatus: 'saving' | 'saved' | 'error' = 'saving';
+  private scoreStatus?: Phaser.GameObjects.Text;
+  private scoreGeneration = 0;
+  private scoreSaveStatus: 'saving' | 'saved' | 'error' | 'skipped' = 'saving';
   private activeTab = 0;
   private voicePlayed = false;
   private localTeam = 0;
@@ -84,8 +85,10 @@ export class Score extends MenuScene {
   constructor() { super('Score'); }
   protected initialSelection(): number { return 5; }
   init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; victoryLines?: (string | undefined)[]; scoreEntries?: ScoreEntry[]; matchStats?: Partial<TeamMatchStats>[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string; nemesisTaunt?: string; finishedMatch?: boolean; actions?: TurnAction[] }): void {
+    this.scoreGeneration++; this.scoreStatus = undefined;
     this.activeTab = 4; this.voicePlayed = false; this.scoreSaveStatus = 'saving';
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
+    if (this.match.teams.every((team) => team.controller === 'cpu')) this.scoreSaveStatus = 'skipped';
     this.roomCode = data.roomCode ?? ''; this.playerToken = data.playerToken ?? ''; this.finish = data.finish;
     this.killCounts = data.killCounts ?? []; this.topKillerName = data.topKillerName ?? '';
     this.nemesisTaunt = data.nemesisTaunt;
@@ -105,7 +108,7 @@ export class Score extends MenuScene {
       nemesisBeaten: Boolean(this.match.nemesis && this.winner === this.localTeam), dailyDone,
     });
   }
-  create(): void { super.create(); void this.postScores(); }
+  create(): void { super.create(); this.events.once('shutdown', () => { this.scoreGeneration++; }); if (this.scoreSaveStatus !== 'skipped') void this.postScores(); }
   protected back(): void { this.startScene('MainMenu'); }
   protected render(): void {
     this.background('bg-victory', 0);
@@ -223,14 +226,16 @@ export class Score extends MenuScene {
     }
     if (this.match.teams.length > 2) this.renderPodium();
     this.renderAwards(this.match.teams.length > 2 ? 675 : 535);
-    this.scoreStatus = this.text(960, 885, t(this.scoreSaveStatus === 'saving' ? 'scoreSaving' : this.scoreSaveStatus === 'saved' ? 'scoreSaved' : 'scoreSaveError'), 20, '#a7c7d8');
+    if (this.scoreSaveStatus !== 'skipped') this.scoreStatus = this.text(960, 885, t(this.scoreSaveStatus === 'saving' ? 'scoreSaving' : this.scoreSaveStatus === 'saved' ? 'scoreSaved' : 'scoreSaveError'), 20, '#a7c7d8');
   }
 
   private async postScores(): Promise<void> {
+    const generation = this.scoreGeneration;
     const entries = this.scoreEntries.filter((entry) => !this.online || entry.teamIndex === this.localTeam);
-    if (!entries.length) { this.scoreSaveStatus = 'error'; this.scoreStatus.setText(t('scoreSaveError')); return; }
+    if (!entries.length) { this.scoreSaveStatus = 'error'; this.scoreStatus?.setText(t('scoreSaveError')); return; }
     try {
       await this.finish;
+      if (generation !== this.scoreGeneration) return;
       await Promise.all(entries.map((entry) => onlineRequest('/api/scores', {
         playerName: entry.playerName, result: this.winner < 0 ? 'draw' : entry.teamIndex === this.winner ? 'win' : 'loss',
         mode: this.online ? 'online' : 'local', teamName: entry.teamName, species: entry.species,
@@ -238,11 +243,13 @@ export class Score extends MenuScene {
         insectNames: entry.insectNames, kills: entry.kills, damageDealt: entry.damageDealt, roundsWon: entry.roundsWon,
         ...(this.levelId ? { levelId: this.levelId } : {}), ...(this.schemeId ? { schemeId: this.schemeId } : {}),
       })));
+      if (generation !== this.scoreGeneration) return;
       this.scoreSaveStatus = 'saved';
-      if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaved'));
+      if (this.scoreStatus?.active) this.scoreStatus.setText(t('scoreSaved'));
     } catch {
+      if (generation !== this.scoreGeneration) return;
       this.scoreSaveStatus = 'error';
-      if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaveError'));
+      if (this.scoreStatus?.active) this.scoreStatus.setText(t('scoreSaveError'));
     }
   }
 
@@ -304,7 +311,7 @@ export class Score extends MenuScene {
       this.image(getSpeciesDef(this.match.teams[teamIndex]!.species).portraitKey, x, y + 34, 54, 54);
       this.text(x, y + 82, t(award.title), 19, '#f4d883');
       this.text(x, y + 109, name, 17, '#e5eaf2').setWordWrapWidth(width - 28);
-      const suffix = award.title === 'awardSharpshooter' ? ` ${t('scorePixels')}` : '';
+      const suffix = award.title === 'awardSharpshooter' ? ` ${t('scorePixels')}` : award.reason === 'awardReasonBadAimAccuracy' ? '%' : '';
       this.text(x, y + 139, `${t(award.reason)} · ${Math.round(value)}${suffix}`, 14, '#a7c7d8').setWordWrapWidth(width - 24);
       this.text(x, y + 164, teamPatternMark(teamIndex), 13, `#${teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex).toString(16).padStart(6, '0')}`);
     });
@@ -313,6 +320,17 @@ export class Score extends MenuScene {
   private awardWinners(): { teamIndex: number; name: string; value: number; award: ScoreAward }[] {
     const candidates = this.insectRows();
     return scoreAwards.flatMap((award) => {
+      if (award.title === 'awardBadAim') {
+        const shooters = candidates.filter((candidate) => candidate.stats.shotsFired > 0);
+        const misses = shooters.filter((candidate) => candidate.stats.hits === 0);
+        const ranked = (misses.length ? misses : shooters).sort((left, right) => misses.length
+          ? right.stats.shotsFired - left.stats.shotsFired
+          : left.stats.accuracy - right.stats.accuracy || right.stats.shotsFired - left.stats.shotsFired);
+        const winner = ranked[0];
+        if (!winner) return [];
+        return [{ ...winner, value: misses.length ? winner.stats.shotsFired : winner.stats.accuracy * 100,
+          award: misses.length ? award : { ...award, reason: 'awardReasonBadAimAccuracy' as TextKey } }];
+      }
       const values = candidates.map((candidate) => ({ ...candidate, value: award.value(candidate.stats) }));
       const highest = Math.max(0, ...values.map((entry) => entry.value));
       const leaders = values.filter((entry) => entry.value === highest);

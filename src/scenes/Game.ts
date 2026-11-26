@@ -342,7 +342,6 @@ export class Game extends Phaser.Scene {
       ? playlistLevelId(this.roundSeedBase, this.round + this.playlistOffset, this.playlistAnchorId)
       : this.onlineStart?.levelId ?? this.match.levelId;
     this.level = getLevelDef(this.match.levelId);
-    if (this.match.scheme.biome === 'random') this.match.scheme.biome = resolveBiomeForLevel(this.level, this.match.scheme.biome, this.match.planetSeed).id;
     this.activeBiome = resolveBiomeForLevel(this.level, this.match.scheme.biome, this.match.planetSeed);
     this.match.planetPreset = this.level.planets[0]?.preset ?? this.match.planetPreset;
     this.onlinePlayerId = data.playerId ?? ''; this.onlinePlayerToken = data.playerToken ?? (this.online ? sessionStorage.getItem('killsect.online.token') ?? '' : '');
@@ -1672,6 +1671,7 @@ export class Game extends Phaser.Scene {
         }
         this.onlineServerEnded = true;
       }
+      const previousNotice = this.onlineNotice;
       this.onlineNotice = '';
       const rival = result.room.players?.find((player) => player.id !== this.onlinePlayerId);
       const active = this.actors[this.turns.active];
@@ -1688,7 +1688,12 @@ export class Game extends Phaser.Scene {
       for (const action of result.actions ?? []) {
         if (action.seq <= this.onlineLastSeq) continue;
         if (action.seq < this.actions.length) { this.onlineLastSeq = action.seq; continue; }
-        if (this.onlineReplayAction || action.seq !== this.actions.length) break;
+        if (this.onlineReplayAction) break;
+        if (action.seq !== this.actions.length) {
+          if (previousNotice !== t('onlineSyncError')) console.warn('Unexpected online action sequence', { expected: this.actions.length, received: action.seq });
+          this.onlineNotice = t('onlineSyncError');
+          break;
+        }
         const active = this.actors[this.turns.active];
         if (!active || active.team === this.onlineTeam || action.team !== active.team || action.insectId !== this.turns.active) break;
         this.onlineReplayAction = action;
@@ -1709,6 +1714,7 @@ export class Game extends Phaser.Scene {
       if (generation === this.onlineGeneration && !(error instanceof OnlineApiError && error.status === 409)) this.onlineNotice = t('onlineNetworkError');
     } finally {
       if (generation === this.onlineGeneration) {
+        this.onlinePolling = false;
         if (this.onlineRecoverySeq !== null && Date.now() >= this.onlineRecoveryDeadline) {
           this.onlineLastSeq = Math.max(this.onlineLastSeq, this.onlineRecoverySeq);
           this.onlineRecoverySeq = null;
@@ -1716,7 +1722,6 @@ export class Game extends Phaser.Scene {
           this.onlineRecoveryNeedsNextAction = false;
           this.completePendingOnlineTerminal();
         }
-        this.onlinePolling = false;
         this.updateOnlineStatus();
       }
     }

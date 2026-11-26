@@ -31,6 +31,7 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
   let alive = true;
   scene.events.once('shutdown', () => { alive = false; });
   const applySettings = (): void => {
+    if (!alive || !backgroundLayer.active || !foregroundLayer.active) return;
     backdrop.setParallaxEnabled(state.settings.backgroundParallax);
     backdrop.setParticleDensity(state.settings.particleDensity);
     backdrop.setReducedMotion(state.settings.reducedMotion);
@@ -49,16 +50,16 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
   shade.fillGradientStyle(0x0b1220, 0x0b1220, 0x0b1220, 0x0b1220, 0, 0, 0.82, 0.82).fillRect(0, 720, 1920, 360);
   backgroundLayer.add(shade);
   void prepareBiomeAssets(scene, biome, effectiveQuality(scene.game) === 'high').then(() => {
-    if (!alive || !scene.sys.isActive()) return;
-    backgroundLayer.remove(shade);
-    backgroundLayer.removeAll(true);
-    foregroundLayer.removeAll(true);
+    if (!alive || !scene.sys.isActive() || !backgroundLayer.active || !foregroundLayer.active || !shade.active) return;
+    for (const layer of [backgroundLayer, foregroundLayer]) {
+      for (const child of layer.list.slice()) if (child !== shade) child.destroy();
+    }
     backdrop = new Backdrop(scene, biome, backgroundLayer, foregroundLayer, false);
     if (!backdrop.available) {
       const key = artKey(scene, 'bg-title');
       if (key) backgroundLayer.add(scene.add.image(960, 540, key).setDisplaySize(1920, 1080));
     }
-    backgroundLayer.add(shade);
+    backgroundLayer.bringToTop(shade);
     applySettings();
   });
 
@@ -66,7 +67,7 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
     detailLayer,
     applySettings,
     update(time, delta): void {
-      if (state.settings.reducedMotion) return;
+      if (!alive || !backgroundLayer.active || !foregroundLayer.active || state.settings.reducedMotion) return;
       const seconds = time / 1000;
       backdrop.update({ scrollX: seconds * 18, scrollY: 0, zoom: 1 } as Phaser.Cameras.Scene2D.Camera,
         [], delta, time, { x: 8, y: 0 });

@@ -77,7 +77,7 @@ function cleanText(value: unknown, max: number): string {
     ? Array.from(value).filter((char) => { const code = char.charCodeAt(0); return code >= 32 && (code < 127 || code > 159); }).join('').trim().slice(0, max)
     : '';
 }
-function cleanTeam(value: unknown, fallback: TeamProfile): TeamProfile {
+function cleanTeam(value: unknown, fallback: TeamProfile, local = true): TeamProfile {
   const data = record(value); const emblem = record(data.emblem);
   const faction = sanitizeFactionId(data.faction);
   const insectNames = Array.isArray(data.insectNames) ? data.insectNames.slice(0, 4).map((name) => cleanText(name, 16)) : [];
@@ -86,21 +86,21 @@ function cleanTeam(value: unknown, fallback: TeamProfile): TeamProfile {
     data.insectAccessories.slice(0, 4).forEach((accessory, index) => {
       if (!ACCESSORY_IDS.includes(accessory as AccessoryId)) return;
       const id = accessory as AccessoryId;
-      insectAccessories[index] = accessoryUnlocks[id] && !hasProgressUnlock(accessoryUnlocks[id]!) ? fallback.accessory : id;
+      insectAccessories[index] = local && accessoryUnlocks[id] && !hasProgressUnlock(accessoryUnlocks[id]!) ? fallback.accessory : id;
     });
   }
   while (insectNames.length < 4) insectNames.push('');
   const name = cleanText(data.name, 16);
   const victoryLine = cleanText(data.victoryLine, 40);
   const accessory = choice(data.accessory, ACCESSORY_IDS, fallback.accessory);
-  const safeAccessory = accessoryUnlocks[accessory] && !hasProgressUnlock(accessoryUnlocks[accessory]!) ? fallback.accessory : accessory;
+  const safeAccessory = local && accessoryUnlocks[accessory] && !hasProgressUnlock(accessoryUnlocks[accessory]!) ? fallback.accessory : accessory;
   const emblemIcon = choice(emblem.icon, EMBLEM_ICONS, fallback.emblem.icon);
-  const safeEmblemIcon = (emblemIcon === 'cocoon' && !hasProgressUnlock('emblem-cocoon')) || (emblemIcon === 'firefly' && !hasProgressUnlock('emblem-firefly'))
+  const safeEmblemIcon = local && ((emblemIcon === 'cocoon' && !hasProgressUnlock('emblem-cocoon')) || (emblemIcon === 'firefly' && !hasProgressUnlock('emblem-firefly')))
     ? fallback.emblem.icon : emblemIcon;
   const tombstone = choice(data.tombstone, TOMBSTONE_IDS, fallback.tombstone);
-  const safeTombstone = tombstone === 'gold' && !hasProgressUnlock('tombstone-gold') ? fallback.tombstone : tombstone;
+  const safeTombstone = local && tombstone === 'gold' && !hasProgressUnlock('tombstone-gold') ? fallback.tombstone : tombstone;
   const trailTint = choice(data.trailTint, SHOT_TRAIL_TINTS, undefined);
-  const trailUnlocked = trailTint === undefined || hasProgressUnlock(`trail-${trailTint}`);
+  const trailUnlocked = !local || trailTint === undefined || hasProgressUnlock(`trail-${trailTint}`);
   return {
     name: name.length >= 3 ? name : fallback.name,
     species: choice(data.species, SPECIES_IDS, fallback.species),
@@ -137,9 +137,9 @@ export function loadProfile(): PlayerProfile {
     }
   } catch { /* Use a new profile if storage is unavailable or invalid. */ }
   const profile = sanitizeProfile(null);
-  const names = t('defaultTeamNames').split('|');
+  const names = t('defaultTeamNames').split('|').filter((name) => name !== DEFAULT_TEAMS[1]!.name);
   const team = profile.teams[0];
-  team.name = names[Math.floor(Math.random() * names.length)]!;
+  team.name = names[Math.floor(Math.random() * names.length)] ?? team.name;
   team.color = TEAM_TRIMS[Math.floor(Math.random() * TEAM_TRIMS.length)]!;
   team.emblem = { icon: EMBLEM_ICONS[Math.floor(Math.random() * EMBLEM_ICONS.length)]!, color: team.color };
   try { localStorage.setItem(PROFILE_KEY, JSON.stringify({ ...profile, v: 1 })); } catch { /* Storage may be unavailable. */ }
@@ -173,5 +173,5 @@ export function profilePayload(profile: PlayerProfile, activeTeam = profile.acti
 export function teamFromPayload(value: unknown): TeamProfile | null {
   const profile = record(value); const team = record(profile.team);
   if (!Object.keys(team).length) return null;
-  return cleanTeam(team, DEFAULT_TEAMS[0]);
+  return cleanTeam(team, DEFAULT_TEAMS[0], false);
 }
