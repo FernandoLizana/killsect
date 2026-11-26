@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { hd2d2Scenes, type Hd2d2SceneId } from './hd2d2Scenes';
+import type { BiomeDef } from './biomes';
 
 export class PostFx {
   private high: boolean;
@@ -14,7 +14,7 @@ export class PostFx {
 
   constructor(
     private readonly scene: Phaser.Scene,
-    private readonly sceneId: Hd2d2SceneId,
+    private readonly biome: BiomeDef,
     private readonly mainCamera: Phaser.Cameras.Scene2D.Camera,
     private readonly backgroundCamera: Phaser.Cameras.Scene2D.Camera,
     high: boolean,
@@ -68,7 +68,7 @@ export class PostFx {
 
   private apply(): void {
     if (!this.webgl) return;
-    const data = hd2d2Scenes[this.sceneId];
+    const data = this.biome.lighting;
     this.displacement = null;
     for (const [camera, isMain] of [[this.mainCamera, true], [this.backgroundCamera, false]] as const) {
       try {
@@ -81,11 +81,11 @@ export class PostFx {
           camera.postFX.addBloom(data.bloom.color, 1, 1, data.bloom.blur, data.bloom.strength, data.bloom.steps);
         }
         if (this.high && !isMain) {
-          if (this.sceneId === 'moss' || this.sceneId === 'frost') {
+          if (this.biome.base === 'moss' || this.biome.base === 'frost') {
             camera.postFX.addBloom(data.bloom.color, 1, 1, data.bloom.blur, data.bloom.strength * 0.7, data.bloom.steps);
           }
           camera.postFX.addTiltShift(0.18, 0.16, 0.2, 1, 0.45, 0.24);
-          if (this.sceneId === 'dust' && this.heatEffects && !this.reducedMotion) this.addHeatDisplacement(camera);
+          if (this.biome.base === 'dust' && this.heatEffects && !this.reducedMotion) this.addHeatDisplacement(camera);
         }
       } catch {
         try { camera.resetPostPipeline(); } catch { /* Keep the unfiltered camera if FX setup fails. */ }
@@ -108,7 +108,7 @@ export class PostFx {
     this.displacement = camera.postFX.addDisplacement(canvasKey, 0.0035, 0.0035);
   }
 
-  private applyGrade(camera: Phaser.Cameras.Scene2D.Camera, grade: typeof hd2d2Scenes[Hd2d2SceneId]['grade']): void {
+  private applyGrade(camera: Phaser.Cameras.Scene2D.Camera, grade: BiomeDef['lighting']['grade']): void {
     const matrix = camera.postFX.addColorMatrix();
     matrix.reset().saturate(grade.saturate, true).contrast(grade.contrast, true);
     const brightness = grade.brightness * 255;

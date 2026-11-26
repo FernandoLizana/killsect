@@ -73,19 +73,23 @@ export class MatchSetup extends MenuScene {
       this.preview = { seed: state.match.planetSeed, levelId: level.id, terrain: this.createPreview(level) };
     }
     const previewBackdrop = this.add.graphics();
-    previewBackdrop.fillStyle(0x080f1c).fillRoundedRect(280, 405, 500, 190, 14);
+    const biome = biomeForLevel(level);
+    const sky = biome.recolor?.sky;
+    previewBackdrop.fillStyle(sky?.top ?? 0x080f1c).fillRoundedRect(280, 405, 500, 190, 14);
+    if (sky) previewBackdrop.fillGradientStyle(sky.top, sky.top, sky.bottom, sky.bottom).fillRect(282, 415, 496, 170);
     previewBackdrop.lineStyle(2, 0x34485c).strokeRoundedRect(280, 405, 500, 190, 14);
     this.layer.add(previewBackdrop);
     this.preview.terrain.forEach((terrain) => this.layer.add(terrain.image));
     if (level.gravity?.kind === 'flat' && level.bounds) {
       const scale = Math.min(0.3, 440 / level.bounds.width, 175 / level.bounds.height);
       const waterY = 500 - level.bounds.height * scale / 2 + (level.waterLevel ?? level.bounds.height) * scale;
-      const water = this.add.graphics().fillStyle(0x167da2, 0.6).fillRect(530 - level.bounds.width * scale / 2, waterY, level.bounds.width * scale, (level.bounds.height - (level.waterLevel ?? level.bounds.height)) * scale)
-        .lineStyle(2, 0x7cecff).lineBetween(530 - level.bounds.width * scale / 2, waterY, 530 + level.bounds.width * scale / 2, waterY);
+      const water = this.add.graphics().fillStyle(biome.liquid?.color ?? 0x167da2, 0.6).fillRect(530 - level.bounds.width * scale / 2, waterY, level.bounds.width * scale, (level.bounds.height - (level.waterLevel ?? level.bounds.height)) * scale)
+        .lineStyle(2, biome.liquid?.foam ?? 0x7cecff).lineBetween(530 - level.bounds.width * scale / 2, waterY, 530 + level.bounds.width * scale / 2, waterY);
       this.layer.add(water);
     }
     this.button(200, 500, 78, 76, '◀', () => this.changeLevel(-1));
     this.button(860, 500, 78, 76, '▶', () => this.changeLevel(1));
+    this.text(530, 580, t(biome.nameKey as TextKey), 16, '#ffffff').setBackgroundColor('#182736').setPadding(8, 3, 8, 3);
     this.text(530, 385, t(level.nameKey as TextKey), 30, '#72e0cb');
     this.text(530, 615, t(level.descriptionKey as TextKey), 19);
     if (level.motion?.length) {
@@ -216,7 +220,7 @@ export class MatchSetup extends MenuScene {
     if (level.gravity?.kind === 'flat' && level.bounds) {
       const scale = Math.min(0.3, 440 / level.bounds.width, 175 / level.bounds.height);
       return [new TerrainBitmap(this, { x: 530, y: 500 }, state.match.planetSeed, 'medium', scale, 0.3,
-        { flat: { bounds: level.bounds, pieces: level.terrain ?? [] }, artScene: biomeForLevel(level).base })];
+        { flat: { bounds: level.bounds, pieces: level.terrain ?? [] }, biome: biomeForLevel(level) })];
     }
     const extents = level.planets.map((planet) => {
       const shape = planet.shape ?? { kind: 'round' as const };
@@ -232,7 +236,7 @@ export class MatchSetup extends MenuScene {
     return level.planets.map((planet) => new TerrainBitmap(this,
       { x: 530 + (planet.offset.x - centerX) * scale, y: 500 + (planet.offset.y - centerY) * scale },
       state.match.planetSeed + planet.seedOffset, planet.preset, scale, 0.3,
-      { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, cavePocket: planet.cavePocket, radiusScale: planet.radiusScale, shape: planet.shape }));
+      { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, cavePocket: planet.cavePocket, radiusScale: planet.radiusScale, shape: planet.shape, biome: level.biome ? biomeForLevel(level) : undefined }));
   }
   private changeLevel(direction: number): void {
     const levels = levelDefs.filter((level) => (level.gravity?.kind === 'flat') === (this.levelFilter === 'flat'));

@@ -4,6 +4,8 @@ import { baseRadius, surfaceRadius } from '../planet';
 import { matchRandom } from '../game/Random';
 import type { Vec2 } from '../weapons/types';
 import { hd2d2Scenes, sceneForPreset, type Hd2d2SceneId } from '../fx/hd2d2Scenes';
+import type { BiomeDef } from '../fx/biomes';
+import { biomeTextureId } from '../fx/biomeDerive';
 import { presets } from './presets';
 import { boundsForShape, capsuleRadius, closestCorePoint, coreForShape, shapeSurfaceRadius, type PlanetShape, type ShapeBounds, type ShapeCore } from './shapes';
 import { flatSurfaceAt, offsetFlatLand, rasterizeFlatTerrain, type FlatTerrainDef } from './flat';
@@ -11,27 +13,28 @@ import { flatSurfaceAt, offsetFlatLand, rasterizeFlatTerrain, type FlatTerrainDe
 type TexturePixels = { data: Uint8ClampedArray; width: number; height: number };
 type TerrainArt = { inner: TexturePixels; crust: TexturePixels; innerNormal: TexturePixels | null; crustNormal: TexturePixels | null };
 
-const texturePixels = new Map<string, TexturePixels | null>();
+const texturePixels = new WeakMap<Phaser.Textures.Texture, TexturePixels>();
 let textureId = 0;
 
 function pixelsForTexture(scene: Phaser.Scene, key: string): TexturePixels | null {
-  if (texturePixels.has(key)) return texturePixels.get(key) ?? null;
-  if (!scene.textures.exists(key)) { texturePixels.set(key, null); return null; }
+  if (!scene.textures.exists(key)) return null;
+  const texture = scene.textures.get(key);
+  const cached = texturePixels.get(texture);
+  if (cached) return cached;
   try {
-    const source = scene.textures.get(key).getSourceImage();
-    if (!(source instanceof HTMLImageElement) && !(source instanceof HTMLCanvasElement)) { texturePixels.set(key, null); return null; }
+    const source = texture.getSourceImage();
+    if (!(source instanceof HTMLImageElement) && !(source instanceof HTMLCanvasElement)) return null;
     const canvas = document.createElement('canvas');
     canvas.width = source.width;
     canvas.height = source.height;
     const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context) { texturePixels.set(key, null); return null; }
+    if (!context) return null;
     context.drawImage(source, 0, 0);
     const image = context.getImageData(0, 0, source.width, source.height);
     const pixels = { data: image.data, width: source.width, height: source.height };
-    texturePixels.set(key, pixels);
+    texturePixels.set(texture, pixels);
     return pixels;
   } catch {
-    texturePixels.set(key, null);
     return null;
   }
 }
@@ -72,6 +75,7 @@ export class TerrainBitmap {
   private readonly texture: Phaser.Textures.CanvasTexture;
   private readonly terrainArt: TerrainArt | null;
   readonly artScene: Hd2d2SceneId;
+  readonly biome: BiomeDef | undefined;
   private readonly normalCanvas: HTMLCanvasElement | null;
   private readonly normalContext: CanvasRenderingContext2D | null;
   private readonly surfaceByDegree: Float32Array;
@@ -83,7 +87,8 @@ export class TerrainBitmap {
     return this.flatTerrain ? { left: this.left, top: this.top, width: this.flatTerrain.bounds.width, height: this.flatTerrain.bounds.height } : null;
   }
 
-  constructor(scene: Phaser.Scene, readonly center: Vec2, readonly seed: number, readonly preset: PlanetPreset, scale = 1, resolution = 1, options: { gravityStrength?: number; caveDensity?: number; cavePocket?: number; radiusScale?: number; shape?: PlanetShape; flat?: FlatTerrainDef; artScene?: Hd2d2SceneId } = {}) {
+  constructor(scene: Phaser.Scene, readonly center: Vec2, readonly seed: number, readonly preset: PlanetPreset, scale = 1, resolution = 1, options: { gravityStrength?: number; caveDensity?: number; cavePocket?: number; radiusScale?: number; shape?: PlanetShape; flat?: FlatTerrainDef; biome?: BiomeDef } = {}) {
+    this.biome = options.biome;
     this.flatTerrain = options.flat ? {
       ...options.flat,
       pieces: offsetFlatLand(options.flat.pieces, center.x - options.flat.bounds.width / 2, center.y - options.flat.bounds.height / 2),
@@ -166,14 +171,15 @@ export class TerrainBitmap {
       }
     }
     if (!this.flatTerrain) this.makeSurfaceDetails();
-    const sceneId = this.flatTerrain ? options.artScene ?? sceneForPreset(preset) : sceneForPreset(preset);
+    const sceneId = options.biome?.base ?? sceneForPreset(preset);
+    const artTextureId = options.biome ? biomeTextureId(options.biome) : sceneId;
     this.artScene = sceneId;
-    const inner = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-inner`) : null;
-    const crust = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-crust`) : null;
+    const inner = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${artTextureId}-inner`) : null;
+    const crust = resolution === 1 ? pixelsForTexture(scene, `hd2d2-terrain-${artTextureId}-crust`) : null;
     this.terrainArt = inner && crust ? {
       inner, crust,
-      innerNormal: pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-inner-n`),
-      crustNormal: pixelsForTexture(scene, `hd2d2-terrain-${sceneId}-crust-n`),
+      innerNormal: pixelsForTexture(scene, `hd2d2-terrain-${artTextureId}-inner-n`),
+      crustNormal: pixelsForTexture(scene, `hd2d2-terrain-${artTextureId}-crust-n`),
     } : null;
     let normalCanvas: HTMLCanvasElement | null = null;
     let normalContext: CanvasRenderingContext2D | null = null;
@@ -559,7 +565,7 @@ export class TerrainBitmap {
     const normalImage = this.normalCanvas ? this.normalContext?.createImageData(width, height) ?? null : null;
     const sceneId = this.artScene;
     const sceneArt = this.terrainArt;
-    const crustRows = hd2d2Scenes[sceneId].terrain;
+    const crustRows = this.biome?.lighting.terrain ?? hd2d2Scenes[sceneId].terrain;
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         const worldX = this.left + x * this.cellSize; const worldY = this.top + y * this.cellSize;
@@ -579,7 +585,23 @@ export class TerrainBitmap {
           if (!solid) continue;
           const surface = flatSurfaceAt(this.flatTerrain.pieces, worldX, this.seed, this.left) ?? worldY;
           const depth = Math.max(0, worldY - surface);
-          if (depth <= 7) {
+          if (this.biome?.recolor && depth <= 48 && sceneArt) {
+            const crustX = wrappedIndex(Math.floor(worldX), sceneArt.crust.width);
+            const crustY = wrappedIndex(Math.floor(depth) + crustRows.surfaceRow, sceneArt.crust.height);
+            const sourceIndex = (crustY * sceneArt.crust.width + crustX) * 4;
+            if (sceneArt.crust.data[sourceIndex + 3]) {
+              image.data[i] = sceneArt.crust.data[sourceIndex]!;
+              image.data[i + 1] = sceneArt.crust.data[sourceIndex + 1]!;
+              image.data[i + 2] = sceneArt.crust.data[sourceIndex + 2]!;
+            } else {
+              const innerX = wrappedIndex(Math.floor(worldX), sceneArt.inner.width);
+              const innerY = wrappedIndex(Math.floor(depth), sceneArt.inner.height);
+              const innerIndex = (innerY * sceneArt.inner.width + innerX) * 4;
+              image.data[i] = sceneArt.inner.data[innerIndex]!;
+              image.data[i + 1] = sceneArt.inner.data[innerIndex + 1]!;
+              image.data[i + 2] = sceneArt.inner.data[innerIndex + 2]!;
+            }
+          } else if (depth <= 7) {
             const variation = 0.88 + 0.12 * (0.5 + 0.5 * Math.sin(worldX * 0.09 + this.seed));
             image.data[i] = 91 * variation;
             image.data[i + 1] = 137 * variation;
@@ -599,6 +621,11 @@ export class TerrainBitmap {
           } else {
             const rock = presets[this.preset].palette;
             image.data[i] = rock[0]; image.data[i + 1] = rock[1]; image.data[i + 2] = rock[2];
+          }
+          if (this.biome?.recolor && !sceneArt) {
+            const ramp = this.biome.terrainRecolor?.ramp ?? this.biome.recolor.ramp;
+            const color = ramp[depth <= 7 ? 3 : depth <= 48 ? 2 : 1];
+            image.data[i] = (color >> 16) & 255; image.data[i + 1] = (color >> 8) & 255; image.data[i + 2] = color & 255;
           }
           image.data[i + 3] = 255;
           if (normalImage) {
@@ -633,6 +660,11 @@ export class TerrainBitmap {
           else if (detail === 2) { image.data[i] = 145; image.data[i + 1] = 205; image.data[i + 2] = 210; }
           else if (detail === 3) { image.data[i] = 102; image.data[i + 1] = 165; image.data[i + 2] = 96; }
           else if (detail === 4) { image.data[i] *= 0.7; image.data[i + 1] *= 0.7; image.data[i + 2] *= 0.7; }
+          if (this.biome?.recolor) {
+            const ramp = this.biome.terrainRecolor?.ramp ?? this.biome.recolor.ramp;
+            const color = ramp[distance <= this.coreRadius ? 0 : detail ? 3 : 1];
+            image.data[i] = (color >> 16) & 255; image.data[i + 1] = (color >> 8) & 255; image.data[i + 2] = color & 255;
+          }
           image.data[i + 3] = 255;
           continue;
         }

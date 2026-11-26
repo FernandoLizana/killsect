@@ -7,7 +7,7 @@ import { gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower,
 import { WeaponRegistry } from '../weapons/registry';
 import { backdropAssets, prepareBackdropNormalMaps } from '../fx/Backdrop';
 import { PostFx } from '../fx/PostFx';
-import { hd2d2Scenes as hd2d2Art, sceneForLevel } from '../fx/hd2d2Scenes';
+import { biomes, biomeForLevel } from '../fx/biomes';
 import { getLevelDef } from '../levels/registry';
 import { t } from '../i18n';
 import { createHeldWeaponTextures, createWeaponIconTextures, heldWeaponIds, weaponIconIds, type HeldWeaponId, type WeaponIconId } from '../ui/weaponIcons';
@@ -169,7 +169,8 @@ async function waitForFonts(): Promise<void> {
 
 async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObjects.GameObject[]): Promise<void> {
   if (scene.game.renderer.type !== Phaser.WEBGL || effectiveQuality(scene.game) !== 'high') return;
-  const sceneId = sceneForLevel(getLevelDef(state.match.levelId));
+  const biome = biomeForLevel(getLevelDef(state.match.levelId));
+  const sceneId = biome.base;
   const keys = Object.keys(scene.textures.list).filter((key) => key.startsWith('hd2d2-'));
   const warmLayer = scene.add.layer();
   scene.cameras.main.ignore(warmLayer);
@@ -194,7 +195,7 @@ async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObje
       const index = cameras.indexOf(camera);
       if (index > 0) cameras.unshift(...cameras.splice(index, 1));
     }
-    const art = hd2d2Art[sceneId];
+    const art = biome.lighting;
     try {
       const lightManager = scene.lights.enable();
       lightManager.setAmbientColor(art.ambient);
@@ -208,7 +209,7 @@ async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObje
     } catch {
       // The texture and post-processing warm-up still helps if Light2D is unavailable.
     }
-    new PostFx(scene, sceneId, mainCamera, backgroundCamera, true, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
+    new PostFx(scene, biome, mainCamera, backgroundCamera, true, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
     await new Promise<void>((resolve) => {
       let rendered = 0;
       const finish = (): void => {
@@ -220,7 +221,7 @@ async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObje
         rendered++;
         if (rendered === 1 && sceneId !== 'dust' && !state.settings.reducedMotion) {
           try {
-            new PostFx(scene, 'dust', mainCamera!, backgroundCamera!, true, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
+            new PostFx(scene, biomes.desierto!, mainCamera!, backgroundCamera!, true, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
           } catch {
             finish();
           }

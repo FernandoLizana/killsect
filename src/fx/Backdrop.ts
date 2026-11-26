@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { effectiveQuality } from '../config/matchConfig';
+import type { BiomeDef, BiomeOverlaySpec, FogBand, ParticleSpec, RaySpec } from './biomes';
 import type { Hd2d2SceneId } from './hd2d2Scenes';
-import { hd2d2Scenes } from './hd2d2Scenes';
+import { biomeParticleSheet, biomeTextureId, prepareBiomeAssets } from './biomeDerive';
 
 const HEIGHT = 1080;
 const WORLD_WIDTH = 1920;
@@ -23,7 +24,7 @@ const layerSpecs: LayerSpec[] = [
 
 const normalMappedTextures = new WeakSet<Phaser.Textures.Texture>();
 
-function attachNormalMap(scene: Phaser.Scene, sceneId: Hd2d2SceneId, spec: LayerSpec, texture: Phaser.Textures.Texture, high: boolean): void {
+function attachNormalMap(scene: Phaser.Scene, sceneId: string, spec: LayerSpec, texture: Phaser.Textures.Texture, high: boolean): void {
   const normalKey = `hd2d2-${sceneId}-${spec.name}-normal`;
   if (!high || scene.game.renderer.type !== Phaser.WEBGL || !spec.lit || normalMappedTextures.has(texture) || !scene.textures.exists(normalKey)) return;
   try {
@@ -45,17 +46,9 @@ export function prepareBackdropNormalMaps(scene: Phaser.Scene): void {
   }
 }
 
-const farTints: Record<Hd2d2SceneId, number> = {
-  moss: 0xb8c890,
-  creek: 0xc8dce6,
-  dust: 0xd8a8b8,
-  frost: 0xa8b8e0,
-};
-
 type SheetSpec = { name: string; width: number; height: number; frames: number; frameRate: number; additive?: boolean };
 type CloudSpec = { name: string; width: number; height: number };
-type OverlaySpec = { name: string; layer: 'mid1' | 'mid2'; x: number; y: number; ripples?: boolean };
-type SpriteSpec = { name: string; layer: 'mid1' | 'mid2' | 'near'; count: number; y: number; speed: number; hop?: boolean };
+type OverlaySpec = BiomeOverlaySpec;
 
 export const backdropAssets: Record<Hd2d2SceneId, { sheets: SheetSpec[]; clouds: CloudSpec[] }> = {
   moss: {
@@ -114,79 +107,6 @@ export const backdropAssets: Record<Hd2d2SceneId, { sheets: SheetSpec[]; clouds:
   },
 };
 
-const overlays: Partial<Record<Hd2d2SceneId, OverlaySpec[]>> = {
-  creek: [
-    { name: 'mid1_waterfall_a', layer: 'mid1', x: 394, y: 300 },
-    { name: 'mid1_waterfall_b', layer: 'mid1', x: 594, y: 356 },
-    { name: 'mid1_pond_ripple', layer: 'mid1', x: 150, y: 404, ripples: true },
-    { name: 'mid2_stream_ripple', layer: 'mid2', x: 0, y: 470, ripples: true },
-  ],
-};
-
-const critters: Partial<Record<Hd2d2SceneId, SpriteSpec[]>> = {
-  moss: [{ name: 'snail', layer: 'near', count: 1, y: 0.955, speed: 6 }],
-  creek: [{ name: 'strider', layer: 'mid1', count: 2, y: 0.86, speed: 14 }],
-  dust: [
-    { name: 'tumbleweed_roll', layer: 'near', count: 1, y: 0.95, speed: 40, hop: true },
-    { name: 'pillbug', layer: 'near', count: 1, y: 0.97, speed: 8 },
-  ],
-  frost: [{ name: 'snow_flea', layer: 'near', count: 2, y: 0.95, speed: 0, hop: true }],
-};
-
-const decorativeSprites: Partial<Record<Hd2d2SceneId, SpriteSpec[]>> = {
-  dust: [{ name: 'dust_devil', layer: 'mid2', count: 1, y: 0.8, speed: 10 }],
-};
-
-const floaterCounts: Partial<Record<Hd2d2SceneId, number>> = { moss: 2, dust: 3, frost: 2 };
-const emissivePulses: Partial<Record<Hd2d2SceneId, { layer: 'mid1' | 'mid2'; min: number; max: number; period: number }[]>> = {
-  moss: [{ layer: 'mid1', min: 0.55, max: 1, period: 2600 }],
-  frost: [{ layer: 'mid1', min: 0.6, max: 1, period: 3200 }, { layer: 'mid2', min: 0.7, max: 1, period: 180 }],
-};
-
-type ParticleMode = 'fall' | 'rise' | 'drift' | 'twinkle' | 'wander';
-type ParticleSpec = { name: string; high: number; low: number; mode: ParticleMode; life: [number, number]; speedY?: [number, number]; speedX?: [number, number]; windX?: [number, number]; yRange?: [number, number]; alpha?: [number, number] };
-type FogBand = { y: number; height: number; speed: number; parallax: number };
-type RaySpec = { color: number; alpha: number; count: number; angle: number; spread: number; sway: number; origin: { x: number; y: number } };
-
-const particleSpecs: Record<Hd2d2SceneId, ParticleSpec[]> = {
-  moss: [
-    { name: 'firefly', high: 18, low: 6, mode: 'wander', life: [4000, 8000], speedX: [-10, 10], speedY: [-10, 10], alpha: [0.2, 1] },
-    { name: 'spore', high: 22, low: 8, mode: 'rise', life: [5000, 9000], speedY: [-8, -3] },
-    { name: 'leaf_fall', high: 6, low: 2, mode: 'fall', life: [9000, 14000], speedY: [18, 34], windX: [6, 20] },
-    { name: 'leaf_fall_gold', high: 4, low: 1, mode: 'fall', life: [9000, 14000], speedY: [18, 30], windX: [6, 20] },
-  ],
-  creek: [
-    { name: 'water_glint', high: 14, low: 5, mode: 'twinkle', life: [500, 900], yRange: [0.8, 0.94], alpha: [0.15, 0.9] },
-    { name: 'leaf_fall', high: 5, low: 2, mode: 'fall', life: [9000, 14000], speedY: [16, 28], windX: [4, 14] },
-    { name: 'bubble', high: 6, low: 2, mode: 'rise', life: [600, 900], speedY: [-6, -3], yRange: [0.84, 0.94] },
-  ],
-  dust: [
-    { name: 'sand_streak', high: 30, low: 10, mode: 'drift', life: [1500, 3000], speedX: [120, 220], speedY: [-6, 6], alpha: [0.3, 0.8] },
-    { name: 'sand_glint', high: 10, low: 4, mode: 'twinkle', life: [500, 900], alpha: [0.1, 0.8] },
-  ],
-  frost: [
-    { name: 'snowflake0', high: 14, low: 5, mode: 'fall', life: [10000, 16000], speedY: [16, 30], windX: [-8, 8] },
-    { name: 'snowflake1', high: 10, low: 4, mode: 'fall', life: [10000, 16000], speedY: [14, 26], windX: [-8, 8] },
-    { name: 'snowflake2', high: 12, low: 4, mode: 'fall', life: [8000, 12000], speedY: [20, 36], windX: [-8, 8] },
-    { name: 'snowflake3', high: 20, low: 6, mode: 'fall', life: [7000, 10000], speedY: [24, 44], windX: [-10, 10] },
-    { name: 'ice_glint', high: 10, low: 4, mode: 'twinkle', life: [500, 900], alpha: [0.1, 0.9] },
-  ],
-};
-
-const fogSpecs: Record<Hd2d2SceneId, { color: number; alpha: number; bands: FogBand[] }> = {
-  moss: { color: 0xa9b878, alpha: 0.22, bands: [{ y: 0.7, height: 0.16, speed: 6, parallax: 0.12 }, { y: 0.86, height: 0.14, speed: -10, parallax: 0.25 }] },
-  creek: { color: 0xd6eaf2, alpha: 0.12, bands: [{ y: 0.74, height: 0.12, speed: 8, parallax: 0.12 }] },
-  dust: { color: 0xe8a070, alpha: 0.2, bands: [{ y: 0.66, height: 0.14, speed: 14, parallax: 0.08 }, { y: 0.84, height: 0.12, speed: 22, parallax: 0.2 }] },
-  frost: { color: 0x8ca2d4, alpha: 0.18, bands: [{ y: 0.72, height: 0.14, speed: 5, parallax: 0.12 }, { y: 0.88, height: 0.12, speed: -8, parallax: 0.25 }] },
-};
-
-const raySpecs: Record<Hd2d2SceneId, RaySpec> = {
-  moss: { color: 0xffe2a0, alpha: 0.18, count: 5, angle: 18, spread: 0.35, sway: 2.5, origin: { x: 0.867, y: 0.728 } },
-  creek: { color: 0xfffbe8, alpha: 0.12, count: 4, angle: -24, spread: 0.3, sway: 1.5, origin: { x: 0.286, y: 0.231 } },
-  dust: { color: 0xffb070, alpha: 0.14, count: 4, angle: 62, spread: 0.25, sway: 1, origin: { x: 0.417, y: 0.806 } },
-  frost: { color: 0xb8d0ff, alpha: 0.1, count: 3, angle: -30, spread: 0.25, sway: 1, origin: { x: 0.892, y: 0.347 } },
-};
-
 type Cloud = { image: Phaser.GameObjects.Image; x: number; width: number; speed: number };
 type AnimatedSprite = { image: Phaser.GameObjects.Sprite; name: string; layer: LayerName; x: number; y: number; speed: number; phase: number; hop: boolean; sheet: SheetSpec; frame: number };
 type Overlay = { sprites: [Phaser.GameObjects.Sprite, Phaser.GameObjects.Sprite]; spec: OverlaySpec; layerSpec: LayerSpec; sheet: SheetSpec; frame: number };
@@ -208,7 +128,9 @@ export class Backdrop {
   private reducedMotion = false;
   private readonly layers = new Map<LayerName, Phaser.GameObjects.TileSprite>();
   private readonly verticalOffsets = new Map<LayerName, number>();
+  private readonly backgroundLayer: Phaser.GameObjects.Layer;
   private front: Phaser.GameObjects.TileSprite | null = null;
+  private extraLayer: Phaser.GameObjects.TileSprite | null = null;
   private readonly clouds: Cloud[] = [];
   private readonly animated: AnimatedSprite[] = [];
   private readonly overlays: Overlay[] = [];
@@ -218,7 +140,9 @@ export class Backdrop {
   private readonly godRays: GodRay[] = [];
   private grass: { image: Phaser.GameObjects.TileSprite; sheet: SheetSpec; frame: number } | null = null;
   private aurora: { image: Phaser.GameObjects.TileSprite; sheet: SheetSpec; frame: number } | null = null;
+  private readonly biome: BiomeDef;
   private readonly sceneId: Hd2d2SceneId;
+  private readonly textureId: string;
   private readonly lightingEnabled: boolean;
   private parallaxEnabled = true;
   private particleDensity = 100;
@@ -226,27 +150,30 @@ export class Backdrop {
 
   constructor(
     private readonly scene: Phaser.Scene,
-    sceneId: Hd2d2SceneId,
+    biome: BiomeDef,
     backgroundLayer: Phaser.GameObjects.Layer,
     foregroundLayer: Phaser.GameObjects.Layer,
     lighting = true,
   ) {
-    this.sceneId = sceneId;
+    this.biome = biome;
+    this.sceneId = biome.base;
+    this.textureId = biomeTextureId(biome);
+    this.backgroundLayer = backgroundLayer;
     this.lightingEnabled = lighting;
-    this.available = layerSpecs.every(({ name }) => scene.textures.exists(`hd2d2-${sceneId}-${name}`));
+    this.available = layerSpecs.every(({ name }) => scene.textures.exists(this.layerTextureKey(name)) || scene.textures.exists(`hd2d2-${this.sceneId}-${name}`));
     this.high = effectiveQuality(scene.game) === 'high';
     if (!this.available) return;
 
     const high = this.high;
     for (const spec of layerSpecs) {
-      const key = `hd2d2-${sceneId}-${spec.name}`;
+      const key = this.layerTextureKey(spec.name);
       const texture = scene.textures.get(key);
-      if (lighting) attachNormalMap(scene, sceneId, spec, texture, high);
+      if (lighting) attachNormalMap(scene, this.normalSceneId(spec.name), spec, texture, high);
       const tile = scene.add.tileSprite(-BACKDROP_OVERSCAN / spec.scale, spec.anchor === null ? 0 : HEIGHT * spec.anchor,
         spec.width + BACKDROP_OVERSCAN * 2 / spec.scale, spec.height, key)
         .setOrigin(0, spec.anchor === null ? 0 : 1)
         .setScale(spec.scale)
-        .setTint(!high ? ambientTint(hd2d2Scenes[sceneId].ambient) : spec.name === 'far' ? farTints[sceneId] : 0xffffff);
+        .setTint(!high ? ambientTint(this.biome.lighting.ambient) : spec.name === 'far' ? this.biome.farTint : 0xffffff);
       tile.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
       if (lighting && high && spec.lit) tile.setPipeline('Light2D');
       if (spec.name === 'front') {
@@ -257,14 +184,47 @@ export class Backdrop {
       }
       this.layers.set(spec.name, tile);
       this.verticalOffsets.set(spec.name, 0);
+      if (spec.name === 'mid2') this.createExtraLayer(backgroundLayer, high);
     }
-    this.createEmissive(backgroundLayer, sceneId);
-    this.createAnimatedLayers(backgroundLayer, sceneId, high);
+    this.createEmissive(backgroundLayer, this.sceneId);
+    this.createAnimatedLayers(backgroundLayer, this.sceneId, high);
+  }
+
+  private layerTextureKey(layer: LayerName): string {
+    const derivedKey = `hd2d2-${this.textureId}-${layer}`;
+    return this.scene.textures.exists(derivedKey) ? derivedKey : `hd2d2-${this.sceneId}-${layer}`;
+  }
+
+  private normalSceneId(layer: LayerName): string {
+    const biomeNormal = `hd2d2-${this.textureId}-${layer}-normal`;
+    return this.scene.textures.exists(biomeNormal) ? this.textureId : this.sceneId;
+  }
+
+  private fxKey(name: string): string {
+    const derived = `hd2d2-${this.textureId}-fx-${name}`;
+    return this.scene.textures.exists(derived) ? derived : `hd2d2-${this.sceneId}-fx-${name}`;
+  }
+
+  private fxSheet(name: string): SheetSpec | undefined {
+    return biomeParticleSheet(this.biome, name) ?? backdropAssets[this.sceneId].sheets.find((sheet) => sheet.name === name);
+  }
+
+  private createExtraLayer(backgroundLayer: Phaser.GameObjects.Layer, high: boolean): void {
+    if (!high || !this.biome.extraLayer) return;
+    if (this.extraLayer) { this.extraLayer.setVisible(true); return; }
+    const key = `hd2d2-${this.textureId}-extra`;
+    if (!this.scene.textures.exists(key)) return;
+    const tile = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / 2, HEIGHT * 1.13,
+      960 + BACKDROP_OVERSCAN, 540, key).setOrigin(0, 1).setScale(2);
+    tile.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    if (this.lightingEnabled && this.scene.game.renderer.type === Phaser.WEBGL) tile.setPipeline('Light2D');
+    backgroundLayer.addAt(tile, backgroundLayer.getIndex(this.layers.get('mid2')!) + 1);
+    this.extraLayer = tile;
   }
 
   applyLowTint(highlightTint: number): void {
     if (!this.available) return;
-    const ambient = ambientTint(hd2d2Scenes[this.sceneId].ambient);
+    const ambient = ambientTint(this.biome.lighting.ambient);
     const tint = (channel: number): number => Math.round(((ambient >> channel) & 0xff) * 0.88 + ((highlightTint >> channel) & 0xff) * 0.12);
     const color = (tint(16) << 16) | (tint(8) << 8) | tint(0);
     for (const layer of this.layers.values()) layer.setTint(color);
@@ -285,24 +245,30 @@ export class Backdrop {
     if (this.high === high) return;
     this.high = high;
     if (!this.available) return;
+    if (high && this.biome.extraLayer && !this.extraLayer) {
+      void prepareBiomeAssets(this.scene, this.biome, true).then(() => {
+        if (this.high && this.scene.sys.isActive()) this.createExtraLayer(this.backgroundLayer, true);
+      });
+    }
     this.qualityParticleScale = high ? 1 : 0.5;
     for (const spec of layerSpecs) {
       const layer = this.layers.get(spec.name);
       if (!layer) continue;
       if (high) {
-        attachNormalMap(this.scene, this.sceneId, spec, layer.texture, this.lightingEnabled);
-        layer.setTint(spec.name === 'far' ? farTints[this.sceneId] : 0xffffff);
+        attachNormalMap(this.scene, this.normalSceneId(spec.name), spec, layer.texture, this.lightingEnabled);
+        layer.setTint(spec.name === 'far' ? this.biome.farTint : 0xffffff);
         if (this.lightingEnabled && spec.lit && this.scene.game.renderer.type === Phaser.WEBGL) layer.setPipeline('Light2D');
       } else layer.resetPipeline();
     }
-    if (!high) this.applyLowTint(hd2d2Scenes[this.sceneId].grade.highlightTint);
+    if (!high) this.applyLowTint(this.biome.lighting.grade.highlightTint);
     this.godRays.forEach((ray) => ray.image.setVisible(high));
     this.fogLayers.forEach((fog, index) => {
       fog.image.setVisible(high || index === 0);
-      fog.image.setAlpha(fogSpecs[this.sceneId].alpha * (high ? 1 : index === 0 ? 0.5 : 0));
+      fog.image.setAlpha(this.biome.fog.alpha * (high ? 1 : index === 0 ? 0.5 : 0));
     });
     this.updateParticleVisibility();
     this.aurora?.image.setVisible(high);
+    this.extraLayer?.setVisible(high);
     if (this.aurora && this.aurora.frame !== 0) {
       this.aurora.image.setFrame(0);
       this.aurora.frame = 0;
@@ -315,14 +281,17 @@ export class Backdrop {
   }
 
   private createEmissive(backgroundLayer: Phaser.GameObjects.Layer, sceneId: Hd2d2SceneId): void {
-    for (const pulse of emissivePulses[sceneId] ?? []) {
+    for (const pulse of this.biome.pulses ?? []) {
       const base = this.layers.get(pulse.layer);
-      const key = `hd2d2-${sceneId}-${pulse.layer}-emissive`;
+      const biomeKey = `hd2d2-${this.textureId}-${pulse.layer}-emissive`;
+      const baseKey = `hd2d2-${sceneId}-${pulse.layer}-emissive`;
+      const key = this.scene.textures.exists(biomeKey) ? biomeKey : baseKey;
       if (!base || !this.scene.textures.exists(key)) continue;
       const spec = layerSpecs.find((layer) => layer.name === pulse.layer)!;
       const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / spec.scale, base.y,
         spec.width + BACKDROP_OVERSCAN * 2 / spec.scale, spec.height, key).setOrigin(0, 1).setScale(spec.scale)
         .setBlendMode(Phaser.BlendModes.ADD);
+      if (this.textureId !== this.sceneId && key === baseKey) image.setTint(this.biome.lighting.glow);
       image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
       this.addAfter(backgroundLayer, pulse.layer, image);
       this.emissive.push({ image, layer: pulse.layer, min: pulse.min, max: pulse.max, period: pulse.period });
@@ -338,18 +307,20 @@ export class Backdrop {
   private createAnimatedLayers(backgroundLayer: Phaser.GameObjects.Layer, sceneId: Hd2d2SceneId, high: boolean): void {
     const sceneSpec = backdropAssets[sceneId];
     sceneSpec.clouds.forEach((cloud, index) => {
-      const key = `hd2d2-${sceneId}-fx-${cloud.name}`;
+      const derivedKey = `hd2d2-${this.textureId}-fx-${cloud.name}`;
+      const key = this.scene.textures.exists(derivedKey) ? derivedKey : `hd2d2-${sceneId}-fx-${cloud.name}`;
       if (!this.scene.textures.exists(key)) return;
       const x = index * 650 - cloud.width;
       const image = this.scene.add.image(x, HEIGHT * (0.1 + index * 0.09), key).setOrigin(0, 0.5).setScale(2).setAlpha(0.85);
+      if (this.textureId !== sceneId && key !== derivedKey) image.setTint(this.biome.farTint);
       image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
       backgroundLayer.addAt(image, Math.max(1, backgroundLayer.getIndex(this.layers.get('far')!) - 1));
       this.clouds.push({ image, x, width: cloud.width * 2, speed: 4 + index * 3 });
     });
 
     if (sceneId === 'frost') {
-      const key = `hd2d2-${sceneId}-fx-aurora`;
-      const sheet = sceneSpec.sheets.find((item) => item.name === 'aurora');
+      const key = this.fxKey('aurora');
+      const sheet = this.fxSheet('aurora');
       if (sheet && this.scene.textures.exists(key)) {
         const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / 3, HEIGHT * 0.02,
           640 + BACKDROP_OVERSCAN * 2 / 3, 96, key).setOrigin(0, 0).setScale(3)
@@ -361,20 +332,22 @@ export class Backdrop {
     }
 
     const grassName = ({ moss: 'grass_sway', creek: 'reed_sway', dust: 'dry_grass_sway', frost: 'frost_grass_sway' } as const)[sceneId];
-    const grassSpec = sceneSpec.sheets.find((sheet) => sheet.name === grassName);
-    if (grassSpec && this.scene.textures.exists(`hd2d2-${sceneId}-fx-${grassName}`)) {
+    const grassSpec = this.fxSheet(grassName);
+    const grassKey = this.fxKey(grassName);
+    if (grassSpec && this.scene.textures.exists(grassKey)) {
       const image = this.scene.add.tileSprite(-BACKDROP_OVERSCAN / 2, HEIGHT * 0.99,
-        960 + BACKDROP_OVERSCAN, grassSpec.height, `hd2d2-${sceneId}-fx-${grassName}`)
+        960 + BACKDROP_OVERSCAN, grassSpec.height, grassKey)
         .setOrigin(0, 1).setScale(2);
+      if (this.textureId !== sceneId && grassKey === `hd2d2-${sceneId}-fx-${grassName}`) image.setTint(this.biome.farTint);
       image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
       this.addAfter(backgroundLayer, 'near', image);
       this.grass = { image, sheet: grassSpec, frame: 0 };
     }
 
-    for (const spec of overlays[sceneId] ?? []) {
+    for (const spec of this.biome.overlays ?? []) {
       if (spec.ripples && !high) continue;
-      const sheet = sceneSpec.sheets.find((item) => item.name === spec.name);
-      const key = `hd2d2-${sceneId}-fx-${spec.name}`;
+      const sheet = this.fxSheet(spec.name);
+      const key = this.fxKey(spec.name);
       const layer = this.layers.get(spec.layer);
       const layerSpec = layerSpecs.find((item) => item.name === spec.layer);
       if (!sheet || !layer || !layerSpec || !this.scene.textures.exists(key)) continue;
@@ -388,11 +361,11 @@ export class Backdrop {
     }
 
     let lowCritterCreated = false;
-    for (const spec of critters[sceneId] ?? []) {
+    for (const spec of this.biome.critters ?? []) {
       if (!high && lowCritterCreated) continue;
       const count = high ? spec.count : Math.min(1, spec.count);
-      const sheet = sceneSpec.sheets.find((item) => item.name === spec.name);
-      const key = `hd2d2-${sceneId}-fx-${spec.name}`;
+      const sheet = this.fxSheet(spec.name);
+      const key = this.fxKey(spec.name);
       const layer = this.layers.get(spec.layer);
       if (!sheet || !layer || !this.scene.textures.exists(key)) continue;
       if (!high) lowCritterCreated = true;
@@ -407,9 +380,9 @@ export class Backdrop {
       }
     }
 
-    for (const spec of decorativeSprites[sceneId] ?? []) {
-      const sheet = sceneSpec.sheets.find((item) => item.name === spec.name);
-      const key = `hd2d2-${sceneId}-fx-${spec.name}`;
+    for (const spec of this.biome.decorativeSprites ?? []) {
+      const sheet = this.fxSheet(spec.name);
+      const key = this.fxKey(spec.name);
       if (!sheet || !this.scene.textures.exists(key)) continue;
       for (let index = 0; index < spec.count; index++) {
         const x = index * (WORLD_WIDTH / spec.count) + 80;
@@ -422,8 +395,8 @@ export class Backdrop {
     }
 
     if (sceneId === 'frost') {
-      const key = 'hd2d2-frost-fx-lantern_flicker';
-      const sheet = sceneSpec.sheets.find((item) => item.name === 'lantern_flicker');
+      const key = this.fxKey('lantern_flicker');
+      const sheet = this.fxSheet('lantern_flicker');
       if (sheet && this.scene.textures.exists(key)) {
         const x = 736 * 2;
         const y = HEIGHT * 1.13 - 540 * 2 + 359 * 2;
@@ -434,9 +407,9 @@ export class Backdrop {
       }
     }
 
-    const floaterCount = floaterCounts[sceneId] ?? 0;
-    const floaterSpec = sceneSpec.sheets.find((item) => item.name === 'floating_rock_bob');
-    const floaterKey = `hd2d2-${sceneId}-fx-floating_rock_bob`;
+    const floaterCount = this.biome.floaters ?? 0;
+    const floaterSpec = this.fxSheet('floating_rock_bob');
+    const floaterKey = this.fxKey('floating_rock_bob');
     if (floaterSpec && this.scene.textures.exists(floaterKey)) {
       for (let index = 0; index < floaterCount; index++) {
         const x = (index + 0.5) * WORLD_WIDTH / floaterCount;
@@ -452,18 +425,22 @@ export class Backdrop {
   }
 
   private createParticles(backgroundLayer: Phaser.GameObjects.Layer, high: boolean): void {
-    for (const spec of particleSpecs[this.sceneId]) {
+    for (const spec of this.biome.particles) {
       const sheet = backdropAssets[this.sceneId].sheets.find((item) => item.name === spec.name);
-      const key = `hd2d2-${this.sceneId}-fx-${spec.name}`;
-      if (!sheet || !this.scene.textures.exists(key)) continue;
+      const key = `hd2d2-${this.textureId}-fx-${spec.name}`;
+      const fallbackKey = `hd2d2-${this.sceneId}-fx-${spec.name}`;
+      const particleSheet = biomeParticleSheet(this.biome, spec.name);
+      const textureKey = this.scene.textures.exists(key) ? key : fallbackKey;
+      const sheetData = particleSheet ?? sheet;
+      if (!sheetData || !this.scene.textures.exists(textureKey)) continue;
       const count = high ? spec.high : spec.low;
       for (let index = 0; index < count; index++) {
-        const image = this.scene.add.sprite(0, 0, key, 0).setScale(2);
+        const image = this.scene.add.sprite(0, 0, textureKey, 0).setScale(2);
         image.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
-        if (sheet.additive) image.setBlendMode(Phaser.BlendModes.ADD);
+        if (sheetData.additive) image.setBlendMode(Phaser.BlendModes.ADD);
         this.addAfter(backgroundLayer, 'mid2', image);
         const particle: AmbientParticle = {
-          image, spec, sheet, frame: 0,
+          image, spec, sheet: sheetData, frame: 0,
           x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 0, phase: 0,
         };
         this.resetParticle(particle, false);
@@ -492,7 +469,7 @@ export class Backdrop {
   }
 
   private createAtmosphere(backgroundLayer: Phaser.GameObjects.Layer, high: boolean): void {
-    const fog = fogSpecs[this.sceneId];
+    const fog = this.biome.fog;
     const bands = high ? fog.bands : fog.bands.slice(0, 1);
     if (this.scene.textures.exists('hd2d2-common-fog')) {
       for (let index = 0; index < bands.length; index++) {
@@ -507,7 +484,7 @@ export class Backdrop {
     }
 
     if (!high || !this.scene.textures.exists('hd2d2-common-godray')) return;
-    const spec = raySpecs[this.sceneId];
+    const spec = this.biome.rays;
     const sunX = WORLD_WIDTH * spec.origin.x;
     const sunY = HEIGHT * spec.origin.y;
     for (let index = 0; index < spec.count; index++) {
@@ -547,6 +524,11 @@ export class Backdrop {
         Math.min(MAX_VERTICAL_SHIFT, -camera.scrollY * parallax * 0.15));
       tile.y = baseY + verticalShift;
       this.verticalOffsets.set(spec.name, verticalShift);
+    }
+    if (this.extraLayer) {
+      const parallax = 0.22 * (this.reducedMotion ? 0.5 : 1) * (this.parallaxEnabled ? 1 : 0);
+      this.extraLayer.tilePositionX = Math.round(camera.scrollX * parallax / 2);
+      this.extraLayer.y = HEIGHT * 1.13 + this.verticalOffset('mid2');
     }
     for (let index = 0; index < this.clouds.length; index++) {
       const cloud = this.clouds[index]!;

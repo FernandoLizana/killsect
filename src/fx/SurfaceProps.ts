@@ -3,6 +3,8 @@ import { surfaceRadius } from '../planet';
 import type { TerrainBitmap } from '../terrain/TerrainBitmap';
 import type { Vec2 } from '../weapons/types';
 import type { LightRig } from './LightRig';
+import type { BiomeDef } from './biomes';
+import { biomeTextureId } from './biomeDerive';
 
 type PropFrame = { pivot?: { x: number; y: number } };
 type PropsData = { frames?: Record<string, PropFrame> };
@@ -50,17 +52,20 @@ export class SurfaceProps {
     private readonly lightRig: LightRig,
     protectedPositions: readonly ProtectedPosition[] = [],
     waterLevel?: number,
+    biome?: BiomeDef,
   ) {
-    planets.forEach((planet, planetIndex) => this.createPlanetProps(planet, planetIndex, protectedPositions, waterLevel));
+    planets.forEach((planet, planetIndex) => this.createPlanetProps(planet, planetIndex, protectedPositions, waterLevel, biome));
   }
 
-  private createPlanetProps(planet: TerrainBitmap, planetIndex: number, protectedPositions: readonly ProtectedPosition[], waterLevel?: number): void {
-    const sceneId = planet.artScene;
+  private createPlanetProps(planet: TerrainBitmap, planetIndex: number, protectedPositions: readonly ProtectedPosition[], waterLevel?: number, biome?: BiomeDef): void {
+    const sceneId = biome ? biomeTextureId(biome) : planet.artScene;
     const key = `hd2d2-${sceneId}-props`;
     const data = this.scene.registry.get(`hd2d2-${sceneId}-props-data`) as PropsData | undefined;
     if (!this.scene.textures.exists(key) || !data?.frames) return;
     const frames = Object.keys(data.frames);
     if (frames.length === 0) return;
+    const baseFrames = frames.filter((frame) => !frame.startsWith('proc_'));
+    const proceduralFrames = frames.filter((frame) => frame.startsWith('proc_'));
     const random = randomForSeed(planet.seed);
     const surfaceSamples = planet.isFlat ? planet.surfaceSamples(360, planet.seed, waterLevel)
       : planet.shape.kind === 'round' ? null : planet.surfaceSamples(360, planet.seed);
@@ -81,7 +86,9 @@ export class SurfaceProps {
       }
       if (!planet.isFlat && this.isReservedAngle(planet, angle, protectedPositions)) continue;
       if (planet.isFlat && sample && protectedPositions.some((position) => Math.hypot(position.x - sample.point.x, position.y - sample.point.y) < 70)) continue;
-      const frameName = frames[Math.floor(random() * frames.length)]!;
+      const chooseProcedural = proceduralFrames.length > 0 && random() > (biome?.props?.baseMix ?? 1);
+      const availableFrames = chooseProcedural ? proceduralFrames : baseFrames.length ? baseFrames : frames;
+      const frameName = availableFrames[Math.floor(random() * availableFrames.length)]!;
       const floating = frameName.startsWith('floating_') || frameName.includes('leaf') || frameName.includes('drop');
       let ground: Vec2;
       if (planet.isFlat) {

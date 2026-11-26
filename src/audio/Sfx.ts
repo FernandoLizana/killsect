@@ -1,4 +1,6 @@
 import { state } from '../config/matchConfig';
+import type { AmbientSoundId } from '../fx/biomes';
+import { createAmbientBed, type AmbientBed } from './ambient';
 import type { SpeciesId } from '../game/species';
 import type { VoiceId } from '../profile/playerProfile';
 import { playVoiceClip, preloadVoiceClips, type VoiceEvent } from './voiceClips';
@@ -46,10 +48,10 @@ class AudioEngine {
   private ambienceBus: GainNode | null = null;
   private replayMuted = false;
   private pageMuted = false;
-  private ambienceKind: 'bosque' | 'agua' | 'viento' | null = null;
-  private ambienceSource: AudioBufferSourceNode | null = null;
-  private ambienceFilter: BiquadFilterNode | null = null;
-  private ambienceGain: GainNode | null = null;
+  private ambienceKind: AmbientSoundId | null = null;
+  private ambienceAccent: 'chimes' | 'wind' | undefined;
+  private ambienceBed: AmbientBed | null = null;
+  private fadingAmbience: AmbientBed | null = null;
   private weaponLoad: Promise<void> | null = null;
   private readonly weaponBuffers = new Map<string, AudioBuffer>();
   private readonly pendingWeaponBuffers = new Map<string, ArrayBuffer>();
@@ -73,6 +75,10 @@ class AudioEngine {
       }
     };
     window.addEventListener('pointerdown', unlock); window.addEventListener('keydown', unlock);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.stopAmbience(false);
+      else this.startAmbience();
+    });
   }
 
   setMusic(music: 'menu' | 'game'): void { if (music !== this.music) { this.previous = this.music; this.music = music; this.transition = performance.now(); } }
@@ -86,10 +92,11 @@ class AudioEngine {
     if (this.context) this.updateBusVolumes(this.context);
     if (muted) { this.stopAllWeaponFlights(); this.stopVoices(); }
   }
-  setAmbience(kind: 'bosque' | 'agua' | 'viento' | null): void {
-    if (kind === this.ambienceKind && (kind === null || this.ambienceSource)) return;
+  setAmbience(kind: AmbientSoundId | null, accent?: 'chimes' | 'wind'): void {
+    if (kind === this.ambienceKind && accent === this.ambienceAccent && (kind === null || this.ambienceBed)) return;
     this.ambienceKind = kind;
-    this.stopAmbience();
+    this.ambienceAccent = accent;
+    this.stopAmbience(kind === null);
     if (kind) this.startAmbience();
   }
   setReplayMuted(muted: boolean): void {
@@ -168,34 +175,30 @@ class AudioEngine {
 
   private startAmbience(): void {
     const context = this.context; const kind = this.ambienceKind;
-    if (!context || !kind || this.ambienceSource) return;
+    if (!context || !kind || this.ambienceBed || document.hidden) return;
+    this.fadingAmbience?.dispose();
+    this.fadingAmbience = null;
     this.ensureBuses(context);
     try {
-      const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
-      const samples = buffer.getChannelData(0);
-      for (let index = 0; index < samples.length; index++) samples[index] = Math.random() * 2 - 1;
-      const source = context.createBufferSource(); const filter = context.createBiquadFilter(); const gain = context.createGain();
-      source.buffer = buffer; source.loop = true;
-      filter.type = kind === 'bosque' ? 'bandpass' : 'lowpass';
-      filter.frequency.value = kind === 'bosque' ? 1250 : kind === 'agua' ? 650 : 260;
-      filter.Q.value = kind === 'bosque' ? 0.5 : 0.7;
-      gain.gain.value = 0.035;
-      source.connect(filter); filter.connect(gain); gain.connect(this.ambienceBus!); source.start();
-      this.ambienceSource = source; this.ambienceFilter = filter; this.ambienceGain = gain;
+      this.ambienceBed = createAmbientBed(context, this.ambienceBus!, kind, this.ambienceAccent);
     } catch {
       this.stopAmbience();
     }
   }
 
-  private stopAmbience(): void {
-    const source = this.ambienceSource;
-    if (source) {
-      source.onended = null;
-      try { source.stop(); } catch { /* The ambient bed may already have stopped. */ }
-      source.disconnect();
+  private stopAmbience(fade = true): void {
+    const bed = this.ambienceBed;
+    const context = this.context;
+    this.ambienceBed = null;
+    if (bed && context) {
+      const now = context.currentTime;
+      const end = now + (fade ? 1.5 : 0);
+      bed.gain.gain.cancelScheduledValues(now);
+      bed.gain.gain.setValueAtTime(bed.gain.gain.value, now);
+      bed.gain.gain.linearRampToValueAtTime(0, end);
+      bed.dispose(end);
+      this.fadingAmbience = fade ? bed : null;
     }
-    this.ambienceFilter?.disconnect(); this.ambienceGain?.disconnect();
-    this.ambienceSource = null; this.ambienceFilter = null; this.ambienceGain = null;
   }
 
   private vibrate(intensity: number): void {

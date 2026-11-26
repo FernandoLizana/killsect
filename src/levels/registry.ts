@@ -8,6 +8,7 @@ export const FEATURED_LEVEL_IDS = [
   'grand-moss', 'long-island', 'peanut', 'clover', 'crescent', 'egg-pair',
   'prado-plano', 'islas-flotantes', 'cavernas',
   'marea-creciente', 'lunas-errantes', 'nucleo-acido',
+  'colmena-helada', 'desierto-vidrio', 'cueva-fungica', 'volcan-hormiguero',
 ] as const;
 
 const legacyLevel = (id: typeof LEGACY_LEVEL_IDS[number]): LevelDef => ({
@@ -181,6 +182,36 @@ export const levelDefs: readonly LevelDef[] = [
   {
     id: 'nucleo-acido', nameKey: 'levelAcidCore', descriptionKey: 'levelAcidCoreDesc',
     planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.6, cavePocket: 0.2, shape: { kind: 'lobed', lobes: 3, depth: 0.24 } }],
+    motion: [{ kind: 'rising-liquid', liquid: 'acid', startTurn: 3, every: 3, step: 110, max: 1500 }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2500, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'colmena-helada', biome: 'colmena-helada', nameKey: 'biomeFrozenHive', descriptionKey: 'biomeFrozenHiveDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.5, shape: { kind: 'lobed', lobes: 3, depth: 0.24 } }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2500, backgroundArtKey: 'bg-frost-rock',
+  },
+  {
+    id: 'desierto-vidrio', biome: 'desierto-vidrio', nameKey: 'biomeGlassDesert', descriptionKey: 'biomeGlassDesertDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3600, height: 1600 }, waterLevel: 1500,
+    terrain: [{ kind: 'ground', from: 0, to: 3600, base: 900, hills: 160, roughness: 4 }],
+    spawnRules: { minSeparation: 150, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'cueva-fungica', biome: 'cueva-fungica', nameKey: 'biomeFungalCave', descriptionKey: 'biomeFungalCaveDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3200, height: 1800 }, waterLevel: 1650,
+    terrain: [
+      { kind: 'ground', from: 0, to: 3200, base: 670, hills: 65, roughness: 7 },
+      { kind: 'island', x: 1600, y: 400, width: 1100, thickness: 150 },
+      { kind: 'cave', x: 430, y: 1140, rx: 260, ry: 210 },
+      { kind: 'cave', x: 1130, y: 1290, rx: 300, ry: 240 },
+      { kind: 'cave', x: 1980, y: 1130, rx: 330, ry: 220 },
+      { kind: 'cave', x: 2750, y: 1320, rx: 280, ry: 220 },
+    ],
+    spawnRules: { minSeparation: 150, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'volcan-hormiguero', biome: 'volcan-hormiguero', nameKey: 'biomeVolcanicNest', descriptionKey: 'biomeVolcanicNestDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.6, cavePocket: 0.2 }],
     motion: [{ kind: 'rising-liquid', liquid: 'acid', startTurn: 3, every: 3, step: 110, max: 1500 }],
     spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2500, backgroundArtKey: 'bg-dust-giant',
   },

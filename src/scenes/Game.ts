@@ -39,8 +39,8 @@ import { viewRandom } from '../fx/viewRandom';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
 import { Backdrop } from '../fx/Backdrop';
-import { hd2d2Scenes } from '../fx/hd2d2Scenes';
 import { biomeForLevel } from '../fx/biomes';
+import { prepareBiomeAssets } from '../fx/biomeDerive';
 import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
 import { isTouchDevice } from '../ui/device';
@@ -297,6 +297,8 @@ export class Game extends Phaser.Scene {
   private onlineServerEnded = false;
   private pendingOnlineTerminal: FlowEvent | null = null;
   private onlineRecoveryNeedsNextAction = false;
+  private sceneReady = false;
+  private creationGeneration = 0;
   private gravityAt = (pos: Vec2): Vec2 => this.terrain.gravityAt(pos);
   private get roundSeed(): number { return this.roundSeedBase + (this.round - 1) * 7919; }
 
@@ -305,6 +307,8 @@ export class Game extends Phaser.Scene {
   }
 
   init(data: { match?: MatchConfig; scheme?: unknown; scores?: number[]; round?: number; playlistOffset?: number; playlistAnchorId?: string; matchMs?: number; roundMs?: number; worldHalf?: number; suddenDeathStarted?: boolean; inventory?: Record<string, { ammo: number | 'infinite'; delay: number }>[]; actions?: TurnAction[]; replay?: Replay; stats?: TeamMatchStats[]; online?: boolean; roomCode?: string; playerToken?: string; playerId?: string; startPayload?: OnlineStartPayload; pendingOnlineActions?: TurnAction[]; pendingOnlineSnapshots?: PendingSnapshot[]; performanceLow?: boolean }): void {
+    this.sceneReady = false;
+    this.creationGeneration++;
     this.onlineGeneration++;
     this.match = structuredClone(data.match ?? state.match);
     if (!['classic', 'deathmatch', 'ffa'].includes(this.match.mode)) this.match.mode = 'classic';
@@ -372,7 +376,17 @@ export class Game extends Phaser.Scene {
   }
 
   create(): void {
-    sfx.setMusic('game'); sfx.stopAllWeaponFlights(); sfx.setReplayMuted(this.replay !== null); sfx.setAmbience(biomeForLevel(this.level).ambientSound); this.footstepAt = 0;
+    const generation = this.creationGeneration;
+    this.cameras.main.fadeOut(0);
+    this.events.once('shutdown', () => { this.creationGeneration++; this.sceneReady = false; });
+    void this.createMatchScene(generation);
+  }
+
+  private async createMatchScene(generation: number): Promise<void> {
+    const biome = biomeForLevel(this.level);
+    await prepareBiomeAssets(this, biome, effectiveQuality(this.game) === 'high' && !this.autoQualityDowngraded);
+    if (generation !== this.creationGeneration) return;
+    sfx.setMusic('game'); sfx.stopAllWeaponFlights(); sfx.setReplayMuted(this.replay !== null); sfx.setAmbience(biome.ambientSound, biome.ambientAccent); this.footstepAt = 0;
     this.events.once('shutdown', () => { sfx.stopAllWeaponFlights(); sfx.setAmbience(null); sfx.setReplayMuted(false); });
     this.legacyBackdropObjects.length = 0;
     this.worldLayer = this.add.layer();
@@ -425,12 +439,12 @@ export class Game extends Phaser.Scene {
       const waterLevel = flatBounds.top + (this.level.waterLevel ?? bounds.height);
       const flatWorld: FlatWorldState = { bounds: flatBounds, waterLevel, gravityStrength: this.level.gravity.strength };
       const terrain = new TerrainBitmap(this, CENTER, this.roundSeed, this.match.planetPreset, 1, 1,
-        { gravityStrength: this.level.gravity.strength, flat: { bounds, pieces: this.level.terrain ?? [] }, artScene: biomeForLevel(this.level).base });
+        { gravityStrength: this.level.gravity.strength, flat: { bounds, pieces: this.level.terrain ?? [] }, biome });
       this.terrain = new TerrainWorld([terrain], gravityWells, flatWorld);
     } else {
       this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
         { x: CENTER.x + definition.offset.x, y: CENTER.y + definition.offset.y }, this.roundSeed + definition.seedOffset, definition.preset, 1, 1,
-        { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape })), gravityWells);
+        { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape, biome: this.level.biome ? biome : undefined })), gravityWells);
     }
     if (this.match.mode === 'deathmatch') this.respawnSamples = this.level.gravity?.kind === 'flat'
       ? this.terrain.surfaceSamples(360, this.roundSeed).map(({ point, up, planetIndex }) => ({ point, up, planetIndex }))
@@ -457,7 +471,7 @@ export class Game extends Phaser.Scene {
     for (const hazard of this.level.hazards ?? []) {
       if (hazard.type === 'gravity-well') propHazards.push({ x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y });
     }
-    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards, this.terrain.waterLevel);
+    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards, this.terrain.waterLevel, this.level.biome ? biome : undefined);
     const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
@@ -670,7 +684,7 @@ export class Game extends Phaser.Scene {
       (this.worldHalf + cameraMarginX) * 2, (this.worldHalf + cameraMarginY) * 2).ignore(this.uiLayer);
     const backdropLayer = this.add.layer();
     const foregroundLayer = this.add.layer();
-    this.backdrop = new Backdrop(this, biomeForLevel(this.level).base, backdropLayer, foregroundLayer);
+    this.backdrop = new Backdrop(this, biome, backdropLayer, foregroundLayer);
     this.backdrop.setReducedMotion(state.settings.reducedMotion);
     this.backdrop.setParallaxEnabled(state.settings.backgroundParallax);
     this.backdrop.setParticleDensity(state.settings.particleDensity);
@@ -681,12 +695,11 @@ export class Game extends Phaser.Scene {
     const cameras = this.cameras.cameras;
     const backgroundCameraIndex = cameras.indexOf(backgroundCamera);
     if (backgroundCameraIndex > 0) cameras.unshift(...cameras.splice(backgroundCameraIndex, 1));
-    const sceneId = biomeForLevel(this.level).base;
     const highQuality = effectiveQuality(this.game) === 'high';
-    this.postFx = new PostFx(this, sceneId, this.cameras.main, backgroundCamera,
+    this.postFx = new PostFx(this, biome, this.cameras.main, backgroundCamera,
       highQuality && !this.autoQualityDowngraded, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
     this.cameraRig.setReducedMotion(state.settings.reducedMotion);
-    if (!highQuality) this.backdrop.applyLowTint(hd2d2Scenes[sceneId].grade.highlightTint);
+    if (!highQuality) this.backdrop.applyLowTint(biome.lighting.grade.highlightTint);
     if (this.autoQualityDowngraded) {
       this.backdrop.setQuality(false);
       this.lightRig.setQuality(false);
@@ -796,6 +809,7 @@ export class Game extends Phaser.Scene {
     });
     this.refreshControlsHelp();
     this.showControlsFirstHint();
+    this.sceneReady = true;
     this.renderFrame(0, 0);
     if (this.online) {
       this.drawOnlineControls();
@@ -1048,6 +1062,7 @@ export class Game extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    if (!this.sceneReady) return;
     this.updatePad(delta);
     if (this.weaponMenu?.isOpen && !this.canOpenWeaponMenu()) this.weaponMenu.close();
     this.updatePerfOverlay(delta);
@@ -2363,7 +2378,9 @@ export class Game extends Phaser.Scene {
       }
     }
     const next = dueMotions(motions, turn + 1).map((index) => motions[index]!);
-    const labels = [...new Set(next.map((motion) => t(motion.kind === 'rising-liquid' ? 'motionWaterWarning' : motion.kind === 'bend' ? 'motionBendWarning' : 'motionDriftWarning')))];
+    const labels = [...new Set(next.map((motion) => t(motion.kind === 'rising-liquid' ?
+      this.level.biome === 'volcan-hormiguero' ? 'motionLavaWarning' : 'motionWaterWarning' :
+      motion.kind === 'bend' ? 'motionBendWarning' : 'motionDriftWarning')))];
     this.motionWarning.setText(labels.length ? `${labels.join(' ')} 1 ${t('motionTurn')}` : '').setVisible(labels.length > 0);
     if (changed) {
       this.cameraRig?.shake(220, 0.006);
@@ -3212,8 +3229,9 @@ export class Game extends Phaser.Scene {
     }
     const acidCenter = this.terrain.planets[0]?.center;
     if (acidCenter && this.levelMotion.acidRadius > 0) {
-      g.fillStyle(0x9acf26, 0.25).fillCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
-      g.lineStyle(5, 0xcaff45, 0.9).strokeCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
+      const liquid = biomeForLevel(this.level).liquid;
+      g.fillStyle(liquid?.color ?? 0x9acf26, 0.25).fillCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
+      g.lineStyle(5, liquid?.glow ?? 0xcaff45, 0.9).strokeCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
     }
     if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') {
       g.lineStyle(8, 0xff796a, 0.55).strokeRect(CENTER.x - this.worldHalf, CENTER.y - this.worldHalf, this.worldHalf * 2, this.worldHalf * 2);
@@ -3232,8 +3250,9 @@ export class Game extends Phaser.Scene {
     const bottom = top + height;
     graphics.clear();
     if (flat.waterLevel < bottom) {
-      graphics.fillStyle(0x167da2, 0.38).fillRect(left, flat.waterLevel, width, bottom - flat.waterLevel);
-      graphics.lineStyle(4, 0x7cecff, 0.82).beginPath();
+      const liquid = biomeForLevel(this.level).liquid;
+      graphics.fillStyle(liquid?.color ?? 0x167da2, 0.38).fillRect(left, flat.waterLevel, width, bottom - flat.waterLevel);
+      graphics.lineStyle(4, liquid?.foam ?? 0x7cecff, 0.82).beginPath();
       const step = Math.max(12, width / 160);
       const phase = time * 0.001;
       graphics.moveTo(left, flat.waterLevel + Math.sin(left * 0.009 + phase) * 3);

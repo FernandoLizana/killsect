@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { artKey } from '../assets/art';
 import { state } from '../config/matchConfig';
 import { Backdrop } from '../fx/Backdrop';
+import { biomes } from '../fx/biomes';
 
 export interface MenuBackdrop {
   detailLayer: Phaser.GameObjects.Layer;
@@ -13,7 +14,7 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
   const backgroundLayer = scene.add.layer().setDepth(-10);
   const foregroundLayer = scene.add.layer().setDepth(-9).setVisible(false);
   const detailLayer = scene.add.layer().setDepth(-1);
-  const backdrop = new Backdrop(scene, 'moss', backgroundLayer, foregroundLayer, false);
+  const backdrop = new Backdrop(scene, biomes.musgo!, backgroundLayer, foregroundLayer, false);
   const applySettings = (): void => {
     backdrop.setParallaxEnabled(state.settings.backgroundParallax);
     backdrop.setParticleDensity(state.settings.particleDensity);
