@@ -1,6 +1,8 @@
 import { t, type TextKey } from '../i18n';
 import { stateHash } from '../game/TurnAction';
 import { applySchemePreset, sanitizeScheme, type SchemeArsenalPresetId, type SchemeDef, type SchemePresetId, type SchemeWeaponId } from './scheme';
+import { biomes } from '../fx/biomes';
+import { BIOME_CHOICES, BIOME_IDS, type BiomeChoice, type BiomeId } from '../fx/biomeIds';
 import type { SchemeIconId } from '../ui/schemeIcons';
 
 type Row = { group: TextKey; label: TextKey; path: string; values: readonly (string | number | boolean)[]; labels?: Partial<Record<string, TextKey>> };
@@ -99,12 +101,14 @@ export function schemeSummary(scheme: SchemeDef): { icon: SchemeIconId; label: s
   const ammoLabel: Record<SchemeDef['startingAmmo'], TextKey> = { scheme: 'schemeAmmoRule', infinite: 'schemeInfiniteAmmo', 'one-each': 'schemeOneEach' };
   const damageLabel: Record<SchemeDef['damagePct'], string> = { 50: '0.5', 75: '0.75', 100: '1', 150: '1.5', 200: '2' };
   const weaponCount = Object.values(scheme.weapons).filter((weapon) => weapon.enabled).length;
+  const world = scheme.biome === 'auto' ? t('worldAuto') : scheme.biome === 'random' ? t('random') : t(biomes[scheme.biome].nameKey as TextKey);
   const summary: { icon: SchemeIconId; label: string }[] = [
     { icon: 'clock', label: `${scheme.turnTimeSec} s` }, { icon: 'heart', label: String(scheme.startingHp) },
     { icon: 'burst', label: `×${damageLabel[scheme.damagePct]}` }, { icon: 'wind', label: t(windLabel[scheme.wind]) },
     { icon: 'crate', label: t(crateLabel[scheme.crates]) }, { icon: 'target', label: t(ammoLabel[scheme.startingAmmo]) },
     { icon: 'swords', label: `${weaponCount} ${t('schemeWeaponsShort')}` },
     { icon: 'wind', label: `${t('schemeLevelMotion')}: ${t(scheme.levelMotion)}` },
+    { icon: 'planet', label: `${t('world')}: ${world}` },
   ];
   if (scheme.onlineMode === 'deathmatch') summary.push({ icon: 'target', label: `${t('modeDeathmatch')} · ${t('killTarget')}: ${scheme.killTarget}` });
   return summary;
@@ -120,6 +124,19 @@ function escapeMarkup(value: string): string {
 
 export function schemeSummaryHtml(scheme: SchemeDef, iconSources: Record<SchemeIconId, string>): string {
   return `<div class="scheme-summary">${schemeSummary(scheme).map(({ icon, label }) => `<span class="scheme-chip"><img src="${escapeMarkup(iconSources[icon])}" alt="" width="16" height="16">${escapeMarkup(label)}</span>`).join('')}</div>`;
+}
+
+export function schemeBiomePickerHtml(scheme: SchemeDef, autoBiomeId: BiomeId, readOnly = false): string {
+  const choices = BIOME_CHOICES.map((choice: BiomeChoice) => {
+    const biome = choice === 'auto' ? biomes[autoBiomeId] : choice === 'random' ? null : biomes[choice];
+    const label = choice === 'auto' ? `${t('worldAuto')} · ${t(biomes[autoBiomeId].nameKey as TextKey)}` :
+      choice === 'random' ? t('random') : t(biome!.nameKey as TextKey);
+    const background = biome
+      ? `linear-gradient(180deg, #${(biome.recolor?.sky?.top ?? biome.lighting.ambient).toString(16).padStart(6, '0')} 0 48%, #${(biome.recolor?.ramp[2] ?? biome.farTint).toString(16).padStart(6, '0')} 49%, #${(biome.recolor?.ramp[3] ?? biome.lighting.glow).toString(16).padStart(6, '0')} 100%)`
+      : `linear-gradient(90deg, ${BIOME_IDS.slice(0, 8).map((id, index) => `#${(biomes[id].recolor?.sky?.top ?? biomes[id].lighting.ambient).toString(16).padStart(6, '0')} ${index * 12.5}% ${(index + 1) * 12.5}%`).join(', ')})`;
+    return `<button type="button" class="biome-choice${scheme.biome === choice ? ' selected' : ''}" data-biome-choice="${choice}" aria-label="${escapeMarkup(label)}" title="${escapeMarkup(label)}" aria-pressed="${scheme.biome === choice}" ${readOnly ? 'disabled' : ''}><span class="biome-thumb" style="background:${background}"></span><span>${escapeMarkup(label)}</span></button>`;
+  }).join('');
+  return `<section class="biome-choice-panel"><h3>${escapeMarkup(t('world'))}</h3><div class="biome-picker">${choices}</div></section>`;
 }
 
 export function schemePresetCardsHtml(scheme: SchemeDef, iconSources: Record<SchemeIconId, string>): string {

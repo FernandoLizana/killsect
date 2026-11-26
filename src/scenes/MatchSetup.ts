@@ -11,11 +11,13 @@ import { FEATURED_LEVEL_IDS, getLevelDef, levelDefs } from '../levels/registry';
 import type { LevelDef } from '../levels/LevelDef';
 import { matchRandom } from '../game/Random';
 import { getSpeciesDef, SPECIES_IDS } from '../game/species';
+import { insectPreviewTexture } from '../game/Insect';
 import { profileState, saveProfile, TEAM_TRIMS, trimHex } from '../profile/playerProfile';
-import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
+import { profileEditorHtml, randomizeProfileTeam, refreshProfilePreview, updateProfileField } from '../profile/profileEditor';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources } from '../ui/schemeIcons';
-import { biomeForLevel } from '../fx/biomes';
+import { biomeForLevel, biomes, resolveBiomeForLevel } from '../fx/biomes';
+import { BIOME_IDS, type BiomeChoice, type BiomeId } from '../fx/biomeIds';
 import { teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
@@ -36,6 +38,8 @@ export class MatchSetup extends MenuScene {
   private showingProfile = false;
   private showingOptions = false;
   private levelFilter: 'planets' | 'flat' = 'planets';
+  private biomeFilter: BiomeId | 'all' = 'all';
+  private livingOnly = false;
   private carouselDragX: number | null = null;
   constructor() { super('MatchSetup'); }
   create(): void {
@@ -89,9 +93,9 @@ export class MatchSetup extends MenuScene {
     }
     this.button(200, 500, 78, 76, '◀', () => this.changeLevel(-1));
     this.button(860, 500, 78, 76, '▶', () => this.changeLevel(1));
-    this.text(530, 580, t(biome.nameKey as TextKey), 16, '#ffffff').setBackgroundColor('#182736').setPadding(8, 3, 8, 3);
+    const biomeLabel = this.text(530, 580, t(biome.nameKey as TextKey), 16, '#ffffff').setBackgroundColor('#182736').setPadding(8, 3, 8, 3);
     this.text(530, 385, t(level.nameKey as TextKey), 30, '#72e0cb');
-    this.text(530, 615, t(level.descriptionKey as TextKey), 19);
+    this.text(530, 615, this.pickerLevels().length ? t(level.descriptionKey as TextKey) : t('noMatchingLevels'), 19);
     if (level.motion?.length) {
       const icons = [...new Set(level.motion.map((motion) => motion.kind === 'rising-liquid' ? '≈' : motion.kind === 'drift' ? '☾' : '∿'))].join(' ');
       this.text(530, 640, `${icons} ${t('levelLiving')}`, 18, '#72e0cb');
@@ -102,18 +106,20 @@ export class MatchSetup extends MenuScene {
     const gravity = level.gravity?.kind === 'flat' ? level.gravity.strength : Math.round(level.planets.reduce((sum, planet) => sum + (planet.gravityStrength ?? presets[planet.preset].gravityStrength), 0) / level.planets.length);
     this.text(530, 670, level.gravity?.kind === 'flat' ? `${t('gravityHint')}: ${gravity}` : `${t('levelPlanetCount')}: ${level.planets.length}  ·  ${t('gravityHint')}: ${gravity}`, 20);
     this.text(530, 695, `${t('seed')}: ${state.match.planetSeed}  ·  ${levelDefs.findIndex((entry) => entry.id === level.id) + 1}/${levelDefs.length}`, 19);
-    this.button(420, 730, 180, 36, t('levelPlanetCount'), () => this.setLevelFilter('planets'));
-    this.button(640, 730, 180, 36, t('levelFlatFilter'), () => this.setLevelFilter('flat'));
-    this.button(390, 785, 230, 60, t('random'), () => this.randomLevel());
-    this.button(670, 785, 280, 60, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); });
+    this.renderPickerFilters(biomeLabel);
+    this.renderWorldPicker(level);
     this.renderTeamEditor();
     this.text(960, 895, `${t('schemeHp')}: ${state.scheme.startingHp}  ·  ${t('schemeTurnTime')}: ${state.scheme.turnTimeSec}s  ·  ${t('schemeWins')}: ${state.match.winsRequired}  ·  ${t('schemeRoundTime')}: ${state.match.matchTimeSec || t('off')}`, 23);
-    this.button(230, 1010, 220, 75, t('back'), () => this.back());
-    this.button(650, 1010, 320, 75, t('profile'), () => { this.showingProfile = true; this.refresh(); });
-    this.button(1130, 1010, 370, 75, t('schemeEditor'), () => { this.showingOptions = true; this.refresh(); });
+    this.button(230, 1010, 220, 75, t('back'), () => this.back(), undefined, true);
+    this.button(650, 1010, 320, 75, t('profile'), () => { this.showingProfile = true; this.refresh(); }, undefined, true);
+    this.button(1130, 1010, 370, 75, t('schemeEditor'), () => { this.showingOptions = true; this.refresh(); }, undefined, true);
     this.button(1660, 1010, 350, 90, t('start'), () => this.fadeOut(() => {
-      saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match: structuredClone(state.match), scheme: structuredClone(state.scheme) });
-    }));
+      const scheme = structuredClone(state.scheme);
+      const match = structuredClone(state.match);
+      if (scheme.biome === 'random') scheme.biome = resolveBiomeForLevel(getLevelDef(match.levelId), scheme.biome, match.planetSeed).id;
+      match.scheme = scheme;
+      saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match, scheme });
+    }), undefined, true);
   }
   private renderModeSelector(): void {
     setupModes.forEach((mode, index) => {
@@ -238,45 +244,148 @@ export class MatchSetup extends MenuScene {
       state.match.planetSeed + planet.seedOffset, planet.preset, scale, 0.3,
       { gravityStrength: planet.gravityStrength, caveDensity: planet.caveDensity, cavePocket: planet.cavePocket, radiusScale: planet.radiusScale, shape: planet.shape, biome: level.biome ? biomeForLevel(level) : undefined }));
   }
+  private renderPickerFilters(biomeLabel: Phaser.GameObjects.Text): void {
+    this.button(355, 735, 180, 42, `${this.levelFilter === 'planets' ? '◆ ' : ''}${t('levelPlanets')}`, () => this.setLevelFilter('planets'), undefined, true);
+    this.button(555, 735, 180, 42, `${this.levelFilter === 'flat' ? '◆ ' : ''}${t('levelFlatFilter')}`, () => this.setLevelFilter('flat'), undefined, true);
+    this.button(770, 735, 170, 42, `${this.livingOnly ? '◆ ' : ''}${t('levelLiving')}`, () => { this.livingOnly = !this.livingOnly; this.applyPickerFilters(); }, undefined, true);
+    this.button(390, 781, 230, 48, t('random'), () => this.randomLevel(), undefined, true);
+    this.button(670, 781, 280, 48, `${t('playlist')}: ${t(state.match.playlist ? 'on' : 'off')}`, () => { state.match.playlist = !state.match.playlist; this.changed(); }, undefined, true);
+    const choices: (BiomeId | 'all')[] = ['all', ...BIOME_IDS];
+    choices.forEach((choice, index) => {
+      const row = Math.floor(index / 9); const column = index % 9;
+      const x = 530 + (column - 4) * 74;
+      const y = row === 0 ? 833 : 871;
+      const name = choice === 'all' ? t('allBiomes') : t(biomes[choice].nameKey as TextKey);
+      const abbreviation = name.trim().split(/\s+/).length > 1
+        ? name.trim().split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toLocaleUpperCase()
+        : name.slice(0, 2).toLocaleUpperCase();
+      const selected = this.biomeFilter === choice;
+      const chip = this.button(x, y, 68, 32, `${selected ? '◆ ' : ''}${abbreviation}`, () => {
+        this.biomeFilter = choice;
+        this.applyPickerFilters();
+      }, () => biomeLabel.setText(name), true);
+      const biome = choice === 'all' ? biomeForLevel(getLevelDef(state.match.levelId)) : biomes[choice];
+      const swatch = this.add.graphics();
+      swatch.fillStyle(biome.recolor?.sky?.top ?? biome.lighting.ambient).fillRect(-29, 11, 12, 8);
+      swatch.fillStyle(biome.recolor?.ramp[2] ?? biome.farTint).fillRect(-29, 19, 12, 4);
+      chip.add(swatch);
+      chip.setData('biomeFilterName', name);
+    });
+  }
+  private renderWorldPicker(level: LevelDef): void {
+    const worldLabel = this.text(300, 940, `${t('world')}: ${this.biomeChoiceName(state.scheme.biome, level)}`, 18, '#ffcf6b');
+    const choices: BiomeChoice[] = ['auto', 'random', ...BIOME_IDS];
+    choices.forEach((choice, index) => {
+      const label = this.biomeChoiceName(choice, level);
+      const chip = this.button(510 + index * 64, 940, 58, 44, '', () => {
+        state.scheme.biome = choice;
+        state.scheme.id = 'custom';
+        this.changed();
+      }, () => worldLabel.setText(`${t('world')}: ${label}`), true);
+      chip.setData('worldChoice', choice);
+      const graphics = this.add.graphics();
+      if (choice === 'random') {
+        BIOME_IDS.forEach((id, swatchIndex) => {
+          const biome = biomes[id];
+          graphics.fillStyle(biome.recolor?.sky?.top ?? biome.lighting.ambient).fillRect(-24 + swatchIndex * 3, -13, 3, 16);
+          graphics.fillStyle(biome.recolor?.ramp[2] ?? biome.farTint).fillRect(-24 + swatchIndex * 3, 3, 3, 10);
+        });
+      } else {
+        const biome = choice === 'auto' ? biomeForLevel(level) : biomes[choice];
+        const ramp = biome.recolor?.ramp ?? [biome.lighting.ambient, biome.farTint, biome.farTint, biome.lighting.glow];
+        const sky = biome.recolor?.sky;
+        graphics.fillStyle(sky?.top ?? biome.lighting.ambient).fillRect(-24, -13, 48, 16);
+        graphics.fillStyle(ramp[2]).fillRect(-24, 3, 48, 10);
+        graphics.fillStyle(ramp[3]).fillRect(-24, 0, 10, 4).fillRect(-4, 1, 13, 3).fillRect(15, -1, 9, 5);
+      }
+      if (choice === state.scheme.biome) graphics.lineStyle(3, 0xffcf6b).strokeRect(-27, -18, 54, 36);
+      chip.add(graphics);
+    });
+  }
+  private biomeChoiceName(choice: BiomeChoice, level: LevelDef): string {
+    if (choice === 'auto') return `${t('worldAuto')} (${t(biomeForLevel(level).nameKey as TextKey)})`;
+    if (choice === 'random') return t('random');
+    return t(biomes[choice].nameKey as TextKey);
+  }
   private changeLevel(direction: number): void {
-    const levels = levelDefs.filter((level) => (level.gravity?.kind === 'flat') === (this.levelFilter === 'flat'));
+    const levels = this.pickerLevels();
+    if (!levels.length) return;
     const index = levels.findIndex((level) => level.id === state.match.levelId);
-    const nextIndex = (index + direction + levels.length) % levels.length;
+    const nextIndex = index < 0 ? direction < 0 ? levels.length - 1 : 0 : (index + direction + levels.length) % levels.length;
     const level = levels[nextIndex]!;
-    state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
+    this.selectLevel(level);
     this.changed();
   }
   private setLevelFilter(filter: 'planets' | 'flat'): void {
     this.levelFilter = filter;
-    const level = levelDefs.find((entry) => (entry.gravity?.kind === 'flat') === (filter === 'flat'));
-    if (level) { state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium'; }
+    this.applyPickerFilters();
+  }
+  private pickerLevels(): LevelDef[] {
+    return levelDefs.filter((level) => (level.gravity?.kind === 'flat') === (this.levelFilter === 'flat'))
+      .filter((level) => !this.livingOnly || Boolean(level.motion?.length))
+      .filter((level) => this.biomeFilter === 'all' || biomeForLevel(level).id === this.biomeFilter)
+      .sort((left, right) => BIOME_IDS.indexOf(biomeForLevel(left).id) - BIOME_IDS.indexOf(biomeForLevel(right).id) || levelDefs.indexOf(left) - levelDefs.indexOf(right));
+  }
+  private applyPickerFilters(): void {
+    const levels = this.pickerLevels();
+    if (levels.length && !levels.some((level) => level.id === state.match.levelId)) this.selectLevel(levels[0]!);
     this.changed();
+  }
+  private selectLevel(level: LevelDef): void {
+    state.match.levelId = level.id;
+    state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
   }
   private randomLevel(): void {
     const seed = Math.floor(Math.random() * 0x7fffffff);
-    const selected = FEATURED_LEVEL_IDS[Math.floor(matchRandom(seed, 0, 31)() * FEATURED_LEVEL_IDS.length)] ?? FEATURED_LEVEL_IDS[0];
-    const level = getLevelDef(selected);
-    state.match.planetSeed = seed; state.match.levelId = level.id; state.match.planetPreset = level.planets[0]?.preset ?? 'medium';
-    this.levelFilter = level.gravity?.kind === 'flat' ? 'flat' : 'planets';
+    const featured = new Set<string>(FEATURED_LEVEL_IDS);
+    const candidates = this.pickerLevels().filter((level) => featured.has(level.id));
+    const levels = candidates.length ? candidates : this.pickerLevels();
+    if (!levels.length) return;
+    const level = levels[Math.floor(matchRandom(seed, 0, 31)() * levels.length)]!;
+    state.match.planetSeed = seed;
+    this.selectLevel(level);
     this.changed();
   }
   private renderProfileEditor(): void {
     this.panel(960, 555, 1660, 950);
+    const previewImage = (team: typeof profileState.teams[number], slot: number): string => insectPreviewTexture(this, team.species, trimHex(team.color), team.insectAccessories?.[slot] ?? team.accessory);
     const dom = this.add.dom(960, 540).createFromHTML(`<style>
       .profile-modal{box-sizing:border-box;width:1560px;height:870px;overflow:auto;background:#0b1220;color:#eef3e6;font:24px ${FONT_UI};padding:28px;border:3px solid #5a3d2b;border-radius:6px}
       .profile-modal h2{text-align:center;color:#72e0cb;font-family:${FONT_TITLE};margin:0 0 16px}.profile-editor>label,.profile-team label{display:flex;flex-direction:column;gap:6px;font-size:19px;text-align:left}
       .profile-editor input,.profile-editor select{box-sizing:border-box;width:100%;height:54px;border:2px solid #5a3d2b;border-radius:4px;background:#0b1220;color:#eef3e6;font-size:21px;padding:8px 12px}
       .profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}.profile-team{display:grid;grid-template-columns:1fr 1fr;gap:12px;border:2px solid #5a3d2b;border-radius:4px;padding:16px}.profile-team legend{font-size:23px;color:#72e0cb}
       .profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:9px}.profile-insects strong{grid-column:1/-1}.profile-insects button,.profile-close{min-height:56px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:21px;cursor:pointer}
+      .profile-accessories{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.profile-accessories strong{grid-column:1/-1}.profile-accessories label{font-size:15px!important}.profile-accessories select{height:48px!important;font-size:15px!important;padding:4px!important}
+      .profile-preview{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;min-height:120px;align-items:end;padding:8px 10px 0;border-radius:5px;border-bottom:5px solid #536a3c;background:linear-gradient(transparent 62%,#435b37 63%,#35492e 100%)}.profile-preview-bug{display:flex;flex-direction:column;align-items:center;justify-content:end;min-width:0;animation:profile-bob 1.8s ease-in-out infinite}.profile-preview-bug:nth-child(2n){animation-delay:-.9s}.profile-preview-bug img{width:62px;height:76px;object-fit:contain;image-rendering:pixelated}.profile-preview-bug small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}@keyframes profile-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+      ${state.settings.reducedMotion ? '.profile-preview-bug{animation:none}' : ''}
       .profile-insects button:hover,.profile-close:hover{border-color:#8fd16a}.profile-modal button:focus-visible,.profile-modal input:focus-visible,.profile-modal select:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}
       .profile-close{display:block;width:220px;margin:18px auto 0}
-    </style><main class="profile-modal"><h2>${t('profile')}</h2>${profileEditorHtml(profileState)}<button class="profile-close" type="button" data-profile-close>${t('profileDone')}</button></main>`).setOrigin(0.5);
+    </style><main class="profile-modal"><h2>${t('profile')}</h2>${profileEditorHtml(profileState, previewImage)}<button class="profile-close" type="button" data-profile-close>${t('profileDone')}</button></main>`).setOrigin(0.5);
     this.layer.add(dom);
     const root = dom.node as HTMLElement;
     const edit = (event: Event): void => {
-      const input = event.target as HTMLInputElement | HTMLSelectElement;
+      const target = event.target as HTMLElement;
+      const victoryPreset = target.closest<HTMLSelectElement>('[data-profile-victory]');
+      if (victoryPreset) {
+        const index = Number(victoryPreset.dataset.profileVictory);
+        const input = root.querySelector<HTMLInputElement>(`[name="profile.team.${index}.victoryLine"]`);
+        if (input) {
+          input.value = victoryPreset.value; updateProfileField(profileState, input.name, input.value);
+          this.syncProfileToMatch(); saveProfile(); saveMatch(); refreshProfilePreview(root, profileState, index, previewImage);
+        }
+        return;
+      }
+      const input = target as HTMLInputElement | HTMLSelectElement;
       if (!input.name?.startsWith('profile.')) return;
       updateProfileField(profileState, input.name, input.value); this.syncProfileToMatch(); saveProfile(); saveMatch();
+      const teamIndex = Number(input.name.match(/^profile\.team\.([01])\./)?.[1]);
+      if (Number.isInteger(teamIndex) && profileState.teams[teamIndex]) {
+        if (input.name.endsWith('.victoryLine')) {
+          const preset = root.querySelector<HTMLSelectElement>(`[data-profile-victory="${teamIndex}"]`);
+          if (preset) preset.value = Array.from(preset.options).some((option) => option.value && option.value === input.value) ? input.value : '';
+        }
+        refreshProfilePreview(root, profileState, teamIndex, previewImage);
+      }
     };
     root.addEventListener('input', edit); root.addEventListener('change', edit);
     root.addEventListener('click', (event) => {
@@ -289,6 +398,7 @@ export class MatchSetup extends MenuScene {
           const input = root.querySelector<HTMLInputElement>(`[name="profile.team.${index}.insect.${slot}"]`);
           if (input) input.value = name;
         });
+        refreshProfilePreview(root, profileState, index, previewImage);
       } else if (target.closest('[data-profile-close]')) {
         this.showingProfile = false; this.syncProfileToMatch(); saveProfile(); saveMatch(); this.refresh();
       }

@@ -23,11 +23,15 @@ export interface TeamProfile {
   color: TeamTrim;
   insectNames: string[];
   accessory: AccessoryId;
+  insectAccessories?: AccessoryId[];
+  victoryLine?: string;
   tombstone: TombstoneId;
   emblem: { icon: EmblemIcon; color: TeamTrim };
   voice: VoiceId;
 }
 export interface PlayerProfile { playerName: string; teams: TeamProfile[]; activeTeam: number }
+
+// JSON.stringify with four fully populated teams (16-character names, 40-character lines and long IDs): 1822 characters; online payload: 481.
 
 export const INSECT_NAMES: readonly [string, string][] = [
   ['Bicho Chispa', 'Bug Spark'], ['Don Zumbido', 'Buzz Biscuit'], ['Pata Pícara', 'Prank Peeper'], ['Doña Miga', 'Lady Crumb'],
@@ -65,14 +69,23 @@ function cleanText(value: unknown, max: number): string {
 function cleanTeam(value: unknown, fallback: TeamProfile): TeamProfile {
   const data = record(value); const emblem = record(data.emblem);
   const insectNames = Array.isArray(data.insectNames) ? data.insectNames.slice(0, 4).map((name) => cleanText(name, 16)) : [];
+  const insectAccessories: AccessoryId[] | undefined = Array.isArray(data.insectAccessories) ? [] : undefined;
+  if (insectAccessories && Array.isArray(data.insectAccessories)) {
+    data.insectAccessories.slice(0, 4).forEach((accessory, index) => {
+      if (ACCESSORY_IDS.includes(accessory as AccessoryId)) insectAccessories[index] = accessory as AccessoryId;
+    });
+  }
   while (insectNames.length < 4) insectNames.push('');
   const name = cleanText(data.name, 16);
+  const victoryLine = cleanText(data.victoryLine, 40);
   return {
     name: name.length >= 3 ? name : fallback.name,
     species: choice(data.species, SPECIES_IDS, fallback.species),
     color: choice(data.color, TEAM_TRIMS, fallback.color),
     insectNames,
     accessory: choice(data.accessory, ACCESSORY_IDS, fallback.accessory),
+    ...(insectAccessories ? { insectAccessories } : {}),
+    ...(victoryLine ? { victoryLine } : {}),
     tombstone: choice(data.tombstone, TOMBSTONE_IDS, fallback.tombstone),
     emblem: { icon: choice(emblem.icon, EMBLEM_ICONS, fallback.emblem.icon), color: choice(emblem.color, TEAM_TRIMS, fallback.emblem.color) },
     voice: choice(data.voice, VOICE_IDS, fallback.voice),
@@ -109,20 +122,20 @@ export function saveProfile(): void {
 }
 export function trimHex(color: TeamTrim): number { return TRIM_COLORS[color]; }
 export function randomizeInsectNames(team: TeamProfile, language: 'es' | 'en'): void {
-  const allFilled = team.insectNames.slice(0, 4).every(Boolean);
-  for (let index = 0; index < 4; index++) {
-    if (allFilled || !team.insectNames[index]) {
-      const [spanish, english] = INSECT_NAMES[Math.floor(Math.random() * INSECT_NAMES.length)];
-      team.insectNames[index] = language === 'es' ? spanish : english;
-    }
+  const names = [...INSECT_NAMES];
+  for (let index = names.length - 1; index > 0; index--) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [names[index], names[swap]] = [names[swap]!, names[index]!];
   }
+  team.insectNames.splice(0, 4, ...names.slice(0, 4).map(([spanish, english]) => language === 'es' ? spanish : english));
 }
 export function profilePayload(profile: PlayerProfile, activeTeam = profile.activeTeam): Record<string, unknown> {
   const safe = sanitizeProfile(profile); const team = safe.teams[activeTeam] ?? safe.teams[0];
   return {
     playerName: safe.playerName,
     team: { name: team.name, species: team.species, color: team.color, insectNames: [...team.insectNames], accessory: team.accessory,
-      tombstone: team.tombstone, emblem: { icon: team.emblem.icon, color: team.emblem.color }, voice: team.voice },
+      insectAccessories: Array.from({ length: 4 }, (_, index) => team.insectAccessories?.[index] ?? team.accessory),
+      victoryLine: team.victoryLine ?? '', tombstone: team.tombstone, emblem: { icon: team.emblem.icon, color: team.emblem.color }, voice: team.voice },
   };
 }
 export function teamFromPayload(value: unknown): TeamProfile | null {

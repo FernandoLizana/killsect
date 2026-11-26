@@ -1,15 +1,19 @@
 import Phaser from 'phaser';
 import { defaultMatch, saveMatch, state, type PlanetPreset } from '../config/matchConfig';
 import { applySchemeToMatch, saveScheme, sanitizeScheme } from '../config/scheme';
-import { cycleSchemeField, schemeEditorHtml, schemeFingerprint, schemePresetCardsHtml, schemeSummaryHtml, selectSchemePreset } from '../config/schemeEditor';
+import { cycleSchemeField, schemeBiomePickerHtml, schemeEditorHtml, schemeFingerprint, schemePresetCardsHtml, schemeSummaryHtml, selectSchemePreset } from '../config/schemeEditor';
 import { t, type TextKey } from '../i18n';
 import { getLevelDef, levelDefs } from '../levels/registry';
 import { OnlineApiError, normalizeRoomCode, onlineRequest, type OnlineRoom, type OnlineStartPayload, type PublicRoom } from '../online/api';
-import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex } from '../profile/playerProfile';
-import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../profile/profileEditor';
+import { profileState, profilePayload, saveProfile, teamFromPayload, trimHex, type TeamProfile } from '../profile/playerProfile';
+import { accessoryIcon, accessoryLabel, profileEditorHtml, randomizeProfileTeam, refreshProfilePreview, updateProfileField } from '../profile/profileEditor';
+import { insectPreviewTexture } from '../game/Insect';
+import { getSpeciesDef } from '../game/species';
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources, textureDataUrl } from '../ui/schemeIcons';
 import { weaponIconIds, type WeaponIconId } from '../ui/weaponIcons';
+import { BIOME_CHOICES, type BiomeChoice } from '../fx/biomeIds';
+import { biomeForLevel, resolveBiomeForLevel } from '../fx/biomes';
 
 const CODE_KEY = 'killsect.online.room';
 const TOKEN_KEY = 'killsect.online.token';
@@ -59,13 +63,28 @@ export class OnlineLobby extends Phaser.Scene {
   private transitionPending = false;
   private noticeTimer = 0;
   private guestResetKey = '';
+  private readonly previewImage = (team: TeamProfile, slot: number): string => insectPreviewTexture(this, team.species, trimHex(team.color), team.insectAccessories?.[slot] ?? team.accessory);
   private readonly onInput = (event: Event): void => {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
+    if (input instanceof HTMLSelectElement && input.dataset.profileVictory !== undefined) {
+      const index = Number(input.dataset.profileVictory);
+      const field = this.root.querySelector<HTMLInputElement>(`[name="profile.team.${index}.victoryLine"]`);
+      if (field) { field.value = input.value; updateProfileField(profileState, field.name, field.value); saveProfile(); }
+      return;
+    }
     if (input.name === 'playerName') {
       this.name = input.value; updateProfileField(profileState, 'profile.playerName', input.value); sessionStorage.setItem(NAME_KEY, this.name); saveProfile();
     }
     if (input.name?.startsWith('profile.')) {
       updateProfileField(profileState, input.name, input.value); this.name = profileState.playerName; sessionStorage.setItem(NAME_KEY, this.name); saveProfile();
+      const index = Number(input.name.match(/^profile\.team\.([01])\./)?.[1]);
+      if (Number.isInteger(index) && profileState.teams[index]) {
+        if (input.name.endsWith('.victoryLine')) {
+          const preset = this.root.querySelector<HTMLSelectElement>(`[data-profile-victory="${index}"]`);
+          if (preset) preset.value = Array.from(preset.options).some((option) => option.value && option.value === input.value) ? input.value : '';
+        }
+        refreshProfilePreview(this.root, profileState, index, this.previewImage);
+      }
     }
     if (input.name === 'roomName') this.roomName = input.value;
     if (input.name === 'roomCode') this.joinCode = input.value;
@@ -83,6 +102,7 @@ export class OnlineLobby extends Phaser.Scene {
         const input = this.root.querySelector<HTMLInputElement>(`[name="profile.team.${index}.insect.${slot}"]`);
         if (input) input.value = name;
       });
+      refreshProfilePreview(this.root, profileState, index, this.previewImage);
       return;
     }
     if (this.room && this.isHost) {
@@ -90,6 +110,7 @@ export class OnlineLobby extends Phaser.Scene {
       const killTarget = target.closest<HTMLButtonElement>('[data-online-kill-target]');
       const preset = target.closest<HTMLButtonElement>('[data-scheme-preset]');
       const field = target.closest<HTMLButtonElement>('[data-scheme-field]')?.dataset.schemeField;
+      const biomeChoice = target.closest<HTMLButtonElement>('[data-biome-choice]')?.dataset.biomeChoice;
       let changed = false;
       if (onlineMode === 'classic' || onlineMode === 'deathmatch') {
         if (state.scheme.onlineMode !== onlineMode) {
@@ -100,6 +121,10 @@ export class OnlineLobby extends Phaser.Scene {
       } else if (killTarget) {
         const values = [5, 10, 15] as const;
         state.scheme.killTarget = values[(values.indexOf(state.scheme.killTarget) + 1) % values.length]!;
+        state.scheme.id = 'custom';
+        changed = true;
+      } else if (biomeChoice && BIOME_CHOICES.includes(biomeChoice as BiomeChoice)) {
+        state.scheme.biome = biomeChoice as BiomeChoice;
         state.scheme.id = 'custom';
         changed = true;
       } else if (preset) {
@@ -420,8 +445,10 @@ export class OnlineLobby extends Phaser.Scene {
     if (!this.room || !this.isHost) return;
     const levelId = this.root.querySelector<HTMLSelectElement>('[name="hostLevel"]')?.value ?? this.room.levelId;
     const playlist = this.root.querySelector<HTMLInputElement>('[name="hostPlaylist"]')?.checked ?? this.room.playlist ?? false;
+    const scheme = structuredClone(state.scheme);
+    if (scheme.biome === 'random') scheme.biome = resolveBiomeForLevel(getLevelDef(levelId), scheme.biome, this.room.planetSeed).id;
     await this.perform(async () => {
-      await onlineRequest(`/api/rooms/${this.room!.code}/settings`, { playerToken: this.playerToken, levelId, playlist, schemeId: state.scheme.id, scheme: state.scheme, maxPlayers: 2 });
+      await onlineRequest(`/api/rooms/${this.room!.code}/settings`, { playerToken: this.playerToken, levelId, playlist, schemeId: state.scheme.id, scheme, maxPlayers: 2 });
       const result = await onlineRequest<OnlineStartPayload & { room: OnlineRoom }>(`/api/rooms/${this.room!.code}/start`, { playerToken: this.playerToken });
       if (this.closed) return;
       this.room = result.room; this.startPayload = result; this.render();
@@ -439,6 +466,7 @@ export class OnlineLobby extends Phaser.Scene {
   private enterMatch(): void {
     if (!this.room || !this.startPayload || this.transitionPending) return;
     const scheme = sanitizeScheme(this.startPayload.scheme);
+    if (scheme.biome === 'random') scheme.biome = resolveBiomeForLevel(getLevelDef(this.startPayload.levelId), scheme.biome, this.startPayload.planetSeed).id;
     const match = {
       ...structuredClone(defaultMatch), mode: scheme.onlineMode === 'deathmatch' ? 'deathmatch' as const : 'classic' as const,
       killTarget: scheme.killTarget, scheme, planetSeed: this.startPayload.planetSeed,
@@ -542,6 +570,7 @@ export class OnlineLobby extends Phaser.Scene {
       #online-lobby .online-mode-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}#online-lobby .online-mode-card{display:flex;flex-direction:column;gap:6px;min-height:90px;text-align:left;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;padding:12px;cursor:pointer}#online-lobby .online-mode-card.selected{border-color:#ffcf6b;background:#294a31}#online-lobby .online-mode-card strong{font-family:${FONT_TITLE};font-size:21px;color:#ffcf6b}#online-lobby .online-mode-card span{font-size:16px}#online-lobby .online-mode-card:hover{border-color:#8fd16a;background:#527c45}#online-lobby .online-kill-target{display:flex;align-items:center;justify-content:center;gap:12px;margin:8px}#online-lobby .online-kill-target button{min-width:100px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#ffcf6b;font-size:20px;padding:8px;cursor:pointer}
       #online-lobby .scheme-current{display:flex;align-items:center;justify-content:center;gap:12px;margin:8px 0;color:#ffcf6b}#online-lobby .scheme-current strong{font-family:${FONT_TITLE};font-size:24px}#online-lobby .scheme-current code{font:18px ${FONT_UI};color:#a9b6a0;background:#162435;border:1px solid #5a3d2b;padding:4px 8px}
       #online-lobby .scheme-summary{display:flex;flex-wrap:wrap;gap:6px;margin:5px 0}#online-lobby .scheme-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #52667c;border-radius:4px;background:#162435;font-size:15px}#online-lobby .scheme-chip img{image-rendering:pixelated}
+      #online-lobby .biome-choice-panel{margin:12px 0;text-align:left}#online-lobby .biome-choice-panel h3{margin:8px 0;color:#72e0cb;font-family:${FONT_TITLE}}#online-lobby .biome-picker{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:6px}#online-lobby .biome-choice{box-sizing:border-box;display:flex;align-items:center;gap:7px;min-width:0;min-height:44px;padding:5px;border:2px solid #52667c;border-radius:4px;background:#162435;color:#eef3e6;font-size:14px;text-align:left;cursor:pointer}#online-lobby .biome-choice.selected{border-color:#ffcf6b;background:#294a31}#online-lobby .biome-choice:disabled{opacity:.55;cursor:default}#online-lobby .biome-choice>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#online-lobby .biome-thumb{flex:0 0 25px;height:29px;border:1px solid #9cae8c;image-rendering:pixelated}
       #online-lobby .scheme-weapons{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;margin:8px 0}#online-lobby .scheme-weapon-icon{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border:1px solid #5a3d2b;border-radius:4px;background:#162435;font-size:19px}#online-lobby .scheme-weapon-icon img{width:32px;height:32px;image-rendering:pixelated}#online-lobby .scheme-weapon-icon b{color:#ffcf6b}#online-lobby .guest-scheme h3{font-family:${FONT_TITLE};color:#72e0cb}
       @keyframes lobby-enter{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:translateY(0)}}
       @keyframes lobby-fade{from{opacity:0}to{opacity:1}}
@@ -553,11 +582,14 @@ export class OnlineLobby extends Phaser.Scene {
       #online-lobby .online-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;text-align:left}#online-lobby .online-box{border:2px solid #5a3d2b;border-radius:6px;padding:24px;background:#162435}
       #online-lobby .online-box label{display:block;font-size:21px;margin:8px 0 4px}#online-lobby .online-box input,#online-lobby .online-box select{box-sizing:border-box;width:100%;height:64px;border-radius:4px;border:2px solid #5a3d2b;background:#0b1220;color:#eef3e6;font-size:24px;padding:10px 14px}#online-lobby .online-box input[type=checkbox]{width:30px;height:30px;vertical-align:middle;accent-color:#8fd16a}
       #online-lobby .profile-editor>label{display:block}#online-lobby .profile-teams{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px}#online-lobby .profile-team{display:grid;grid-template-columns:1fr 1fr;gap:8px;border:2px solid #5a3d2b;border-radius:4px;padding:12px}#online-lobby .profile-team legend{color:#72e0cb}#online-lobby .profile-team label{font-size:17px}#online-lobby .profile-team input,#online-lobby .profile-team select{height:52px!important;font-size:18px!important;padding:7px!important}#online-lobby .profile-insects{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:8px}#online-lobby .profile-insects strong{grid-column:1/-1}#online-lobby .profile-insects .online-btn{font-size:18px;min-height:56px}#online-lobby .profile-settings{margin-top:18px}#online-lobby .profile-settings summary{font-size:23px;cursor:pointer;padding:12px}
+      #online-lobby .profile-accessories{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#online-lobby .profile-accessories strong{grid-column:1/-1}#online-lobby .profile-preview{grid-column:1/-1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;align-items:end;padding:8px 10px 0;border-bottom:5px solid #536a3c;background:linear-gradient(transparent 62%,#435b37 63%,#35492e 100%)}#online-lobby .profile-preview-bug{display:flex;flex-direction:column;align-items:center;min-width:0;animation:lobby-bob 1.8s ease-in-out infinite}#online-lobby .profile-preview-bug:nth-child(2n){animation-delay:-.9s}#online-lobby .profile-preview-bug img{width:62px;height:76px;object-fit:contain;image-rendering:pixelated}#online-lobby .profile-preview-bug small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}@keyframes lobby-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+      ${state.settings.reducedMotion ? '#online-lobby .profile-preview-bug{animation:none}' : ''}
+      #online-lobby .player-team{display:flex;align-items:center;gap:12px;min-width:0}#online-lobby .player-team img{width:56px;height:56px;object-fit:contain;image-rendering:pixelated}#online-lobby .player-team strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#online-lobby .player-insects{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}#online-lobby .player-insects div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:17px}#online-lobby .player-row .team-emblem{font-size:28px;margin:0}#online-lobby .player-insects span{margin:0}
       #online-lobby .scheme-settings{margin:18px 0;text-align:left}#online-lobby .scheme-settings summary{font-size:23px;cursor:pointer;padding:14px;color:#72e0cb}#online-lobby .scheme-editor section{margin:12px 0;padding:12px;border:1px solid #34485c;border-radius:4px}#online-lobby .scheme-editor h3{margin:8px 0;color:#72e0cb}#online-lobby .scheme-presets{display:flex;gap:10px;flex-wrap:wrap}#online-lobby .scheme-presets button,#online-lobby .scheme-row button{min-height:56px;border:2px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:18px;padding:8px 12px;cursor:pointer}#online-lobby .scheme-presets button{flex:1}#online-lobby .scheme-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px;border-bottom:1px solid #34485c}#online-lobby .scheme-row button{min-width:170px}#online-lobby .scheme-weapon{margin:8px 0;padding:8px 12px;border:1px solid #34485c;border-radius:4px}#online-lobby .scheme-weapon strong{color:#ffcf6b}
       #online-lobby .online-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:22px 0}#online-lobby .online-btn,#online-lobby .room-card{border:3px solid #5a3d2b;border-radius:4px;background:#3f6b3a;color:#eef3e6;font-size:25px;padding:16px 24px;min-height:68px;cursor:pointer}#online-lobby .online-btn:hover,#online-lobby .room-card:hover,#online-lobby .scheme-presets button:hover,#online-lobby .scheme-row button:hover{border-color:#8fd16a;background:#527c45}#online-lobby button:focus-visible,#online-lobby input:focus-visible,#online-lobby select:focus-visible{outline:3px solid #ffcf6b;outline-offset:2px}#online-lobby .online-btn:disabled{opacity:.55}
       #online-lobby .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}#online-lobby .room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}#online-lobby .room-card strong{font-size:24px}
       #online-lobby .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}#online-lobby .online-notice{color:#a7f2ce;margin:10px}#online-lobby .room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}#online-lobby .player-row{padding:10px;border-bottom:1px solid #52667c}#online-lobby .player-row span{margin-left:10px;color:#9be6d6}#online-lobby .small-note{font-size:20px;color:#bcc8d8}#online-lobby .online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
-      @media(max-width:900px){#online-lobby .online-grid,#online-lobby .scheme-style-cards,#online-lobby .scheme-weapons,#online-lobby .room-list,#online-lobby .profile-teams,#online-lobby .profile-team,#online-lobby .profile-insects{grid-template-columns:1fr}#online-lobby .online-panel{padding:20px 24px}#online-lobby .room-code{font-size:54px;letter-spacing:8px}#online-lobby .online-panel h1{font-size:38px}#online-lobby .online-box input,#online-lobby .online-box select,#online-lobby .profile-team input,#online-lobby .profile-team select{height:100px!important;font-size:80px!important}#online-lobby .online-btn,#online-lobby .room-card,#online-lobby .scheme-presets button,#online-lobby .scheme-row button{min-height:120px;font-size:44px}}
+      @media(max-width:900px){#online-lobby .online-grid,#online-lobby .scheme-style-cards,#online-lobby .scheme-weapons,#online-lobby .room-list,#online-lobby .profile-teams,#online-lobby .profile-team,#online-lobby .profile-insects{grid-template-columns:1fr}#online-lobby .biome-picker{grid-template-columns:repeat(3,minmax(0,1fr))}#online-lobby .online-panel{padding:20px 24px}#online-lobby .room-code{font-size:54px;letter-spacing:8px}#online-lobby .online-panel h1{font-size:38px}#online-lobby .online-box input,#online-lobby .online-box select,#online-lobby .profile-team input,#online-lobby .profile-team select{height:100px!important;font-size:80px!important}#online-lobby .online-btn,#online-lobby .room-card,#online-lobby .scheme-presets button,#online-lobby .scheme-row button{min-height:120px;font-size:44px}}
       @media(max-height:700px){#online-lobby .online-panel{max-height:94%;padding-top:16px;padding-bottom:16px}#online-lobby .online-box{padding:14px}#online-lobby .online-buttons{margin:12px 0}}
     </style>`;
     const message = this.error || this.notice;
@@ -603,7 +635,7 @@ export class OnlineLobby extends Phaser.Scene {
         <button class="online-btn" data-action="quick" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('quickJoin'))}</button>
       </div>
       <div class="online-box" style="grid-column:1 / -1"><h2>${escapeHtml(t('publicRooms'))}</h2><div id="public-list" class="room-list"></div></div>
-      <details class="online-box profile-settings" style="grid-column:1 / -1"><summary>${escapeHtml(t('profile'))}</summary>${profileEditorHtml(profileState)}</details>
+      <details class="online-box profile-settings" style="grid-column:1 / -1"><summary>${escapeHtml(t('profile'))}</summary>${profileEditorHtml(profileState, this.previewImage)}</details>
     </section>`;
   }
 
@@ -613,8 +645,7 @@ export class OnlineLobby extends Phaser.Scene {
     const iconSources = schemeIconSources(this);
     const rows = room.players.map((item) => {
       const team = teamFromPayload(item.profile);
-      const names = team?.insectNames.map((name, index) => name || `${team.name} ${index + 1}`).join(', ');
-      return `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span>${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
+      return `<div class="player-row">${escapeHtml(item.name)}${item.isHost ? ` <span>${escapeHtml(t('host'))}</span>` : ''}<span>${escapeHtml(item.ready ? t('readyState') : t('notReady'))}</span>${team ? this.teamHtml(team) : ''}</div>`;
     }).join('');
     const settings = this.isHost ? `<div class="room-settings"><h2>${escapeHtml(t('hostSettings'))}</h2>
       <div class="online-mode-cards">
@@ -624,6 +655,7 @@ export class OnlineLobby extends Phaser.Scene {
       ${state.scheme.onlineMode === 'deathmatch' ? `<div class="online-kill-target"><span>${escapeHtml(t('killTarget'))}</span><button type="button" data-online-kill-target>${state.scheme.killTarget}</button></div>` : ''}
       <div class="scheme-current"><strong>${escapeHtml(schemeTitle(state.scheme.id))}${state.scheme.onlineMode === 'deathmatch' ? ` · ${escapeHtml(t('modeDeathmatch'))}` : ''}</strong><code>${escapeHtml(schemeFingerprint(state.scheme))}</code></div>
       ${schemeSummaryHtml(state.scheme, iconSources)}
+      ${schemeBiomePickerHtml(state.scheme, biomeForLevel(getLevelDef(this.draftLevelId ?? room.levelId)).id)}
       ${schemePresetCardsHtml(state.scheme, iconSources)}
       <details class="scheme-settings"><summary>${escapeHtml(t('schemeEditor'))}</summary>${schemeEditorHtml(state.scheme)}</details>
       <label>${escapeHtml(t('level'))}</label><select name="hostLevel">${levelDefs.map((level) => `<option value="${level.id}" ${(this.draftLevelId ?? room.levelId) === level.id ? 'selected' : ''}>${escapeHtml(t(level.nameKey as TextKey))}</option>`).join('')}</select>
@@ -656,14 +688,29 @@ export class OnlineLobby extends Phaser.Scene {
   private matchReadyHtml(): string {
     const room = this.room!;
     const payload = this.startPayload ?? this.payloadFromRoom(room);
+    const scheme = sanitizeScheme(payload.scheme);
+    if (scheme.biome === 'random') scheme.biome = resolveBiomeForLevel(getLevelDef(payload.levelId), scheme.biome, payload.planetSeed).id;
+    const iconSources = schemeIconSources(this);
     const teams = payload.roster.map((player, index) => {
       const team = teamFromPayload(player.profile);
-      const names = team?.insectNames.map((name, slot) => name || `${team.name} ${slot + 1}`).join(', ');
-      return `<div class="player-row">${escapeHtml(t('team'))} ${index + 1}: ${escapeHtml(team?.name ?? player.name)}${names ? `<div class="small-note">${escapeHtml(names)}</div>` : ''}</div>`;
+      return `<div class="player-row">${escapeHtml(t('team'))} ${index + 1}: ${escapeHtml(player.name)}${team ? this.teamHtml(team) : ''}</div>`;
     }).join('');
     return `<section class="online-box"><h2>${escapeHtml(t('matchReady'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
       <p>${escapeHtml(t('seed'))}: ${payload.roundSeed} · ${escapeHtml(t('level'))}: ${escapeHtml(levelName(payload.levelId))} · ${escapeHtml(t('scheme'))}: ${escapeHtml(schemeTitle(payload.schemeId))}</p>
+      ${schemeSummaryHtml(scheme, iconSources)}
       <div>${teams}</div><div class="online-buttons"><button class="online-btn" data-action="enter">${escapeHtml(t('enterGame'))}</button></div>
     </section>`;
+  }
+
+  private teamHtml(team: TeamProfile): string {
+    const emblem = { leaf: '🍃', flower: '✿', star: '★', moon: '☾', sun: '☀', acorn: '🌰' }[team.emblem.icon];
+    const color = `#${trimHex(team.emblem.color).toString(16).padStart(6, '0')}`;
+    const portrait = textureDataUrl(this, getSpeciesDef(team.species).portraitKey);
+    const insects = Array.from({ length: 4 }, (_, slot) => {
+      const name = team.insectNames[slot] || `${team.name} ${slot + 1}`;
+      const accessory = team.insectAccessories?.[slot] ?? team.accessory;
+      return `<div title="${escapeHtml(name)}"><span title="${escapeHtml(accessoryLabel(accessory))}">${accessoryIcon(accessory)}</span> ${escapeHtml(name)}</div>`;
+    }).join('');
+    return `<div class="player-team"><span class="team-emblem" style="color:${color}">${emblem}</span><img src="${escapeHtml(portrait)}" alt=""><strong title="${escapeHtml(team.name)}">${escapeHtml(team.name)}</strong></div><div class="player-insects">${insects}</div>`;
   }
 }

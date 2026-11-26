@@ -168,7 +168,7 @@ export abstract class MenuScene extends Phaser.Scene {
   protected panel(x: number, y: number, w: number, h: number): void {
     const g = this.add.graphics(); drawFrame(g, x, y, w, h); this.layer.add(g);
   }
-  protected button(x: number, y: number, w: number, h: number, label: string, action: () => void, hover?: () => void): Phaser.GameObjects.Container {
+  protected button(x: number, y: number, w: number, h: number, label: string, action: () => void, hover?: () => void, compactTouch = false): Phaser.GameObjects.Container {
     const container = this.add.container(x, y); this.layer.add(container);
     const glow = this.textures.exists('hd2d2-common-glow')
       ? this.add.image(0, 0, 'hd2d2-common-glow').setDisplaySize(w * 1.4, h * 1.4).setAlpha(0).setBlendMode(Phaser.BlendModes.ADD)
@@ -177,7 +177,7 @@ export abstract class MenuScene extends Phaser.Scene {
     const panel = this.add.graphics(); container.add(panel);
     const text = this.add.text(0, 0, label, { ...textStyle(h > 100 ? 38 : 28, { shadow: true }), align: 'center' }).setOrigin(0.5);
     container.add(text);
-    const hit = this.add.zone(0, 0, w, isTouchDevice() ? Math.max(h, 120) : h).setInteractive({ useHandCursor: true }); container.add(hit);
+    const hit = this.add.zone(0, 0, w, isTouchDevice() && !compactTouch ? Math.max(h, 120) : h).setInteractive({ useHandCursor: true }); container.add(hit);
     const item: Item = { x, y, container, panel, glow, label: text, hit, action, hover };
     const index = this.items.push(item) - 1;
     panel.setData('w', w); panel.setData('h', h); this.paint(item, index === this.selected);

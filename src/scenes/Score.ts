@@ -11,6 +11,24 @@ import { onlineRequest } from '../online/api';
 import { MenuScene } from './menu';
 import { FONT_TITLE } from '../ui/theme';
 import { teamDisplayColor, teamPatternMark } from '../ui/accessibility';
+import { createMatchStats, insectMatchStats, type InsectMatchStats, type TeamMatchStats } from '../game/matchStats';
+
+const weaponNameKeys: Record<string, TextKey> = {
+  bazooka: 'bazooka', gall_grenade: 'gall', egg_sac: 'eggSac', formic_spit: 'spit', hopper_kick: 'kick',
+  blast_cocoon: 'cocoon', antlion_pit: 'pit', insecticide: 'insecticide', flamethrower: 'flamethrower', wings: 'wings', skip: 'skip',
+};
+
+type ScoreAward = { title: TextKey; reason: TextKey; value: (stats: InsectMatchStats) => number };
+
+const scoreAwards: ScoreAward[] = [
+  { title: 'awardSharpshooter', reason: 'awardReasonSharpshooter', value: (stats) => stats.longestHit },
+  { title: 'awardDemolisher', reason: 'awardReasonDemolisher', value: (stats) => stats.damageDealt },
+  { title: 'awardKamikaze', reason: 'awardReasonKamikaze', value: (stats) => stats.selfDamage },
+  { title: 'awardSurvivor', reason: 'awardReasonSurvivor', value: (stats) => stats.turnsSurvived },
+  { title: 'awardScavenger', reason: 'awardReasonScavenger', value: (stats) => stats.cratesPicked },
+  { title: 'awardBadAim', reason: 'awardReasonBadAim', value: (stats) => Math.max(0, stats.shotsFired - stats.hits) },
+  { title: 'awardBiggestHit', reason: 'awardReasonBiggestHit', value: (stats) => stats.biggestHit },
+];
 
 export interface ScoreEntry {
   teamIndex: number;
@@ -36,19 +54,26 @@ export class Score extends MenuScene {
   private insectNames: string[][] = [];
   private voices: VoiceId[] = [];
   private emblems: TeamProfile['emblem'][] = [];
+  private victoryLines: (string | undefined)[] = [];
   private scoreEntries: ScoreEntry[] = [];
+  private matchStats: TeamMatchStats[] = [];
   private scoreStatus!: Phaser.GameObjects.Text;
+  private scoreSaveStatus: 'saving' | 'saved' | 'error' = 'saving';
+  private activeTab = 0;
+  private voicePlayed = false;
   private localTeam = 0;
   private levelId?: string;
   private schemeId?: string;
   private playlistOffset = 0;
   private playlistAnchorId = '';
   constructor() { super('Score'); }
-  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; scoreEntries?: ScoreEntry[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
+  init(data: { match: MatchConfig; scores: number[]; winner: number; online?: boolean; roomCode?: string; playerToken?: string; finish?: Promise<void>; insectNames?: string[][]; voices?: VoiceId[]; emblems?: TeamProfile['emblem'][]; victoryLines?: (string | undefined)[]; scoreEntries?: ScoreEntry[]; matchStats?: Partial<TeamMatchStats>[]; killCounts?: number[]; topKillerName?: string; localTeam?: number; levelId?: string; schemeId?: string; playlistOffset?: number; playlistAnchorId?: string }): void {
+    this.activeTab = 0; this.voicePlayed = false; this.scoreSaveStatus = 'saving';
     this.match = data.match; this.scores = data.scores; this.winner = data.winner; this.online = data.online === true;
     this.roomCode = data.roomCode ?? ''; this.playerToken = data.playerToken ?? ''; this.finish = data.finish;
     this.killCounts = data.killCounts ?? []; this.topKillerName = data.topKillerName ?? '';
-    this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.scoreEntries = data.scoreEntries ?? [];
+    this.insectNames = data.insectNames ?? []; this.voices = data.voices ?? []; this.emblems = data.emblems ?? []; this.victoryLines = data.victoryLines ?? []; this.scoreEntries = data.scoreEntries ?? [];
+    this.matchStats = createMatchStats(this.match.teams.length, data.matchStats ?? []);
     this.localTeam = data.localTeam ?? 0; this.levelId = data.levelId ?? data.match.levelId; this.schemeId = data.schemeId;
     this.playlistOffset = data.playlistOffset ?? 0; this.playlistAnchorId = data.playlistAnchorId ?? data.match.levelId;
   }
@@ -57,33 +82,55 @@ export class Score extends MenuScene {
   protected render(): void {
     this.background('bg-victory', 0);
     const team = this.match.teams[this.winner];
-    if (team) sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
-    this.text(960, 310, team ? `${t('winner')}: ${teamPatternMark(this.winner)} ${team.name}` : t('draw'), 64,
+    if (team && !this.voicePlayed) { sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp'); this.voicePlayed = true; }
+    this.text(960, 44, team ? `${t('winner')}: ${teamPatternMark(this.winner)} ${team.name}` : t('draw'), 38,
       team ? `#${teamDisplayColor(team.color, this.winner).toString(16).padStart(6, '0')}` : '#ffffff', FONT_TITLE);
-    const showPodium = this.match.teams.length > 2;
-    if (!showPodium && team && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
-      this.add.sprite(1560, 690, `hd2d2-${team.species}`, `${team.species}_victory_0`)
-        .setOrigin(0.5, 63 / 64).setScale(GANG_SCALE).play(`${team.species}-victory`);
+    const victoryLine = this.activeTab === 0 ? this.victoryLines[this.winner]?.trim() : undefined;
+    if (team && victoryLine) {
+      const color = teamDisplayColor(team.color, this.winner);
+      const bubble = this.add.graphics().fillStyle(0x0b1220, 0.9).lineStyle(2, color, 0.95)
+        .fillRoundedRect(640, 77, 640, 45, 10).strokeRoundedRect(640, 77, 640, 45, 10)
+        .fillTriangle(944, 122, 976, 122, 960, 140);
+      this.layer.add(bubble);
+      this.text(960, 99, victoryLine, 20, `#${color.toString(16).padStart(6, '0')}`).setWordWrapWidth(600);
     }
-    if (showPodium) { this.renderPodium(); return; }
+    this.tabs(['scoreTabSummary', 'scoreTabTeams', 'scoreTabInsects', 'scoreTabTimeline'], this.activeTab, (index) => {
+      this.activeTab = index;
+      this.refresh();
+    }, victoryLine ? 160 : 145);
+    if (this.activeTab === 0) this.renderSummary();
+    else if (this.activeTab === 1) this.renderTeamStats();
+    else if (this.activeTab === 2) this.renderInsectStats();
+    else this.renderTimeline();
+    if (!this.online) this.button(770, 1000, 360, 72, t('rematch'), () => this.startScene('Game', {
+      match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
+    }));
+    this.button(this.online ? 960 : 1150, 1000, 360, 72, t('menu'), () => this.back());
+  }
+
+  private renderSummary(): void {
+    const team = this.match.teams[this.winner];
     const scoreText = this.match.mode === 'deathmatch'
       ? this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.killCounts[i] ?? 0} ${t('kills')}`).join('   ·   ')
       : this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.scores[i]}`).join('   ·   ');
-    this.text(960, 440, scoreText, this.match.mode === 'deathmatch' ? 34 : 38);
-    this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem, index));
-    if (this.match.mode === 'deathmatch') this.text(960, 515, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 26);
-    this.text(960, this.match.mode === 'deathmatch' ? 565 : 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${teamPatternMark(i)} ${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
-    this.text(960, this.match.mode === 'deathmatch' ? 615 : 575, t(getLevelDef(this.levelId).nameKey as TextKey), 30, '#72e0cb');
-    this.scoreStatus = this.text(960, this.match.mode === 'deathmatch' ? 665 : 625, t('scoreSaving'), 24, '#a7c7d8');
-    if (!this.online) this.button(960, 750, 400, 80, t('rematch'), () => this.startScene('Game', {
-      match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
-    }));
-    this.button(960, 850, 400, 80, t('menu'), () => this.back());
+    this.text(960, 225, scoreText, this.match.mode === 'deathmatch' ? 27 : 32);
+    this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 225, emblem, index));
+    if (this.match.mode === 'deathmatch') this.text(960, 272, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 21);
+    this.text(960, 310, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${teamPatternMark(i)} ${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 20);
+    this.text(960, 350, t(getLevelDef(this.levelId).nameKey as TextKey), 24, '#72e0cb');
+    if (team && this.match.teams.length === 2 && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
+      const sprite = this.add.sprite(1660, 420, `hd2d2-${team.species}`, `${team.species}_victory_0`)
+        .setOrigin(0.5, 63 / 64).setScale(GANG_SCALE).play(`${team.species}-victory`);
+      this.layer.add(sprite);
+    }
+    if (this.match.teams.length > 2) this.renderPodium();
+    this.renderAwards(this.match.teams.length > 2 ? 675 : 535);
+    this.scoreStatus = this.text(960, 885, t(this.scoreSaveStatus === 'saving' ? 'scoreSaving' : this.scoreSaveStatus === 'saved' ? 'scoreSaved' : 'scoreSaveError'), 20, '#a7c7d8');
   }
 
   private async postScores(): Promise<void> {
     const entries = this.scoreEntries.filter((entry) => !this.online || entry.teamIndex === this.localTeam);
-    if (!entries.length) { this.scoreStatus.setText(t('scoreSaveError')); return; }
+    if (!entries.length) { this.scoreSaveStatus = 'error'; this.scoreStatus.setText(t('scoreSaveError')); return; }
     try {
       await this.finish;
       await Promise.all(entries.map((entry) => onlineRequest('/api/scores', {
@@ -93,8 +140,10 @@ export class Score extends MenuScene {
         insectNames: entry.insectNames, kills: entry.kills, damageDealt: entry.damageDealt, roundsWon: entry.roundsWon,
         ...(this.levelId ? { levelId: this.levelId } : {}), ...(this.schemeId ? { schemeId: this.schemeId } : {}),
       })));
+      this.scoreSaveStatus = 'saved';
       if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaved'));
     } catch {
+      this.scoreSaveStatus = 'error';
       if (this.scoreStatus.active) this.scoreStatus.setText(t('scoreSaveError'));
     }
   }
@@ -102,7 +151,7 @@ export class Score extends MenuScene {
   private renderPodium(): void {
     const ranking = this.match.teams.map((team, teamIndex) => ({ team, teamIndex, score: (this.match.mode === 'deathmatch' ? this.killCounts : this.scores)[teamIndex] ?? 0 }))
       .sort((left, right) => Number(right.teamIndex === this.winner) - Number(left.teamIndex === this.winner) || right.score - left.score || left.teamIndex - right.teamIndex).slice(0, 3);
-    const positions = [{ x: 960, y: 440, base: 575 }, { x: 480, y: 475, base: 605 }, { x: 1440, y: 500, base: 625 }];
+    const positions = [{ x: 960, y: 440, base: 535 }, { x: 480, y: 465, base: 555 }, { x: 1440, y: 485, base: 575 }];
     const podium = this.add.graphics();
     this.layer.add(podium);
     ranking.forEach(({ team, teamIndex, score }, rank) => {
@@ -116,14 +165,164 @@ export class Score extends MenuScene {
       const entry = this.scoreEntries.find((item) => item.teamIndex === teamIndex);
       return `${teamPatternMark(teamIndex)} ${team.name}: ${t('rounds')} ${entry?.roundsWon ?? this.scores[teamIndex] ?? 0} · ${t('kills')} ${entry?.kills ?? 0} · ${t('damage')} ${entry?.damageDealt ?? 0}`;
     }).join('\n');
-    this.text(960, 715, stats, 19);
-    if (this.match.mode === 'deathmatch') this.text(960, 785, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 22);
-    this.text(960, 820, t(getLevelDef(this.levelId).nameKey as TextKey), 28, '#72e0cb');
-    this.scoreStatus = this.text(960, 860, t('scoreSaving'), 22, '#a7c7d8');
-    if (!this.online) this.button(960, 945, 400, 72, t('rematch'), () => this.startScene('Game', {
-      match: structuredClone(this.match), playlistOffset: this.playlistOffset, playlistAnchorId: this.playlistAnchorId,
-    }));
-    this.button(960, 1030, 400, 72, t('menu'), () => this.back());
+    this.text(960, 620, stats, 16);
+    if (this.match.mode === 'deathmatch') this.text(960, 660, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 18);
+  }
+
+  private insectRows(): { teamIndex: number; stats: InsectMatchStats; name: string }[] {
+    const rows: { teamIndex: number; stats: InsectMatchStats; name: string }[] = [];
+    const ids: string[][] = this.match.teams.map(() => []);
+    let actorId = 0;
+    const maximum = Math.max(0, ...this.match.teams.map((team) => team.insects));
+    for (let slot = 0; slot < maximum; slot++) {
+      this.match.teams.forEach((team, teamIndex) => {
+        if (slot < team.insects) ids[teamIndex]!.push(String(actorId++));
+      });
+    }
+    this.match.teams.forEach((team, teamIndex) => {
+      const count = Math.max(0, team.insects ?? 4);
+      for (let slot = 0; slot < count; slot++) {
+        const stats = insectMatchStats(this.matchStats[teamIndex]!, ids[teamIndex]![slot]!);
+        rows.push({ teamIndex, stats, name: this.insectNames[teamIndex]?.[slot] || team.name });
+      }
+    });
+    return rows;
+  }
+
+  private renderAwards(y: number): void {
+    const candidates = this.insectRows();
+    const awards = scoreAwards.flatMap((award) => {
+      const values = candidates.map((candidate) => ({ ...candidate, value: award.value(candidate.stats) }));
+      const highest = Math.max(0, ...values.map((entry) => entry.value));
+      const leaders = values.filter((entry) => entry.value === highest);
+      return highest > 0 && leaders.length === 1 ? [{ ...leaders[0]!, award }] : [];
+    }).slice(0, 4);
+    if (!awards.length) {
+      this.text(960, y, t('scoreNoAwards'), 20, '#a7c7d8');
+      return;
+    }
+    this.text(960, y - 32, t('scoreAwardsHeading'), 23, '#f4d883');
+    const width = 386; const gap = 18; const totalWidth = awards.length * width + (awards.length - 1) * gap;
+    awards.forEach(({ teamIndex, name, value, award }, index) => {
+      const x = 960 - totalWidth / 2 + width / 2 + index * (width + gap);
+      const card = this.add.graphics();
+      card.fillStyle(0x0b1220, 0.86).fillRect(x - width / 2, y - 10, width, 185);
+      card.lineStyle(2, teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex), 0.9).strokeRect(x - width / 2, y - 10, width, 185);
+      this.layer.add(card);
+      this.image(getSpeciesDef(this.match.teams[teamIndex]!.species).portraitKey, x, y + 34, 54, 54);
+      this.text(x, y + 82, t(award.title), 19, '#f4d883');
+      this.text(x, y + 109, name, 17, '#e5eaf2').setWordWrapWidth(width - 28);
+      const suffix = award.title === 'awardSharpshooter' ? ` ${t('scorePixels')}` : '';
+      this.text(x, y + 139, `${t(award.reason)} · ${Math.round(value)}${suffix}`, 14, '#a7c7d8').setWordWrapWidth(width - 24);
+      this.text(x, y + 164, teamPatternMark(teamIndex), 13, `#${teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex).toString(16).padStart(6, '0')}`);
+    });
+  }
+
+  private renderTeamStats(): void {
+    const columns: { label: TextKey; value: (stats: TeamMatchStats) => string }[] = [
+      { label: 'kills', value: (stats) => String(stats.kills) },
+      { label: 'scoreDeaths', value: (stats) => String(stats.deaths) },
+      { label: 'damage', value: (stats) => String(Math.round(stats.damageDealt)) },
+      { label: 'scoreDamageTaken', value: (stats) => String(Math.round(stats.damageTaken)) },
+      { label: 'scoreSelfDamage', value: (stats) => String(Math.round(stats.selfDamage)) },
+      { label: 'scoreShots', value: (stats) => String(stats.shotsFired) },
+      { label: 'scoreAccuracy', value: (stats) => `${Math.round(stats.accuracy * 100)}%` },
+      { label: 'scoreLongestHit', value: (stats) => String(Math.round(stats.longestHit)) },
+      { label: 'scoreBiggestHit', value: (stats) => String(Math.round(stats.biggestHit)) },
+      { label: 'scoreCrates', value: (stats) => String(stats.cratesPicked) },
+      { label: 'scoreDrownings', value: (stats) => String(stats.drownings) },
+      { label: 'scoreFalls', value: (stats) => String(stats.fallsOutOfWorld) },
+      { label: 'scoreTurnsSurvived', value: (stats) => String(stats.turnsSurvived) },
+    ];
+    const firstX = 510; const step = 101;
+    columns.forEach((column, index) => this.text(firstX + index * step, 255, t(column.label), 13).setWordWrapWidth(98));
+    const rules = this.add.graphics().lineStyle(1, 0x829185, 0.35);
+    for (let row = 0; row <= this.match.teams.length; row++) rules.lineBetween(42, 300 + row * 135, 1878, 300 + row * 135);
+    this.layer.add(rules);
+    this.match.teams.forEach((team, teamIndex) => {
+      const stats = this.matchStats[teamIndex]!;
+      const y = 340 + teamIndex * 135;
+      this.image(getSpeciesDef(team.species).portraitKey, 75, y, 56, 56);
+      this.text(230, y - 9, `${teamPatternMark(teamIndex)} ${team.name}`, 19, `#${teamDisplayColor(team.color, teamIndex).toString(16).padStart(6, '0')}`).setWordWrapWidth(290);
+      const weaponKey = weaponNameKeys[stats.favouriteWeapon];
+      this.text(230, y + 19, `${t('scoreFavouriteWeapon')}: ${weaponKey ? t(weaponKey) : '—'}`, 13, '#a7c7d8').setWordWrapWidth(300);
+      columns.forEach((column, index) => this.text(firstX + index * step, y, column.value(stats), 16));
+    });
+  }
+
+  private renderInsectStats(): void {
+    const columns = [
+      { x: 310, label: 'profileInsectNames' as TextKey },
+      { x: 850, label: 'kills' as TextKey },
+      { x: 1080, label: 'damage' as TextKey },
+      { x: 1320, label: 'scoreAccuracy' as TextKey },
+    ];
+    columns.forEach(({ x, label }) => this.text(x, 245, t(label), 18));
+    const rows = this.insectRows();
+    const lines = this.add.graphics().lineStyle(1, 0x829185, 0.3);
+    rows.forEach((_row, index) => lines.lineBetween(120, 280 + index * 38, 1800, 280 + index * 38));
+    this.layer.add(lines);
+    rows.forEach(({ teamIndex, stats, name }, index) => {
+      const team = this.match.teams[teamIndex]!;
+      const y = 300 + index * 38;
+      this.image(getSpeciesDef(team.species).portraitKey, 135, y, 30, 30);
+      const color = teamDisplayColor(team.color, teamIndex);
+      this.text(310, y, `${teamPatternMark(teamIndex)} ${name}`, 17, `#${color.toString(16).padStart(6, '0')}`).setWordWrapWidth(460);
+      this.text(850, y, String(stats.kills), 17);
+      this.text(1080, y, String(Math.round(stats.damageDealt)), 17);
+      this.text(1320, y, `${Math.round(stats.accuracy * 100)}%`, 17);
+    });
+  }
+
+  private renderTimeline(): void {
+    const chart = { x: 250, y: 290, width: 1430, height: 455 };
+    const timeline = this.matchStats.map((stats) => stats.timeline);
+    const maxLength = Math.max(0, ...timeline.map((series) => series.length));
+    if (!maxLength) { this.text(960, 500, t('scoreNoTimeline'), 24, '#a7c7d8'); return; }
+    const maxHp = Math.max(1, ...timeline.flatMap((series) => series));
+    const graphics = this.add.graphics();
+    graphics.lineStyle(1, 0x8192a3, 0.32);
+    for (let step = 0; step <= 4; step++) {
+      const y = chart.y + chart.height - chart.height * step / 4;
+      graphics.lineBetween(chart.x, y, chart.x + chart.width, y);
+      this.text(chart.x - 58, y, String(Math.round(maxHp * step / 4)), 14, '#a7c7d8');
+    }
+    graphics.lineStyle(2, 0xd7e2e8, 0.8).lineBetween(chart.x, chart.y, chart.x, chart.y + chart.height).lineBetween(chart.x, chart.y + chart.height, chart.x + chart.width, chart.y + chart.height);
+    timeline.forEach((series, teamIndex) => {
+      if (!series.length) return;
+      const color = teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex);
+      graphics.lineStyle(4, color, 1);
+      series.forEach((value, turn) => {
+        const x = chart.x + chart.width * turn / Math.max(1, maxLength - 1);
+        const y = chart.y + chart.height - chart.height * value / maxHp;
+        if (turn) {
+          const previousX = chart.x + chart.width * (turn - 1) / Math.max(1, maxLength - 1);
+          const previousY = chart.y + chart.height - chart.height * series[turn - 1]! / maxHp;
+          graphics.lineBetween(previousX, previousY, x, y);
+        } else graphics.fillRect(Math.round(x) - 2, Math.round(y) - 2, 5, 5);
+      });
+      this.matchStats[teamIndex]!.killMarkers.forEach((marker) => {
+        const turn = Math.min(maxLength - 1, Math.max(0, marker.turn));
+        const value = series[turn];
+        if (value === undefined) return;
+        const x = Math.round(chart.x + chart.width * turn / Math.max(1, maxLength - 1));
+        const y = Math.round(chart.y + chart.height - chart.height * value / maxHp);
+        graphics.fillStyle(color).fillRect(x - 6, y - 6, 12, 12);
+      });
+    });
+    this.layer.add(graphics);
+    this.text(chart.x + chart.width / 2, 785, `${t('scoreTurn')} · 1–${maxLength}`, 19, '#d7e2e8');
+    this.text(118, chart.y + chart.height / 2, t('hp'), 17, '#d7e2e8');
+    this.match.teams.forEach((team, index) => {
+      const x = 270 + index * 350;
+      const color = teamDisplayColor(team.color, index);
+      const marker = this.add.graphics().fillStyle(color).fillRect(x, 830, 18, 12);
+      this.layer.add(marker);
+      this.text(x + 140, 836, `${teamPatternMark(index)} ${team.name}`, 17, `#${color.toString(16).padStart(6, '0')}`);
+    });
+    const marker = this.add.graphics().fillStyle(0xffffff).fillRect(1580, 826, 12, 12);
+    this.layer.add(marker);
+    this.text(1705, 836, t('scoreTimelineKill'), 16, '#e5eaf2');
   }
 
   private drawEmblem(x: number, y: number, emblem: TeamProfile['emblem'], teamIndex: number): void {

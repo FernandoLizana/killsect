@@ -8,7 +8,7 @@ import type { BiomeDef } from '../fx/biomes';
 import { biomeTextureId } from '../fx/biomeDerive';
 import { presets } from './presets';
 import { boundsForShape, capsuleRadius, closestCorePoint, coreForShape, shapeSurfaceRadius, type PlanetShape, type ShapeBounds, type ShapeCore } from './shapes';
-import { flatSurfaceAt, offsetFlatLand, rasterizeFlatTerrain, type FlatTerrainDef } from './flat';
+import { flatBendOffset, flatSurfaceAt, offsetFlatLand, rasterizeFlatTerrain, type FlatTerrainDef } from './flat';
 
 type TexturePixels = { data: Uint8ClampedArray; width: number; height: number };
 type TerrainArt = { inner: TexturePixels; crust: TexturePixels; innerNormal: TexturePixels | null; crustNormal: TexturePixels | null };
@@ -146,7 +146,7 @@ export class TerrainBitmap {
     this.cells = new Uint8Array(this.size * this.height);
     this.details = new Uint8Array(this.cells.length);
     if (this.flatTerrain) {
-      rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, seed);
+      rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, seed, this.flatTerrain.bend);
     } else {
       for (let y = 0; y < this.size; y++) {
         const dy = y * this.cellSize - half;
@@ -215,6 +215,21 @@ export class TerrainBitmap {
     this.biteCenterX += dx; this.biteCenterY += dy;
     for (const carve of this.carves) { carve.x += dx; carve.y += dy; }
     this.image.x += dx; this.image.y += dy;
+  }
+
+  setFlatBend(bend: FlatTerrainDef['bend']): void {
+    if (!this.flatTerrain) return;
+    const previous = this.flatTerrain.bend;
+    if (previous?.amplitude === bend?.amplitude && previous?.wavelength === bend?.wavelength && previous?.phase === bend?.phase) return;
+    const carves = this.carves.map((carve) => ({
+      ...carve,
+      y: carve.y + flatBendOffset(carve.x, bend, this.left) - flatBendOffset(carve.x, previous, this.left),
+    }));
+    this.flatTerrain.bend = bend ? { ...bend } : undefined;
+    rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, this.seed, this.flatTerrain.bend);
+    this.carves.length = 0;
+    this.redraw(0, 0, this.size - 1, this.height - 1);
+    for (const carve of carves) this.carve({ x: carve.x, y: carve.y }, carve.radius);
   }
 
   isSolidAt(x: number, y: number): boolean {
@@ -396,7 +411,7 @@ export class TerrainBitmap {
 
   restoreCarves(carves: { x: number; y: number; radius: number }[]): void {
     if (this.flatTerrain) {
-      rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, this.seed);
+      rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, this.seed, this.flatTerrain.bend);
       this.carves.length = 0;
       this.redraw(0, 0, this.size - 1, this.height - 1);
       for (const carve of carves) this.carve(carve, carve.radius);
@@ -583,7 +598,7 @@ export class TerrainBitmap {
         const solid = this.cells[y * this.size + x] !== 0;
         if (this.flatTerrain) {
           if (!solid) continue;
-          const surface = flatSurfaceAt(this.flatTerrain.pieces, worldX, this.seed, this.left) ?? worldY;
+          const surface = flatSurfaceAt(this.flatTerrain.pieces, worldX, this.seed, this.left, this.flatTerrain.bend) ?? worldY;
           const depth = Math.max(0, worldY - surface);
           if (this.biome?.recolor && depth <= 48 && sceneArt) {
             const crustX = wrappedIndex(Math.floor(worldX), sceneArt.crust.width);

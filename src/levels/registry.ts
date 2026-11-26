@@ -9,6 +9,8 @@ export const FEATURED_LEVEL_IDS = [
   'prado-plano', 'islas-flotantes', 'cavernas',
   'marea-creciente', 'lunas-errantes', 'nucleo-acido',
   'colmena-helada', 'desierto-vidrio', 'cueva-fungica', 'volcan-hormiguero',
+  'estanque-hundido', 'huerto-frutal', 'prado-nocturno', 'hojarasca-otonal',
+  'geoda-cristal', 'invernadero', 'chatarreria', 'islas-tormenta',
 ] as const;
 
 const legacyLevel = (id: typeof LEGACY_LEVEL_IDS[number]): LevelDef => ({
@@ -214,6 +216,82 @@ export const levelDefs: readonly LevelDef[] = [
     planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.6, cavePocket: 0.2 }],
     motion: [{ kind: 'rising-liquid', liquid: 'acid', startTurn: 3, every: 3, step: 110, max: 1500 }],
     spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 260 }, worldHalf: 2500, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'estanque-hundido', biome: 'estanque-hundido', nameKey: 'levelSunkenPond', descriptionKey: 'levelSunkenPondDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3800, height: 1900 }, waterLevel: 1620,
+    terrain: [
+      { kind: 'island', x: 360, y: 980, width: 580, thickness: 190 },
+      { kind: 'island', x: 1050, y: 760, width: 620, thickness: 220 },
+      { kind: 'island', x: 1830, y: 1040, width: 700, thickness: 240 },
+      { kind: 'island', x: 2700, y: 800, width: 620, thickness: 210 },
+      { kind: 'island', x: 3500, y: 1010, width: 600, thickness: 200 },
+    ],
+    motion: [{ kind: 'rising-liquid', liquid: 'water', startTurn: 3, every: 3, step: 75, max: 600 }],
+    spawnRules: { minSeparation: 130, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-pebble',
+  },
+  {
+    id: 'huerto-frutal', biome: 'huerto-frutal', nameKey: 'levelFruitOrchard', descriptionKey: 'levelFruitOrchardDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.42, shape: { kind: 'lobed', lobes: 2, depth: 0.3 } }],
+    spawnRules: { minSeparation: 230, spreadTeams: true }, cameraFrame: { padding: 250 }, worldHalf: 2500, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'prado-nocturno', biome: 'prado-nocturno', nameKey: 'levelNightMeadow', descriptionKey: 'levelNightMeadowDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3600, height: 1700 }, waterLevel: 1540,
+    terrain: [{ kind: 'ground', from: 0, to: 3600, base: 900, hills: 70, roughness: 7 }],
+    motion: [{ kind: 'bend', startTurn: 3, every: 3, amplitude: 28, wavelength: 460, stepPhase: 0.32, maxSteps: 7 }],
+    spawnRules: { minSeparation: 150, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'hojarasca-otonal', biome: 'hojarasca-otonal', nameKey: 'levelAutumnCapsule', descriptionKey: 'levelAutumnCapsuleDesc',
+    planets: [{ offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 0.88, shape: { kind: 'capsule', length: 1700, rotation: 0 } }],
+    spawnRules: { minSeparation: 220, spreadTeams: true }, cameraFrame: { padding: 240 }, worldHalf: 2500, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'geoda-cristal', biome: 'geoda-cristal', nameKey: 'levelCrystalGeode', descriptionKey: 'levelCrystalGeodeDesc',
+    planets: [
+      { offset: { x: 0, y: 0 }, preset: 'large', seedOffset: 0, radiusScale: 1.4, shape: { kind: 'bitten', angle: -Math.PI / 2, radius: 0.8, depth: 0.75 } },
+      { offset: { x: -1100, y: -90 }, preset: 'small', seedOffset: 1301 },
+      { offset: { x: 1100, y: 90 }, preset: 'small', seedOffset: 2203 },
+    ],
+    motion: [
+      { kind: 'drift', planetIndex: 1, startTurn: 2, every: 2, path: [{ x: 0, y: -72 }, { x: 78, y: -72 }, { x: 78, y: 0 }, { x: 0, y: 0 }] },
+      { kind: 'drift', planetIndex: 2, startTurn: 2, every: 2, path: [{ x: 0, y: 72 }, { x: -78, y: 72 }, { x: -78, y: 0 }, { x: 0, y: 0 }] },
+    ],
+    spawnRules: { minSeparation: 210, spreadTeams: true }, cameraFrame: { padding: 280 }, worldHalf: 2700, backgroundArtKey: 'bg-frost-rock',
+  },
+  {
+    id: 'invernadero', biome: 'invernadero', nameKey: 'levelWildGreenhouse', descriptionKey: 'levelWildGreenhouseDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 3800, height: 1900 }, waterLevel: 1590,
+    terrain: [
+      { kind: 'island', x: 320, y: 1100, width: 600, thickness: 200 },
+      { kind: 'island', x: 980, y: 900, width: 650, thickness: 210 },
+      { kind: 'island', x: 1700, y: 700, width: 720, thickness: 220 },
+      { kind: 'island', x: 2500, y: 900, width: 690, thickness: 230 },
+      { kind: 'island', x: 3380, y: 1080, width: 650, thickness: 210 },
+    ],
+    spawnRules: { minSeparation: 140, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-moss-moon',
+  },
+  {
+    id: 'chatarreria', biome: 'chatarreria', nameKey: 'levelGardenScrapyard', descriptionKey: 'levelGardenScrapyardDesc',
+    planets: [
+      { offset: { x: -620, y: 0 }, preset: 'large', seedOffset: 0, shape: { kind: 'ellipse', aspect: 1.45, rotation: 0.12 } },
+      { offset: { x: 620, y: 0 }, preset: 'medium', seedOffset: 1301, shape: { kind: 'bitten', angle: Math.PI / 2, radius: 0.72, depth: 0.58 } },
+    ],
+    spawnRules: { minSeparation: 230, spreadTeams: true }, cameraFrame: { padding: 270 }, worldHalf: 2700, backgroundArtKey: 'bg-dust-giant',
+  },
+  {
+    id: 'islas-tormenta', biome: 'islas-tormenta', nameKey: 'levelStormIsles', descriptionKey: 'levelStormIslesDesc', planets: [],
+    gravity: { kind: 'flat', strength: 950 }, bounds: { width: 4000, height: 2000 }, waterLevel: 1800,
+    terrain: [
+      { kind: 'island', x: 330, y: 1050, width: 560, thickness: 190 },
+      { kind: 'island', x: 1030, y: 720, width: 610, thickness: 190 },
+      { kind: 'island', x: 1750, y: 1120, width: 650, thickness: 210 },
+      { kind: 'island', x: 2510, y: 800, width: 600, thickness: 180 },
+      { kind: 'island', x: 3270, y: 1050, width: 680, thickness: 200 },
+      { kind: 'island', x: 3870, y: 680, width: 520, thickness: 170 },
+    ],
+    spawnRules: { minSeparation: 145, spreadTeams: true }, cameraFrame: { padding: 100 }, backgroundArtKey: 'bg-dust-giant',
   },
 ];
 

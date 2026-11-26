@@ -36,7 +36,7 @@ function between(range: [number, number]): number {
   return range[0] + viewRandom() * (range[1] - range[0]);
 }
 
-export function createAmbientBed(context: AudioContext, destination: AudioNode, kind: AmbientSoundId, accent?: 'chimes' | 'wind'): AmbientBed {
+export function createAmbientBed(context: AudioContext, destination: AudioNode, kind: AmbientSoundId, accent?: 'chimes' | 'wind' | 'metal'): AmbientBed {
   const profile = profiles[kind];
   const duration = 4;
   const buffer = context.createBuffer(1, context.sampleRate * duration, context.sampleRate);
@@ -121,14 +121,15 @@ export function createAmbientBed(context: AudioContext, destination: AudioNode, 
     const accentGain = context.createGain();
     const start = context.currentTime;
     oscillator.type = accent === 'chimes' ? 'sine' : 'triangle';
-    oscillator.frequency.value = accent === 'chimes' ? 700 + viewRandom() * 900 : 90 + viewRandom() * 130;
+    oscillator.frequency.value = accent === 'chimes' ? 700 + viewRandom() * 900 : accent === 'metal' ? 180 + viewRandom() * 160 : 90 + viewRandom() * 130;
+    if (accent === 'metal') oscillator.frequency.exponentialRampToValueAtTime(82, start + 0.85);
     accentGain.gain.setValueAtTime(0.0001, start);
-    accentGain.gain.linearRampToValueAtTime(accent === 'chimes' ? 0.09 : 0.06, start + 0.15);
-    accentGain.gain.exponentialRampToValueAtTime(0.0001, start + 1);
+    accentGain.gain.linearRampToValueAtTime(accent === 'chimes' ? 0.09 : accent === 'metal' ? 0.045 : 0.06, start + 0.15);
+    accentGain.gain.exponentialRampToValueAtTime(0.0001, start + (accent === 'metal' ? 1.2 : 1));
     oscillator.connect(accentGain); accentGain.connect(gain);
     sources.add(oscillator); nodes.add(oscillator); nodes.add(accentGain);
     removeOnEnd(oscillator, [accentGain]);
-    oscillator.start(start); oscillator.stop(start + 1);
+    oscillator.start(start); oscillator.stop(start + (accent === 'metal' ? 1.2 : 1));
   }, 2200) : null;
 
   let disposed = false;

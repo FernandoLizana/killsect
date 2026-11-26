@@ -34,9 +34,10 @@ export class LightRig {
     planets: readonly { center: Vec2; gravityRadius: number }[],
     center: Vec2,
     dynamicEnabled = true,
+    selectedBiome?: ReturnType<typeof biomeForLevel>,
   ) {
     this.high = effectiveQuality(scene.game) === 'high';
-    this.biome = biomeForLevel(level);
+    this.biome = selectedBiome ?? biomeForLevel(level);
     this.planets = planets; this.center = center; this.dynamicEnabled = dynamicEnabled;
     this.setupQuality();
   }

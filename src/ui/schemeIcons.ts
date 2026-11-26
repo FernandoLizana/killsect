@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 
-export const schemeIconIds = ['clock', 'heart', 'burst', 'wind', 'crate', 'target', 'swords'] as const;
+export const schemeIconIds = ['clock', 'heart', 'burst', 'wind', 'crate', 'target', 'swords', 'planet'] as const;
 export type SchemeIconId = typeof schemeIconIds[number];
 
 type Pixel = { x: number; y: number; w?: number; h?: number; color: number };
@@ -56,6 +56,13 @@ const glyphs: Record<SchemeIconId, Pixel[]> = {
     { x: 11, y: 4, w: 2, h: 2, color: 0xe7dcb6 }, { x: 9, y: 6, w: 2, h: 2, color: 0xe7dcb6 },
     { x: 7, y: 8, w: 2, h: 2, color: 0xe7dcb6 }, { x: 5, y: 10, w: 2, h: 2, color: 0xe7dcb6 },
     { x: 6, y: 6, w: 4, h: 4, color: 0x5a3d2b },
+  ],
+  planet: [
+    { x: 5, y: 1, w: 6, h: 2, color: 0x18251e }, { x: 3, y: 3, w: 10, h: 2, color: 0x18251e },
+    { x: 2, y: 5, w: 12, h: 6, color: 0x18251e }, { x: 3, y: 11, w: 10, h: 2, color: 0x18251e },
+    { x: 5, y: 13, w: 6, h: 2, color: 0x18251e }, { x: 4, y: 4, w: 8, h: 8, color: 0x72e0cb },
+    { x: 5, y: 6, w: 6, h: 2, color: 0x8fd16a }, { x: 4, y: 9, w: 5, h: 2, color: 0x8fd16a },
+    { x: 1, y: 7, w: 14, h: 2, color: 0xffcf6b },
   ],
 };
 

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { surfaceRadius } from '../planet';
 import type { TerrainBitmap } from '../terrain/TerrainBitmap';
+import { flatBendOffset, type FlatTerrainDef } from '../terrain/flat';
 import type { Vec2 } from '../weapons/types';
 import type { LightRig } from './LightRig';
 import type { BiomeDef } from './biomes';
@@ -20,6 +21,7 @@ type SurfaceProp = {
   emissive: Phaser.GameObjects.Image | null;
   glow: GlowSource | null;
   floating: boolean;
+  offset: number;
   phase: number;
   hidden: boolean;
   falling: boolean;
@@ -102,7 +104,7 @@ export class SurfaceProps {
         const sampleUp = sample?.up ?? { x: 0, y: -1 };
         ground = { x: point.x - sampleUp.x * 4, y: point.y - sampleUp.y * 4 };
       }
-      const up = planet.normalAt(ground, new Phaser.Math.Vector2());
+      const up = planet.isFlat ? new Phaser.Math.Vector2(0, -1) : planet.normalAt(ground, new Phaser.Math.Vector2());
       const offset = floating ? 20 + random() * 40 : 0;
       const x = ground.x + up.x * offset;
       const y = ground.y + up.y * offset;
@@ -126,7 +128,7 @@ export class SurfaceProps {
       const glow = likelyGlow && canGlow ? { id: `prop-${planet.seed}-${placed}`, pos: { x, y } } : null;
       if (glow) this.glowSources.push(glow);
       this.props.push({
-        planet, planetIndex, angle, ground, up: { x: up.x, y: up.y }, image, emissive, glow, floating,
+        planet, planetIndex, angle, ground, up: { x: up.x, y: up.y }, image, emissive, glow, floating, offset,
         phase: random() * TAU, hidden: false, falling: false, fallTime: 0,
       });
       placed++;
@@ -182,6 +184,18 @@ export class SurfaceProps {
     }
   }
 
+  bendFlat(previous: FlatTerrainDef['bend'], next: FlatTerrainDef['bend']): void {
+    for (const prop of this.props) {
+      const bounds = prop.planet.flatBounds;
+      if (!bounds) continue;
+      const dy = flatBendOffset(prop.ground.x, next, bounds.left) - flatBendOffset(prop.ground.x, previous, bounds.left);
+      prop.ground.y += dy;
+      prop.image.y += dy;
+      if (prop.emissive) prop.emissive.y += dy;
+      if (prop.glow && !prop.hidden) prop.glow.pos.y += dy;
+    }
+  }
+
   update(delta: number, time: number): void {
     for (const prop of this.props) {
       if (prop.hidden) continue;
@@ -189,8 +203,8 @@ export class SurfaceProps {
       if (prop.falling) prop.fallTime += delta;
       const fallDistance = prop.falling ? prop.fallTime * 0.06 : 0;
       const bob = prop.floating && !prop.falling ? Math.sin(time * 0.001 + prop.phase) * 4 : 0;
-      const x = prop.ground.x + prop.up.x * (bob - fallDistance);
-      const y = prop.ground.y + prop.up.y * (bob - fallDistance);
+      const x = prop.ground.x + prop.up.x * (prop.offset + bob - fallDistance);
+      const y = prop.ground.y + prop.up.y * (prop.offset + bob - fallDistance);
       const alpha = prop.falling ? Phaser.Math.Clamp(1 - prop.fallTime / 200, 0, 1) : 1;
       prop.image.setPosition(x, y).setAlpha(alpha);
       prop.emissive?.setPosition(x, y).setAlpha(alpha);

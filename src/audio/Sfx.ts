@@ -49,7 +49,7 @@ class AudioEngine {
   private replayMuted = false;
   private pageMuted = false;
   private ambienceKind: AmbientSoundId | null = null;
-  private ambienceAccent: 'chimes' | 'wind' | undefined;
+  private ambienceAccent: 'chimes' | 'wind' | 'metal' | undefined;
   private ambienceBed: AmbientBed | null = null;
   private fadingAmbience: AmbientBed | null = null;
   private weaponLoad: Promise<void> | null = null;
@@ -92,7 +92,7 @@ class AudioEngine {
     if (this.context) this.updateBusVolumes(this.context);
     if (muted) { this.stopAllWeaponFlights(); this.stopVoices(); }
   }
-  setAmbience(kind: AmbientSoundId | null, accent?: 'chimes' | 'wind'): void {
+  setAmbience(kind: AmbientSoundId | null, accent?: 'chimes' | 'wind' | 'metal'): void {
     if (kind === this.ambienceKind && accent === this.ambienceAccent && (kind === null || this.ambienceBed)) return;
     this.ambienceKind = kind;
     this.ambienceAccent = accent;

@@ -244,6 +244,14 @@ function proceduralLayer(biome: BiomeDef): [HTMLCanvasElement, HTMLCanvasElement
         }
         if (kind === 'trunks') {
           for (let y = base - size / 2; y < base; y += 14) for (let dx = 3; dx < thickness; dx++) pixel(x + dx, y, 2);
+          if (index === 0 && biome.id === 'invernadero') {
+            for (let frameX = 64; frameX < width; frameX += 144) {
+              for (let frameY = 76; frameY < height * 0.8; frameY++) pixel(frameX, frameY, 2, 0.34);
+              for (let frameY = 76; frameY < height * 0.8; frameY += 112) {
+                for (let frameDx = 0; frameDx < 144; frameDx++) pixel(frameX + frameDx, frameY, 1, 0.24);
+              }
+            }
+          }
         }
       }
     }
@@ -266,25 +274,106 @@ function propPixels(id: ProceduralPropId, color: number): { image: HTMLCanvasEle
     if (x < 0 || y < 0 || x >= size || y >= size) return;
     ctx.fillStyle = `rgb(${r},${g},${b})`; ctx.fillRect(x, y, 1, 1);
     nctx.fillStyle = 'rgb(128,128,255)'; nctx.fillRect(x, y, 1, 1);
-    if (glow) { ectx.fillStyle = 'rgba(255,195,82,0.9)'; ectx.fillRect(x, y, 1, 1); }
+    if (glow) { ectx.fillStyle = id === 'crystal-cluster' ? 'rgba(130,255,255,0.95)' : 'rgba(255,195,82,0.9)'; ectx.fillRect(x, y, 1, 1); }
   };
   const base = id === 'frozen-comb' ? [184, 219, 236] : id === 'glass-shard' ? [87, 211, 199] :
-    id === 'fulgurite' ? [193, 139, 90] : id === 'glowing-cap' ? [64, 230, 215] : id === 'vent' ? [49, 39, 43] : [74, 35, 29];
+    id === 'fulgurite' ? [193, 139, 90] : id === 'glowing-cap' ? [64, 230, 215] : id === 'vent' ? [49, 39, 43] :
+      id === 'lily-pad' ? [70, 158, 103] : id === 'reed' ? [124, 151, 68] : id === 'fruit' ? [221, 78, 91] :
+        id === 'fruit-stem' ? [119, 87, 49] : id === 'glowing-flower' ? [231, 205, 124] : id === 'acorn' ? [157, 97, 49] :
+          id === 'twig' ? [115, 77, 50] : id === 'crystal-cluster' ? [83, 208, 220] : id === 'pot' ? [184, 112, 80] :
+            id === 'vine' ? [70, 143, 78] : id === 'can' ? [143, 139, 113] : id === 'bolt' ? [181, 149, 83] :
+              id === 'gear' ? [145, 105, 61] : [74, 35, 29];
   const tint = colorChannels(color);
-  const [r, g, b] = base.map((channel, index) => Math.round(channel * 0.4 + tint[index]! * 0.6));
-  for (let y = 7; y < 15; y++) for (let x = 5; x < 11; x++) {
-    if (id === 'frozen-comb' && (x < 6 || x > 9) && (y < 9 || y > 12)) continue;
-    if (id === 'ant-tunnel' && ((x + y) % 4 === 0 || y < 9 && x > 8)) continue;
-    if (id === 'vent' && y < 10 && x > 8) continue;
-    place(x, y, r, g, b, id === 'glowing-cap' || id === 'vent');
+  const legacyProp = ['frozen-comb', 'glass-shard', 'fulgurite', 'glowing-cap', 'vent', 'ant-tunnel'].includes(id);
+  const mix = legacyProp ? 0.4 : 0.66;
+  const [r, g, b] = base.map((channel, index) => Math.round(channel * mix + tint[index]! * (1 - mix)));
+  const row = (from: number, to: number, y: number, color: [number, number, number] = [r, g, b], glow = false): void => {
+    for (let x = from; x <= to; x++) place(x, y, color[0], color[1], color[2], glow);
+  };
+  if (id === 'lily-pad') {
+    for (let y = 3; y <= 11; y++) {
+      const span = Math.floor(Math.sqrt(Math.max(0, 25 - (y - 7) ** 2)));
+      row(8 - span, 8 + span, y, y < 5 ? [r + 18, g + 24, b + 12] : [r, g, b]);
+    }
+    for (let y = 7; y <= 11; y++) place(8, y, 22, 111, 77);
+    row(6, 9, 12, [45, 93, 62]);
+  } else if (id === 'reed') {
+    for (const x of [5, 10]) {
+      for (let y = 3; y <= 14; y++) place(x + Math.floor((y - 3) / 8), y, r, g, b);
+      for (let offset = 0; offset < 4; offset++) {
+        place(x - 1 - offset, 8 + offset, 75, 139, 72);
+        place(x + 1 + offset, 11 - offset, 92, 155, 73);
+      }
+      row(x, x + 1, 2, [107, 76, 49]);
+    }
+  } else if (id === 'fruit') {
+    for (let y = 4; y <= 13; y++) {
+      const span = Math.floor(Math.sqrt(Math.max(0, 25 - (y - 8) ** 2)));
+      row(8 - span, 8 + span, y, [r, g, b]);
+      if (span > 2) { place(8 - span + 1, y, 250, 229, 188); place(8 + span - 1, y, 244, 139, 71); }
+    }
+    place(7, 9, 72, 43, 36); place(9, 10, 72, 43, 36);
+  } else if (id === 'fruit-stem') {
+    for (let y = 4; y <= 13; y++) place(8 + (y < 7 ? -1 : 0), y, r, g, b);
+    row(7, 10, 4, [87, 121, 57]); row(4, 7, 5, [89, 146, 73]); row(9, 12, 3, [113, 163, 77]);
+  } else if (id === 'glowing-flower') {
+    for (let y = 7; y <= 14; y++) place(8, y, 69, 135, 75);
+    row(5, 10, 3, [233, 186, 128], true); row(4, 11, 4, [245, 204, 148], true);
+    place(3, 5, 236, 190, 132, true); place(12, 5, 236, 190, 132, true);
+    place(4, 6, 243, 197, 146, true); place(11, 6, 243, 197, 146, true);
+    row(6, 9, 7, [255, 233, 126], true); row(7, 8, 8, [255, 239, 157], true);
+  } else if (id === 'acorn') {
+    row(7, 9, 3, [88, 123, 61]); row(7, 8, 4, [104, 134, 67]);
+    for (let y = 7; y <= 13; y++) {
+      const span = Math.floor(Math.sqrt(Math.max(0, 16 - (y - 8) ** 2)));
+      row(8 - span, 8 + span, y, y < 9 ? [r + 20, g + 12, b] : [r, g, b]);
+    }
+    row(4, 11, 6, [91, 64, 45]); row(5, 10, 5, [117, 78, 47]); row(6, 9, 4, [126, 87, 48]);
+  } else if (id === 'twig') {
+    for (let offset = 0; offset < 10; offset++) place(3 + offset, 13 - offset, r, g, b);
+    for (let offset = 0; offset < 4; offset++) place(7 + offset, 10 - offset, 138, 94, 55);
+    for (let offset = 0; offset < 3; offset++) place(5 - offset, 11 - offset, 134, 90, 51);
+  } else if (id === 'crystal-cluster') {
+    for (let y = 5; y <= 14; y++) { const span = Math.floor((y - 4) / 3); row(4 - span, 4 + span, y, [r, g, b]); }
+    for (let y = 2; y <= 14; y++) { const span = Math.floor((y - 1) / 4); row(9 - span, 9 + span, y, [119, 238, 242]); }
+    for (let y = 8; y <= 14; y++) { const span = Math.floor((y - 7) / 3); row(13 - span, 13 + span, y, [91, 160, 205]); }
+    for (let y = 4; y < 12; y++) place(9, y, 225, 255, 255, true);
+  } else if (id === 'pot') {
+    row(3, 12, 4, [107, 67, 55]); row(4, 11, 5, [r + 18, g + 14, b + 8]);
+    for (let y = 6; y <= 13; y++) row(5 - Math.floor((y - 6) / 4), 10 + Math.floor((y - 6) / 4), y, [r, g, b]);
+    row(5, 10, 14, [101, 61, 52]);
+  } else if (id === 'vine') {
+    for (let y = 2; y <= 14; y++) place(8 + Math.floor(Math.sin(y * 0.8) * 2), y, r, g, b);
+    row(4, 7, 5, [92, 166, 85]); row(9, 12, 8, [89, 160, 79]); row(4, 7, 11, [105, 176, 92]);
+  } else if (id === 'can') {
+    row(5, 10, 3, [102, 99, 81]); row(4, 11, 4, [174, 148, 105]);
+    for (let y = 5; y <= 13; y++) row(4, 11, y, y % 3 === 0 ? [r + 18, g + 14, b + 10] : [r, g, b]);
+    row(5, 10, 14, [87, 82, 71]); row(6, 8, 5, [94, 94, 84]);
+  } else if (id === 'bolt') {
+    row(5, 10, 3, [217, 193, 126]); row(4, 11, 4, [r, g, b]); row(5, 10, 5, [r, g, b]);
+    for (let y = 6; y <= 12; y++) row(7, 8, y, [r, g, b]); row(6, 11, 13, [117, 93, 60]);
+  } else if (id === 'gear') {
+    for (let y = 4; y <= 12; y++) {
+      const span = Math.floor(Math.sqrt(Math.max(0, 16 - (y - 8) ** 2)));
+      row(8 - span, 8 + span, y, [r, g, b]);
+    }
+    row(7, 9, 2, [r, g, b]); row(7, 9, 14, [r, g, b]); row(2, 4, 7, [r, g, b]); row(12, 14, 9, [r, g, b]);
+    row(7, 9, 7, [87, 68, 46]); row(7, 9, 8, [87, 68, 46]); row(7, 9, 9, [87, 68, 46]);
+  } else {
+    for (let y = 7; y < 15; y++) for (let x = 5; x < 11; x++) {
+      if (id === 'frozen-comb' && (x < 6 || x > 9) && (y < 9 || y > 12)) continue;
+      if (id === 'ant-tunnel' && ((x + y) % 4 === 0 || y < 9 && x > 8)) continue;
+      if (id === 'vent' && y < 10 && x > 8) continue;
+      place(x, y, r, g, b, id === 'glowing-cap' || id === 'vent');
+    }
+    for (let x = 3; x <= 12; x++) {
+      const edge = Math.abs(x - 7.5);
+      const y = id === 'glass-shard' ? Math.floor(edge * 1.4) + 1 : id === 'fulgurite' ? Math.floor(edge * 0.9) + 4 : Math.floor(edge * 0.55) + 4;
+      for (let dy = 0; dy < (id === 'glass-shard' ? 1 : 3); dy++) place(x, y + dy, r, g, b, id === 'glowing-cap');
+    }
+    if (id === 'ant-tunnel') for (let x = 2; x < 14; x++) place(x, 14, 122, 74, 48);
+    if (id === 'vent') for (let x = 6; x <= 9; x++) place(x, 5, 255, 112, 52, true);
   }
-  for (let x = 3; x <= 12; x++) {
-    const edge = Math.abs(x - 7.5);
-    const y = id === 'glass-shard' ? Math.floor(edge * 1.4) + 1 : id === 'fulgurite' ? Math.floor(edge * 0.9) + 4 : Math.floor(edge * 0.55) + 4;
-    for (let dy = 0; dy < (id === 'glass-shard' ? 1 : 3); dy++) place(x, y + dy, r, g, b, id === 'glowing-cap');
-  }
-  if (id === 'ant-tunnel') for (let x = 2; x < 14; x++) place(x, 14, 122, 74, 48);
-  if (id === 'vent') for (let x = 6; x <= 9; x++) place(x, 5, 255, 112, 52, true);
   const mask = ctx.getImageData(0, 0, size, size).data;
   const opaque = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < size && y < size && mask[(y * size + x) * 4 + 3]! > 0;
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
@@ -384,7 +473,8 @@ function createParticleSheet(scene: Phaser.Scene, biome: BiomeDef, prefix: strin
   const color = lower.includes('glass') || lower.includes('crystal') || lower.includes('ice') ? 0xbaf8ff :
     lower.includes('ember') || lower.includes('lava') || lower.includes('rust') ? 0xffa34d :
       lower.includes('bubble') || lower.includes('drop') || lower.includes('rain') ? 0x69d8e8 :
-        lower.includes('petal') || lower.includes('leaf') ? 0xe9a9ce : biome.lighting.glow;
+        lower.includes('gold') || lower.includes('sugar') ? 0xffdf77 :
+          lower.includes('leaf') ? 0xd7803b : lower.includes('petal') ? 0xe9a9ce : biome.lighting.glow;
   const [red, green, blue] = colorChannels(color);
   const random = seededRandom(hashSeed(`${biome.id}:${name}`));
   const setPixel = (frame: number, x: number, y: number, alpha = 0.9): void => {

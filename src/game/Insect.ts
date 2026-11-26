@@ -25,6 +25,7 @@ export interface InsectActor {
   body: Phaser.GameObjects.Graphics;
   flash: Phaser.GameObjects.Graphics;
   gangSprite?: Phaser.GameObjects.Sprite;
+  gangAccessory?: Phaser.GameObjects.Graphics;
   emissive?: Phaser.GameObjects.Sprite;
   heldWeaponPivot: Phaser.GameObjects.Container;
   heldWeapon: Phaser.GameObjects.Image;
@@ -149,8 +150,9 @@ function drawAccessory(graphics: Phaser.GameObjects.Graphics, accessory: Accesso
   }
 }
 
-function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, accessory: AccessoryId, legFrame = 0, aimAngle = 0, blink = false, idle = 0): void {
+function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, color: number, accent: number, accessory: AccessoryId, legFrame = 0, aimAngle = 0, blink = false, idle = 0, offset?: { x: number; y: number }): void {
   graphics.clear();
+  if (offset) graphics.save().translateCanvas(offset.x, offset.y);
   const def = getSpeciesDef(species);
   const palette = def.palette;
   if (color !== 0xffffff) color = palette.body;
@@ -264,6 +266,34 @@ function drawSpecies(graphics: Phaser.GameObjects.Graphics, species: Species, co
   }
   if (species === 'ladybug') graphics.fillStyle(ink).fillRect(-9, -44, 18, 5);
   drawAccessory(graphics, accessory, accent);
+  if (offset) graphics.restore();
+}
+
+export function insectPreviewTexture(scene: Phaser.Scene, species: Species, accent: number, accessory: AccessoryId): string {
+  const gang = state.settings.insectStyle === 'gang' && hasGang(scene, species);
+  const key = `profile-preview-${gang ? 'hd' : 'classic'}-${species}-${accent.toString(16)}-${accessory}`;
+  if (!scene.textures.exists(key)) {
+    const graphics = scene.add.graphics();
+    if (gang) {
+      const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 144;
+      const frame = scene.textures.get(`hd2d2-${species}`).get(`${species}_idle_0`);
+      const context = canvas.getContext('2d');
+      if (context && !(frame.source.image instanceof Uint8Array)) {
+        context.imageSmoothingEnabled = false;
+        context.drawImage(frame.source.image, frame.cutX, frame.cutY, frame.cutWidth, frame.cutHeight, 64 - frame.cutWidth * GANG_SCALE / 2, 110 - 63 * GANG_SCALE, frame.cutWidth * GANG_SCALE, frame.cutHeight * GANG_SCALE);
+      }
+      graphics.save().translateCanvas(64, 135);
+      drawAccessory(graphics, accessory, accent);
+      graphics.restore();
+      graphics.generateTexture(canvas, 128, 144);
+      scene.textures.addCanvas(key, canvas);
+    } else {
+      drawSpecies(graphics, species, accent, accent, accessory, 0, 0, false, 0.25, { x: 64, y: 110 });
+      graphics.generateTexture(key, 128, 144);
+    }
+    graphics.destroy();
+  }
+  return scene.textures.getBase64(key);
 }
 
 export function createInsect(scene: Phaser.Scene, options: {
@@ -279,6 +309,7 @@ export function createInsect(scene: Phaser.Scene, options: {
   body.setPosition(0, 25);
   flash.setPosition(0, 25);
   let gangSprite: Phaser.GameObjects.Sprite | undefined;
+  let gangAccessory: Phaser.GameObjects.Graphics | undefined;
   let emissive: Phaser.GameObjects.Sprite | undefined;
   if (state.settings.insectStyle === 'gang' && hasGang(scene, options.species)) {
     const frame = `${options.species}_idle_0`;
@@ -297,6 +328,9 @@ export function createInsect(scene: Phaser.Scene, options: {
         emissive?.setFrame(animationFrame.textureFrame);
       });
     }
+    gangAccessory = scene.add.graphics().setPosition(0, 25);
+    drawAccessory(gangAccessory, options.accessory, options.color);
+    insect.add(gangAccessory);
   }
   const heldWeaponId: HeldWeaponId = 'bazooka';
   const grip = heldWeaponSpecs[heldWeaponId].grip;
@@ -317,7 +351,7 @@ export function createInsect(scene: Phaser.Scene, options: {
   return {
     id: options.id, team: options.team, displayName: options.displayName, accessory: options.accessory, tombstone: options.tombstone, hp: options.hp, aimAngle: 0,
     position: options.position, velocity: new Phaser.Math.Vector2(), grounded: true, planetIndex: options.planetIndex ?? 0,
-    localUp: options.localUp, insect, body, flash, gangSprite, emissive, heldWeaponPivot, heldWeapon, heldCharge, heldMuzzle, heldChargeDots,
+    localUp: options.localUp, insect, body, flash, gangSprite, gangAccessory, emissive, heldWeaponPivot, heldWeapon, heldCharge, heldMuzzle, heldChargeDots,
     heldWeaponId, heldAimAngle: 0, heldAimInitialized: false, heldRecoilAt: null, gangFacing: 1,
     gangView: { time: 0, active: false, walking: false, charging: false, walkDirection: 0, wingHover: false, victorious: false },
     gangAnimation: null, gangHurtUntil: -1, gangFireUntil: -1, gangTauntUntil: -1,
@@ -427,6 +461,7 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
       if (animation === 'idle') actor.gangSprite.anims.setProgress(Math.random());
     }
     actor.gangSprite.setFlipX(actor.gangFacing < 0);
+    actor.gangAccessory?.setScale(actor.gangFacing, 1);
     actor.emissive?.setVisible(animation === 'fire' || animation === 'hurt');
   } else {
     const blinkOffset = Number(actor.id) * 317;

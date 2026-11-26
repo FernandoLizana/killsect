@@ -39,7 +39,7 @@ import { viewRandom } from '../fx/viewRandom';
 import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
 import { Backdrop } from '../fx/Backdrop';
-import { biomeForLevel } from '../fx/biomes';
+import { biomeForLevel, resolveBiomeForLevel } from '../fx/biomes';
 import { prepareBiomeAssets } from '../fx/biomeDerive';
 import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
@@ -54,6 +54,7 @@ import { SimParticles, type SimParticle } from '../sim/SimParticles';
 import { tickStatus, type Status } from '../sim/Status';
 import { OnlineApiError, onlineRequest, type OnlineStartPayload } from '../online/api';
 import { ACCESSORY_IDS, EMBLEM_ICONS, TEAM_TRIMS, TOMBSTONE_IDS, VOICE_IDS, profileState, teamFromPayload, type TeamProfile } from '../profile/playerProfile';
+import { createMatchStats, insectMatchStats, recordMatchDamage, recordMatchKill, recordMatchTurn, registerMatchShot, type TeamMatchStats } from '../game/matchStats';
 import type { ScoreEntry } from './Score';
 
 const WIDTH = 1920;
@@ -97,11 +98,10 @@ type OnlineSnapshot = {
   suddenDeathStarted: boolean; worldHalf: number; flatWaterLevel?: number; levelMotion?: LevelMotionState;
 };
 type PendingSnapshot = { seq: number; hash: string; state: OnlineSnapshot };
-type TeamMatchStats = { kills: number; damageDealt: number };
-
 export class Game extends Phaser.Scene {
   private match!: MatchConfig;
   private level!: LevelDef;
+  private activeBiome!: ReturnType<typeof biomeForLevel>;
   private levelMotion: LevelMotionState = { turn: -1, steps: [], offsets: [], acidRadius: 0 };
   private motionWarning!: Phaser.GameObjects.Text;
   private respawnSamples: { point: Vec2; up: Vec2; planetIndex: number }[] = [];
@@ -152,6 +152,8 @@ export class Game extends Phaser.Scene {
   private shotCount = 0;
   private scorches: { pos: Vec2; team: number }[] = [];
   private projectiles!: ProjectileSystem;
+  private impactProjectileId: string | null = null;
+  private splitShotByOwner: Record<string, string> = {};
   private lightRig!: LightRig;
   private shadowRig!: BlobShadows;
   private objects = new WorldObjects();
@@ -329,13 +331,15 @@ export class Game extends Phaser.Scene {
       ? playlistLevelId(this.roundSeedBase, this.round + this.playlistOffset, this.playlistAnchorId)
       : this.onlineStart?.levelId ?? this.match.levelId;
     this.level = getLevelDef(this.match.levelId);
+    if (this.match.scheme.biome === 'random') this.match.scheme.biome = resolveBiomeForLevel(this.level, this.match.scheme.biome, this.match.planetSeed).id;
+    this.activeBiome = resolveBiomeForLevel(this.level, this.match.scheme.biome, this.match.planetSeed);
     this.match.planetPreset = this.level.planets[0]?.preset ?? this.match.planetPreset;
     this.onlinePlayerId = data.playerId ?? ''; this.onlinePlayerToken = data.playerToken ?? (this.online ? sessionStorage.getItem('killsect.online.token') ?? '' : '');
     this.onlineTeam = this.onlineStart?.roster.find((player) => player.id === this.onlinePlayerId)?.team ?? this.onlineStart?.roster.findIndex((player) => player.id === this.onlinePlayerId) ?? 0;
     this.scores = data.scores ?? this.match.teams.map(() => 0); this.matchMs = data.matchMs ?? 0; this.roundMs = data.roundMs ?? 0; this.ending = false;
     this.worldHalf = data.worldHalf ?? this.level.worldHalf ?? WORLD_HALF; this.suddenDeathStarted = data.suddenDeathStarted ?? false;
     this.carriedInventory = data.inventory ? structuredClone(data.inventory) : null;
-    this.matchStats = this.match.teams.map((_team, index) => data.stats?.[index] ?? { kills: 0, damageDealt: 0 });
+    this.matchStats = createMatchStats(this.match.teams.length, data.stats ?? []);
     this.damageSources = {}; this.damageActorSources = {}; this.actorKills = {}; this.statusSources = {}; this.statusActorSources = {};
     this.jumpHeld = false; this.backflipHeld = false;
     this.menuInputLatch = false;
@@ -383,7 +387,7 @@ export class Game extends Phaser.Scene {
   }
 
   private async createMatchScene(generation: number): Promise<void> {
-    const biome = biomeForLevel(this.level);
+    const biome = this.activeBiome;
     await prepareBiomeAssets(this, biome, effectiveQuality(this.game) === 'high' && !this.autoQualityDowngraded);
     if (generation !== this.creationGeneration) return;
     sfx.setMusic('game'); sfx.stopAllWeaponFlights(); sfx.setReplayMuted(this.replay !== null); sfx.setAmbience(biome.ambientSound, biome.ambientAccent); this.footstepAt = 0;
@@ -444,7 +448,7 @@ export class Game extends Phaser.Scene {
     } else {
       this.terrain = new TerrainWorld(this.level.planets.map((definition) => new TerrainBitmap(this,
         { x: CENTER.x + definition.offset.x, y: CENTER.y + definition.offset.y }, this.roundSeed + definition.seedOffset, definition.preset, 1, 1,
-        { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape, biome: this.level.biome ? biome : undefined })), gravityWells);
+        { gravityStrength: definition.gravityStrength, caveDensity: definition.caveDensity, cavePocket: definition.cavePocket, radiusScale: definition.radiusScale, shape: definition.shape, biome })), gravityWells);
     }
     if (this.match.mode === 'deathmatch') this.respawnSamples = this.level.gravity?.kind === 'flat'
       ? this.terrain.surfaceSamples(360, this.roundSeed).map(({ point, up, planetIndex }) => ({ point, up, planetIndex }))
@@ -462,7 +466,7 @@ export class Game extends Phaser.Scene {
       this.worldLayer.add(planet.image);
     });
     if (this.level.gravity?.kind === 'flat') this.drawFlatWater();
-    this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER, state.settings.dynamicLights);
+    this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER, state.settings.dynamicLights, biome);
     this.events.once('shutdown', () => this.lightRig.destroy());
     this.terrain.planets.forEach((planet) => this.lightRig.apply(planet.image));
     this.createWorldObjectTextures();
@@ -471,7 +475,7 @@ export class Game extends Phaser.Scene {
     for (const hazard of this.level.hazards ?? []) {
       if (hazard.type === 'gravity-well') propHazards.push({ x: CENTER.x + hazard.offset.x, y: CENTER.y + hazard.offset.y });
     }
-    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards, this.terrain.waterLevel, this.level.biome ? biome : undefined);
+    this.surfaceProps = new SurfaceProps(this, this.worldLayer, this.terrain.planets, this.lightRig, propHazards, this.terrain.waterLevel, biome);
     const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
@@ -551,8 +555,10 @@ export class Game extends Phaser.Scene {
       const actor = createInsect(this, {
         id: String(index), team: teamIndex, hp: this.match.hp, species: team.species, color: teamDisplayColor(team.color, teamIndex),
         displayName: profile.insectNames[teamSlot] || `${team.name.slice(0, 14)} ${teamSlot + 1}`,
-        accessory: profile.accessory, tombstone: profile.tombstone, position, localUp, planetIndex: spawn?.planetIndex ?? this.terrain.planetIndexAt(position), respawnable: this.match.mode === 'deathmatch',
+        accessory: profile.insectAccessories?.[teamSlot] ?? profile.accessory, tombstone: profile.tombstone, position, localUp, planetIndex: spawn?.planetIndex ?? this.terrain.planetIndexAt(position), respawnable: this.match.mode === 'deathmatch',
       });
+      const stats = insectMatchStats(this.matchStats[teamIndex]!, actor.id);
+      delete stats.lastDamageSource; delete stats.statusShotKey; delete stats.statusActorId;
       this.worldLayer.add(actor.insect); this.worldLayer.add(actor.marker); this.worldLayer.add(actor.label);
       this.lightRig.apply(actor.gangSprite);
       this.actors.push(actor);
@@ -657,10 +663,28 @@ export class Game extends Phaser.Scene {
       this.particles.emit(pos, 36, 260, 'explosion', presets[this.match.planetPreset].palette);
       this.lightRig.flash('explosion', pos, radius);
     }, { carve: (pos, radius) => this.carveTerrain(pos, radius) },
-    { damageInRadius: (pos, radius, max, ownerId) => this.damage(pos, radius, max, 520, this.actors.find((actor) => actor.id === ownerId)?.team ?? this.action.team) }, () => this.turnRandom(), {
+    { damageInRadius: (pos, radius, max, ownerId) => {
+      const owner = this.actors.find((actor) => actor.id === ownerId);
+      const stats = owner ? this.matchStats[owner.team] : undefined;
+      const sourceKey = this.impactProjectileId ? stats?.projectileShots[`${this.round}:${this.impactProjectileId}`] : undefined;
+      this.damage(pos, radius, max, 520, owner?.team ?? this.action.team, undefined, undefined, sourceKey);
+    } }, () => this.turnRandom(), {
       onBounce: (body) => this.playWeaponSound(body.weaponId, 'bounce', body.pos),
-      onImpact: (body, position) => { this.playWeaponSound(body.weaponId, 'impact', position); this.weaponImpactFx(body.weaponId, position); },
-      onEnd: (body) => sfx.stopWeaponFlight(Number(body.id)),
+      onImpact: (body, position) => {
+        this.impactProjectileId = body.id;
+        if (body.weaponId === 'egg_sac') {
+          const owner = this.actors.find((actor) => actor.id === body.ownerId);
+          const shotKey = owner ? this.matchStats[owner.team]?.projectileShots[`${this.round}:${body.id}`] : undefined;
+          if (shotKey) this.splitShotByOwner[body.ownerId] = shotKey;
+        }
+        this.playWeaponSound(body.weaponId, 'impact', position); this.weaponImpactFx(body.weaponId, position);
+      },
+      onEnd: (body) => {
+        sfx.stopWeaponFlight(Number(body.id));
+        const key = `${this.round}:${body.id}`;
+        this.matchStats.forEach((stats) => { delete stats.projectileShots[key]; });
+        if (this.impactProjectileId === body.id) this.impactProjectileId = null;
+      },
     });
     this.hint = this.add.text(35, 35, this.gameHintText(), textStyle(28));
     this.hint.setWordWrapWidth(WIDTH - 70);
@@ -1741,7 +1765,9 @@ export class Game extends Phaser.Scene {
         const previous = this.levelMotion.offsets[index] ?? { x: 0, y: 0 };
         this.translateMoon(index, offset.x - previous.x, offset.y - previous.y, false);
       });
+      const previousSteps = this.levelMotion.steps;
       this.levelMotion = structuredClone(snapshot.levelMotion);
+      this.syncBendMotion(previousSteps);
     }
     this.terrain.restoreCarves(snapshot.carves);
     for (const saved of snapshot.actors) {
@@ -1827,7 +1853,7 @@ export class Game extends Phaser.Scene {
     const scores = [...this.flow.scores];
     if (forfeit && winner >= 0) scores[winner] = (scores[winner] ?? 0) + 1;
     this.clearOnlineSession();
-    this.scene.start('Score', { match: this.match, scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(scores), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+    this.scene.start('Score', { match: this.match, scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(scores), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
   }
 
   private fixedUpdate(_time: number): void {
@@ -1922,7 +1948,10 @@ export class Game extends Phaser.Scene {
       const shot = { tick: this.tick, angle: active.aimAngle, power, ...(params ? { params } : {}) };
       this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
       const muzzle = active.position.clone().add(active.localUp.clone().scale(30)).add(direction.clone().scale(24));
+      const shotKey = this.recordFiredShot(active, this.weapon.id, muzzle);
       this.projectiles.spawn(this.weapon, active.id, muzzle, direction.scale(power), params);
+      const projectile = this.projectiles.bodies.at(-1);
+      if (projectile) this.matchStats[active.team]!.projectileShots[`${this.round}:${projectile.id}`] = shotKey;
       this.lightRig.flash('muzzle', muzzle);
       const stock = this.inventory[active.team][this.weapon.id];
       if (stock.ammo !== 'infinite') stock.ammo--;
@@ -1933,6 +1962,8 @@ export class Game extends Phaser.Scene {
     if (canFireWeapon && this.weapon.aimMode === 'point' && (this.weapon.kind === 'hitscan' || this.weapon.kind === 'melee') && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
       const direction = active.localUp.clone().rotate(active.aimAngle);
       const center = active.position.clone().add(active.localUp.clone().scale(20));
+      const muzzle = { x: center.x + direction.x * 24, y: center.y + direction.y * 24 };
+      const shotKey = this.recordFiredShot(active, this.weapon.id, muzzle);
       this.lightRig.flash('muzzle', { x: center.x + direction.x * 24, y: center.y + direction.y * 24 });
       const recordedShot = replayAction?.shots?.find((item) => item.tick === this.tick);
       const shot = recordedShot ? structuredClone(recordedShot) : { tick: this.tick, angle: active.aimAngle, power: 0, params: { shotIndex: this.shotCount } };
@@ -1948,11 +1979,11 @@ export class Game extends Phaser.Scene {
           this.scorches.push({ pos: hit.pos, team: active.team });
           this.carveTerrain(hit.pos, 12);
           const target = this.actors.find((actor) => actor.id === hit.targetId);
-          if (target) this.directHit(target, 25, direction, 220);
+          if (target) this.directHit(target, 25, direction, 220, this.action.team, active.id, shotKey);
         }
       } else {
         let meleeHit = false;
-        for (const actor of this.actors) if (actor !== active && actor.hp > 0 && meleeContains(center, direction, actor.position.clone().add(actor.localUp.clone().scale(20)), 26, 14)) { this.directHit(actor, 30, direction, 920); meleeHit = true; }
+        for (const actor of this.actors) if (actor !== active && actor.hp > 0 && meleeContains(center, direction, actor.position.clone().add(actor.localUp.clone().scale(20)), 26, 14)) { this.directHit(actor, 30, direction, 920, this.action.team, active.id, shotKey); meleeHit = true; }
         for (const body of this.objects.bodies) if (meleeContains(center, direction, body.pos, 26, 8)) {
           body.vel.x = direction.x * 920; body.vel.y = direction.y * 920;
           if (body.kind === 'mushroom') this.triggerMushrooms(body.pos, 14);
@@ -1971,6 +2002,7 @@ export class Game extends Phaser.Scene {
       this.sprayWeaponByTurn.set(this.action.turn, this.weapon.id as 'insecticide' | 'flamethrower');
       if (this.sprayWeaponByTurn.size > 8) this.sprayWeaponByTurn.delete(this.sprayWeaponByTurn.keys().next().value!);
       const direction = active.localUp.clone().rotate(active.aimAngle);
+      this.recordFiredShot(active, this.weapon.id, active.position.clone().add(active.localUp.clone().scale(20)).add(direction.clone().scale(20)), `spray:${this.action.turn}:${active.id}`);
       this.lightRig.flash('muzzle', active.position.clone().add(active.localUp.clone().scale(20)).add(direction.scale(20)));
       const shot = { tick: this.tick, angle: active.aimAngle, power: 0 };
       this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
@@ -2001,6 +2033,9 @@ export class Game extends Phaser.Scene {
       const pos = valid && point ? (this.weapon.id === 'antlion_pit' ? { x: point.x + active.localUp.x * 2, y: point.y + active.localUp.y * 2 } : point) : null;
       const pitDelayMs = this.weapon.id !== 'antlion_pit' ? 1000 : this.match.scheme.pitDelay === 'random' ? Math.floor(this.turnRandom() * 3) * 1000 : this.match.scheme.pitDelay * 1000;
       if (pos && this.objects.spawn(this.weapon.id as 'blast_cocoon' | 'antlion_pit', pos, active.id, this.actions.length, this.weapon.id === 'antlion_pit' ? { delayMs: pitDelayMs } : {})) {
+        const shotKey = this.recordFiredShot(active, this.weapon.id, active.position.clone().add(active.localUp.clone().scale(20)));
+        const placed = this.objects.bodies.at(-1);
+        if (placed) this.matchStats[active.team]!.objectShots[`${this.round}:${placed.id}`] = shotKey;
         this.playWeaponSound(this.weapon.id, 'fire', pos);
         const shot = { tick: this.tick, angle: active.aimAngle, power: 0, params: { x: pos.x, y: pos.y } };
         this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
@@ -2103,10 +2138,18 @@ export class Game extends Phaser.Scene {
         if (this.terrain.isFlat && !flatAcid && this.terrain.waterLevel !== undefined && actor.position.y + actor.localUp.y * 20 > this.terrain.waterLevel) {
           this.particles.splash(actor.position);
           if (this.damageSources[actor.id] === this.action.team && this.damageSources[actor.id] !== actor.team && this.action.fire) this.flow.recordKill();
-          this.kill(actor);
-        } else if (this.outsidePlayableWorld(actor.position)) this.kill(actor, true);
+          this.kill(actor, false, 'drowning');
+        } else if (this.outsidePlayableWorld(actor.position)) this.kill(actor, true, 'fall');
       }
+      this.splitShotByOwner = {};
       this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind);
+      for (const body of this.projectiles.bodies) {
+        if (body.weaponId !== 'larva') continue;
+        const owner = this.actors.find((actor) => actor.id === body.ownerId);
+        const stats = owner ? this.matchStats[owner.team] : undefined;
+        const key = `${this.round}:${body.id}`;
+        if (stats && !stats.projectileShots[key] && this.splitShotByOwner[body.ownerId]) stats.projectileShots[key] = this.splitShotByOwner[body.ownerId]!;
+      }
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
       this.objects.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.gravityAt, (pos) => this.terrain.isSolid(pos), (pos) => this.terrain.normalAt(pos), this.actors.filter((actor) => actor.hp > 0).map((actor) => actor.position), (body) => {
         if (body.kind === 'mushroom') { this.explodeMushroom(body); return; }
@@ -2114,7 +2157,9 @@ export class Game extends Phaser.Scene {
         this.weaponImpactFx(body.kind, body.pos);
         const cocoon = body.kind === 'blast_cocoon';
         this.carveTerrain(body.pos, cocoon ? 60 : 40);
-        this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500);
+        const owner = this.actors.find((actor) => actor.id === body.ownerId);
+        const sourceKey = owner ? this.matchStats[owner.team]?.objectShots[`${this.round}:${body.id}`] : undefined;
+        this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500, this.action?.team ?? -1, undefined, undefined, sourceKey);
       }, this.terrain.isFlat ? this.terrain.waterLevel : undefined);
       this.checkCratePickups();
     }
@@ -2186,7 +2231,8 @@ export class Game extends Phaser.Scene {
       if (actor.team !== team || actor.hp <= 0 || !this.statuses[actor.id]) continue;
       const hpBefore = actor.hp;
       actor.hp = tickStatus(this.statuses[actor.id], actor.hp, this.match.scheme.damagePct);
-      this.recordDamage(actor, hpBefore - actor.hp, this.statusSources[actor.id] ?? -1, this.statusActorSources[actor.id]);
+      const insectStats = insectMatchStats(this.matchStats[actor.team]!, actor.id);
+      this.recordDamage(actor, hpBefore - actor.hp, this.statusSources[actor.id] ?? -1, this.statusActorSources[actor.id], insectStats.statusShotKey, true, insectStats.statusActorId);
       if (actor.hp <= 0) this.kill(actor);
     }
     this.action = { turn: this.actions.length, seq: this.actions.length, team, insectId: this.turns.active, weaponId: this.weapon.id, moves: [], fire: null, hash: '' };
@@ -2317,6 +2363,7 @@ export class Game extends Phaser.Scene {
     let changed = false;
     for (const index of due) {
       const motion = motions[index]!;
+      if (motion.kind === 'bend' && (this.levelMotion.steps[index] ?? 0) >= motion.maxSteps) continue;
       const step = (this.levelMotion.steps[index] ?? 0) + 1;
       this.levelMotion.steps[index] = step;
       if (motion.kind === 'rising-liquid') {
@@ -2337,6 +2384,12 @@ export class Game extends Phaser.Scene {
         const offset = { x: Math.round(target.x), y: Math.round(target.y) };
         this.translateMoon(motion.planetIndex, offset.x - previous.x, offset.y - previous.y, true);
         this.levelMotion.offsets[motion.planetIndex] = offset;
+        changed = true;
+      } else if (motion.kind === 'bend' && this.terrain.isFlat) {
+        const previous = step > 1 ? { amplitude: motion.amplitude, wavelength: motion.wavelength, phase: (step - 1) * motion.stepPhase } : undefined;
+        const next = { amplitude: motion.amplitude, wavelength: motion.wavelength, phase: step * motion.stepPhase };
+        this.terrain.planets[0]?.setFlatBend(next);
+        this.surfaceProps?.bendFlat(previous, next);
         changed = true;
       }
     }
@@ -2377,7 +2430,10 @@ export class Game extends Phaser.Scene {
         }
       }
     }
-    const next = dueMotions(motions, turn + 1).map((index) => motions[index]!);
+    const next = dueMotions(motions, turn + 1).filter((index) => {
+      const motion = motions[index]!;
+      return motion.kind !== 'bend' || (this.levelMotion.steps[index] ?? 0) < motion.maxSteps;
+    }).map((index) => motions[index]!);
     const labels = [...new Set(next.map((motion) => t(motion.kind === 'rising-liquid' ?
       this.level.biome === 'volcan-hormiguero' ? 'motionLavaWarning' : 'motionWaterWarning' :
       motion.kind === 'bend' ? 'motionBendWarning' : 'motionDriftWarning')))];
@@ -2392,6 +2448,20 @@ export class Game extends Phaser.Scene {
     this.tweens.killTweensOf(target);
     target.setAlpha(state.settings.reducedMotion ? 0.65 : 0.25);
     this.tweens.add({ targets: target, alpha: 1, duration: state.settings.reducedMotion ? 120 : 750 });
+  }
+
+  private syncBendMotion(previousSteps: number[]): void {
+    if (!this.terrain.isFlat) return;
+    for (let index = 0; index < (this.level.motion ?? []).length; index++) {
+      const motion = this.level.motion![index]!;
+      if (motion.kind !== 'bend') continue;
+      const step = this.levelMotion.steps[index] ?? 0;
+      const previousStep = previousSteps[index] ?? 0;
+      const previous = previousStep ? { amplitude: motion.amplitude, wavelength: motion.wavelength, phase: previousStep * motion.stepPhase } : undefined;
+      const next = step ? { amplitude: motion.amplitude, wavelength: motion.wavelength, phase: step * motion.stepPhase } : undefined;
+      this.terrain.planets[0]?.setFlatBend(next);
+      this.surfaceProps?.bendFlat(previous, next);
+    }
   }
 
   private translateMoon(index: number, dx: number, dy: number, carry: boolean): void {
@@ -2484,6 +2554,15 @@ export class Game extends Phaser.Scene {
   }
 
   private finishAction(): void {
+    for (const actor of this.actors) {
+      if (actor.hp <= 0) continue;
+      const stats = this.matchStats[actor.team];
+      if (stats) {
+        stats.turnsSurvived++;
+        insectMatchStats(stats, actor.id).turnsSurvived++;
+      }
+    }
+    recordMatchTurn(this.matchStats, this.totals());
     for (const stock of Object.values(this.inventory[this.actors[this.action.insectId].team])) stock.delay = Math.max(0, stock.delay - 1);
     this.action.hash = stateHash({
       actors: this.actors.map(({ id, position, velocity, hp, planetIndex, waitingToRespawn, spawnShield }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, planetIndex, ...(this.match.mode === 'classic' ? {} : { waitingToRespawn, spawnShield }) })),
@@ -2544,10 +2623,10 @@ export class Game extends Phaser.Scene {
       const finish = this.persistOnlineFinish(winner);
       this.onlineResultHandled = true;
       this.clearOnlineSession();
-      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, finish, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+      this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: true, roomCode: this.onlineRoomCode, playerToken: this.onlinePlayerToken, finish, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), localTeam: this.onlineTeam, levelId: this.level.id, schemeId: this.onlineStart?.schemeId, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
       return;
     }
-    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), scoreEntries: this.scoreEntries(), killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
+    this.scene.start('Score', { match: this.match, scores: this.flow.scores, winner, online: false, insectNames: this.scoreInsectNames(), voices: this.scoreVoices(), emblems: this.scoreEmblems(), victoryLines: this.scoreVictoryLines(), scoreEntries: this.scoreEntries(), matchStats: this.matchStats, killCounts: this.flow.kills, topKillerName: this.topKillerSummary(), levelId: this.level.id, schemeId: this.match.scheme.id, playlistOffset: this.round + this.playlistOffset, playlistAnchorId: this.playlistAnchorId });
   }
 
   private profileForTeam(index: number): TeamProfile {
@@ -2573,6 +2652,7 @@ export class Game extends Phaser.Scene {
   }
   private scoreVoices(): TeamProfile['voice'][] { return this.match.teams.map((_team, index) => this.profileForTeam(index).voice); }
   private scoreEmblems(): TeamProfile['emblem'][] { return this.match.teams.map((_team, index) => this.profileForTeam(index).emblem); }
+  private scoreVictoryLines(): (string | undefined)[] { return this.match.teams.map((_team, index) => this.profileForTeam(index).victoryLine); }
   private scoreEntries(scores = this.flow.scores): ScoreEntry[] {
     return this.match.teams.map((team, teamIndex) => {
       const profile = this.profileForTeam(teamIndex);
@@ -2778,6 +2858,11 @@ export class Game extends Phaser.Scene {
         if (stock && stock.ammo !== 'infinite') stock.ammo += crate.data.crateAmount;
         this.hint.setText(t('crateAmmoPick')).setVisible(true);
       }
+      const teamStats = this.matchStats[actor.team];
+      if (teamStats) {
+        teamStats.cratesPicked++;
+        insectMatchStats(teamStats, actor.id).cratesPicked++;
+      }
       this.time.delayedCall(1500, () => { if (this.hint.active) this.hint.setText(t('gameHint')).setVisible(state.settings.showHints); });
       break;
     }
@@ -2787,7 +2872,17 @@ export class Game extends Phaser.Scene {
     return Math.round(amount * this.match.scheme.damagePct / 100);
   }
 
-  private damage(pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1, exactTarget?: Actor): void {
+  private recordFiredShot(actor: Actor, weaponId: string, origin: Vec2, key?: string): string {
+    const shotKey = key ?? `${this.action.turn}:${this.tick}:${actor.id}:${weaponId}:${this.action.shots?.length ?? 0}`;
+    const team = this.matchStats[actor.team];
+    if (team) registerMatchShot(team, actor.id, weaponId, shotKey, origin);
+    return shotKey;
+  }
+
+  private damage(
+    pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1,
+    exactTarget?: Actor, attackerId?: string, shotKey?: string,
+  ): void {
     for (const actor of this.actors) {
       if (exactTarget && actor !== exactTarget) continue;
       if (actor.hp <= 0 || actor.spawnShield) continue;
@@ -2798,7 +2893,7 @@ export class Game extends Phaser.Scene {
       const amount = this.scaleDamage(Math.round(max * scale));
       if (!amount) continue;
       actor.hp -= amount;
-      this.recordDamage(actor, amount, attackerTeam);
+      this.recordDamage(actor, amount, attackerTeam, attackerId, shotKey);
       sfx.play('hit');
       this.hitStop = 60;
       this.pendingFlashes.push(actor);
@@ -2815,12 +2910,12 @@ export class Game extends Phaser.Scene {
     }
   }
 
-  private directHit(actor: Actor, amount: number, direction: Vec2, force: number, attackerTeam = this.action?.team ?? -1, attackerId?: string): void {
+  private directHit(actor: Actor, amount: number, direction: Vec2, force: number, attackerTeam = this.action?.team ?? -1, attackerId?: string, shotKey?: string): void {
     if (actor.hp <= 0 || actor.spawnShield) return;
     amount = this.scaleDamage(amount);
     if (!amount) return;
     actor.hp -= amount;
-    this.recordDamage(actor, amount, attackerTeam, attackerId);
+    this.recordDamage(actor, amount, attackerTeam, attackerId, shotKey);
     actor.position.add(actor.localUp.clone().scale(2));
     actor.velocity.set(direction.x * force, direction.y * force); actor.grounded = false;
     this.pendingFlashes.push(actor);
@@ -2833,7 +2928,7 @@ export class Game extends Phaser.Scene {
     const amount = this.scaleDamage(Math.min(30, 1 + Math.floor((landingSpeed - 620) / 35)));
     if (!amount) return;
     actor.hp -= amount;
-    this.recordDamage(actor, amount, this.action?.team ?? -1);
+    this.recordDamage(actor, amount, this.action?.team ?? -1, undefined, undefined, false);
     this.pendingFlashes.push(actor);
     this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
     sfx.play('hit');
@@ -2852,24 +2947,28 @@ export class Game extends Phaser.Scene {
       if (sprayWeapon) this.playSprayImpact(sprayWeapon, particle);
       const owner = this.actors.find((item) => item.id === particle.data.owner);
       const attackerTeam = this.match.mode === 'deathmatch' ? owner?.team ?? -1 : this.action?.team ?? -1;
+      const shotKey = !particle.data.mushroom && typeof particle.data.spray === 'number' && particle.data.spray >= 0 && owner
+        ? `spray:${particle.data.spray}:${owner.id}` : undefined;
       if (particle.kind === 'gas') {
         if (particle.data.hits.includes(actor.id)) continue;
         particle.data.hits.push(actor.id);
         const counts = this.sprayHits[particle.data.spray] ??= {};
         const count = counts[actor.id] = (counts[actor.id] ?? 0) + 1;
-        if (count <= (particle.data.mushroom ? 3 : 10)) this.directHit(actor, particle.data.mushroom ? 1 : 2, { x: particle.vx / (Math.hypot(particle.vx, particle.vy) || 1), y: particle.vy / (Math.hypot(particle.vx, particle.vy) || 1) }, 40, attackerTeam, owner?.id);
+        if (count <= (particle.data.mushroom ? 3 : 10)) this.directHit(actor, particle.data.mushroom ? 1 : 2, { x: particle.vx / (Math.hypot(particle.vx, particle.vy) || 1), y: particle.vy / (Math.hypot(particle.vx, particle.vy) || 1) }, 40, attackerTeam, owner?.id, shotKey);
         if (count === (particle.data.mushroom ? 2 : 3)) {
           (this.statuses[actor.id] ??= {}).poison = particle.data.mushroom ? { hp: 2, turns: 2 } : { hp: 4, turns: 3 };
           this.statusSources[actor.id] = attackerTeam;
           if (this.match.mode === 'deathmatch') {
             if (owner) this.statusActorSources[actor.id] = owner.id; else delete this.statusActorSources[actor.id];
           }
+          const stats = insectMatchStats(this.matchStats[actor.team]!, actor.id);
+          stats.statusShotKey = shotKey; stats.statusActorId = owner?.id;
         }
       } else if ((this.fireCooldown[actor.id] ?? -1000) + 150 <= this.simTicks * 1000 / 60) {
         this.fireCooldown[actor.id] = this.simTicks * 1000 / 60;
         const amount = this.scaleDamage(3);
         actor.hp -= amount;
-        this.recordDamage(actor, amount, attackerTeam, owner?.id);
+        this.recordDamage(actor, amount, attackerTeam, owner?.id, shotKey);
         this.pendingFlashes.push(actor);
         this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
         if (actor.hp <= 0) this.kill(actor);
@@ -2877,28 +2976,49 @@ export class Game extends Phaser.Scene {
         if (this.match.mode === 'deathmatch') {
           if (owner) this.statusActorSources[actor.id] = owner.id; else delete this.statusActorSources[actor.id];
         }
+        const stats = insectMatchStats(this.matchStats[actor.team]!, actor.id);
+        stats.statusShotKey = shotKey; stats.statusActorId = owner?.id;
       }
     }
   }
 
-  private kill(actor: Actor, environmental = false): void {
+  private kill(actor: Actor, environmental = false, cause?: 'drowning' | 'fall'): void {
     if (!actor.insect.active || actor.deadAt !== null) return;
     const sourceTeam = this.match.mode === 'deathmatch' && environmental ? -1 : this.damageSources[actor.id] ?? -1;
+    const lastSource = insectMatchStats(this.matchStats[actor.team]!, actor.id).lastDamageSource;
+    const killerId = this.match.mode === 'deathmatch' ? this.damageActorSources[actor.id] : lastSource?.team === sourceTeam ? lastSource.insectId : undefined;
+    const statsTeam = this.match.mode === 'deathmatch' && environmental ? -1 : lastSource?.team ?? -1;
+    recordMatchKill(this.matchStats, actor.team, actor.id, statsTeam, lastSource?.insectId);
+    if (cause === 'drowning') {
+      this.matchStats[actor.team]!.drownings++;
+      insectMatchStats(this.matchStats[actor.team]!, actor.id).drownings++;
+    } else if (cause === 'fall') {
+      this.matchStats[actor.team]!.fallsOutOfWorld++;
+      insectMatchStats(this.matchStats[actor.team]!, actor.id).fallsOutOfWorld++;
+    }
     if (this.match.mode === 'deathmatch') {
       this.flow.recordDeath(actor.id, actor.team, sourceTeam, this.actions.length);
       actor.waitingToRespawn = true;
       if (sourceTeam >= 0 && sourceTeam !== actor.team) {
-        const killerId = this.damageActorSources[actor.id];
         if (killerId) this.actorKills[killerId] = (this.actorKills[killerId] ?? 0) + 1;
       }
-    } else if (sourceTeam !== undefined && sourceTeam !== actor.team && this.matchStats[sourceTeam]) {
-      this.matchStats[sourceTeam]!.kills++;
     }
     sfx.play('death');
     actor.hp = 0; actor.deadAt = this.time.now; actor.marker.setVisible(false); this.pendingDeaths.push(actor);
   }
 
-  private recordDamage(target: Actor, amount: number, attackerTeam: number, attackerId?: string): void {
+  private recordDamage(target: Actor, amount: number, attackerTeam: number, attackerId?: string, shotKey?: string, countAsDealt = true, statsActorId?: string): void {
+    const targetStats = insectMatchStats(this.matchStats[target.team]!, target.id);
+    const shotTeam = countAsDealt && shotKey ? this.matchStats.findIndex((team) => team.shots[shotKey]) : -1;
+    const statsTeam = countAsDealt ? shotTeam >= 0 ? shotTeam : attackerTeam : -1;
+    const shot = shotTeam >= 0 ? this.matchStats[shotTeam]!.shots[shotKey!] : undefined;
+    const currentActor = this.action?.team === statsTeam ? this.actors[this.action.insectId] : undefined;
+    const sourceId = shot?.insectId ?? statsActorId ?? attackerId ?? currentActor?.id;
+    recordMatchDamage(this.matchStats, target.team, target.id, amount, statsTeam, sourceId, shotKey, {
+      x: target.position.x + target.localUp.x * 20,
+      y: target.position.y + target.localUp.y * 20,
+    });
+    if (countAsDealt && amount > 0 && statsTeam >= 0) targetStats.lastDamageSource = { team: statsTeam, insectId: sourceId, shotKey };
     if (this.match.mode === 'deathmatch' && amount > 0) {
       const previousSource = this.damageSources[target.id];
       this.damageSources[target.id] = attackerTeam;
@@ -2908,7 +3028,6 @@ export class Game extends Phaser.Scene {
       else if (previousSource !== attackerTeam) delete this.damageActorSources[target.id];
     }
     if (amount <= 0 || attackerTeam < 0 || attackerTeam === target.team || !this.matchStats[attackerTeam]) return;
-    this.matchStats[attackerTeam].damageDealt += amount;
     this.damageSources[target.id] = attackerTeam;
     if (target.hp <= 0 && attackerTeam === this.action?.team && this.action.turn === this.actions.length && this.action.fire) this.flow.recordKill();
   }
@@ -2955,6 +3074,8 @@ export class Game extends Phaser.Scene {
       actor.labelHp = -1; actor.labelDisplayName = ''; actor.labelColorValue = -1;
       this.worldLayer.add(actor.label);
       delete this.statuses[actor.id]; delete this.statusSources[actor.id]; delete this.statusActorSources[actor.id]; delete this.damageSources[actor.id]; delete this.damageActorSources[actor.id];
+      const stats = insectMatchStats(this.matchStats[actor.team]!, actor.id);
+      delete stats.lastDamageSource; delete stats.statusShotKey; delete stats.statusActorId;
       const tombstone = actor.tombstoneView;
       if (tombstone?.active) {
         this.tweens.killTweensOf(tombstone);
@@ -3229,7 +3350,7 @@ export class Game extends Phaser.Scene {
     }
     const acidCenter = this.terrain.planets[0]?.center;
     if (acidCenter && this.levelMotion.acidRadius > 0) {
-      const liquid = biomeForLevel(this.level).liquid;
+      const liquid = this.activeBiome.liquid;
       g.fillStyle(liquid?.color ?? 0x9acf26, 0.25).fillCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
       g.lineStyle(5, liquid?.glow ?? 0xcaff45, 0.9).strokeCircle(acidCenter.x, acidCenter.y, this.levelMotion.acidRadius);
     }
@@ -3250,7 +3371,7 @@ export class Game extends Phaser.Scene {
     const bottom = top + height;
     graphics.clear();
     if (flat.waterLevel < bottom) {
-      const liquid = biomeForLevel(this.level).liquid;
+      const liquid = this.activeBiome.liquid;
       graphics.fillStyle(liquid?.color ?? 0x167da2, 0.38).fillRect(left, flat.waterLevel, width, bottom - flat.waterLevel);
       graphics.lineStyle(4, liquid?.foam ?? 0x7cecff, 0.82).beginPath();
       const step = Math.max(12, width / 160);

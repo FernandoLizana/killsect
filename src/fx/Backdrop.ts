@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
-import { effectiveQuality } from '../config/matchConfig';
+import { effectiveQuality, state } from '../config/matchConfig';
 import type { BiomeDef, BiomeOverlaySpec, FogBand, ParticleSpec, RaySpec } from './biomes';
 import type { Hd2d2SceneId } from './hd2d2Scenes';
 import { biomeParticleSheet, biomeTextureId, prepareBiomeAssets } from './biomeDerive';
+import { viewRandom } from './viewRandom';
 
 const HEIGHT = 1080;
 const WORLD_WIDTH = 1920;
@@ -138,6 +139,9 @@ export class Backdrop {
   private readonly particles: AmbientParticle[] = [];
   private readonly fogLayers: FogLayer[] = [];
   private readonly godRays: GodRay[] = [];
+  private stormFlash: Phaser.GameObjects.Rectangle | null = null;
+  private stormFlashNextAt = 0;
+  private stormFlashUntil = 0;
   private grass: { image: Phaser.GameObjects.TileSprite; sheet: SheetSpec; frame: number } | null = null;
   private aurora: { image: Phaser.GameObjects.TileSprite; sheet: SheetSpec; frame: number } | null = null;
   private readonly biome: BiomeDef;
@@ -483,6 +487,12 @@ export class Backdrop {
       }
     }
 
+    if (this.biome.lightning) {
+      this.stormFlash = this.scene.add.rectangle(0, 0, WORLD_WIDTH, HEIGHT, this.biome.lightning.color, 1)
+        .setOrigin(0).setAlpha(0).setVisible(false).setScrollFactor(0).setBlendMode(Phaser.BlendModes.ADD);
+      backgroundLayer.add(this.stormFlash);
+      this.stormFlashNextAt = this.scene.time.now + 8000 + viewRandom() * 7000;
+    }
     if (!high || !this.scene.textures.exists('hd2d2-common-godray')) return;
     const spec = this.biome.rays;
     const sunX = WORLD_WIDTH * spec.origin.x;
@@ -621,6 +631,7 @@ export class Backdrop {
       ray.image.setAngle(ray.spec.angle + (ray.index - (ray.spec.count - 1) / 2) * ray.spec.spread * 25 + Math.sin(phase) * ray.spec.sway)
         .setAlpha(ray.spec.alpha * (0.78 + 0.22 * (Math.sin(phase * 0.7) + 1) / 2));
     }
+    this.updateStormFlash(time);
     for (const item of this.animated) {
       const tile = this.layers.get(item.layer);
       const scroll = tile ? tile.tilePositionX * 2 : 0;
@@ -638,5 +649,24 @@ export class Backdrop {
     if (!this.front) return;
     const behind = actors.some((actor) => actor.hp > 0 && (actor.position.y - camera.scrollY) * camera.zoom > HEIGHT * 0.74);
     this.front.setAlpha(behind ? 0.35 : 1);
+  }
+
+  private updateStormFlash(time: number): void {
+    if (!this.stormFlash) return;
+    if (this.reducedMotion || state.settings.flashReduction) {
+      this.stormFlash.setVisible(false);
+      this.stormFlashUntil = 0;
+      this.stormFlashNextAt = time + 8000 + viewRandom() * 7000;
+      return;
+    }
+    if (this.stormFlashUntil && time >= this.stormFlashUntil) {
+      this.stormFlash.setVisible(false);
+      this.stormFlashUntil = 0;
+    }
+    if (time >= this.stormFlashNextAt) {
+      this.stormFlash.setAlpha(0.1).setVisible(true);
+      this.stormFlashUntil = time + 95;
+      this.stormFlashNextAt = time + 8000 + viewRandom() * 7000;
+    }
   }
 }
