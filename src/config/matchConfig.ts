@@ -6,6 +6,12 @@ import { sanitizeControls, type ControlSettings } from '../input/bindings';
 export type PlanetPreset = 'small' | 'medium' | 'large';
 export type Species = SpeciesId;
 export type MatchMode = 'classic' | 'deathmatch' | 'ffa';
+export type GraphicsPreset = 'auto' | 'low' | 'medium' | 'high' | 'ultra' | 'custom';
+export type FpsLimit = '30' | '60' | 'unlimited';
+export type ColorPalette = 'normal' | 'deuteranopia' | 'protanopia' | 'tritanopia';
+export type ScreenShake = 0 | 50 | 100;
+export type TextSize = 100 | 125 | 150;
+export type GooSetting = 'familiar' | 'intense' | 'off';
 export const teamDefaults: { name: string; color: number; insects: number; species: Species }[] = [
   { name: 'Luna', color: 0x88db89, insects: 2, species: 'beetle' },
   { name: 'Sol', color: 0xffa45b, insects: 2, species: 'ant' },
@@ -28,8 +34,13 @@ export interface MatchConfig {
   scheme: SchemeDef;
 }
 export interface Settings {
-  volume: number; musicVolume: number; sfxVolume: number; language: 'es' | 'en'; showHints: boolean;
+  volume: number; musicVolume: number; sfxVolume: number; voiceVolume: number; ambientVolume: number; muteWhenHidden: boolean; vibration: boolean;
+  language: 'es' | 'en'; showHints: boolean;
   quality: 'auto' | 'high' | 'low'; insectStyle: 'gang' | 'classic'; reducedMotion: boolean;
+  graphicsPreset: GraphicsPreset; postProcessing: boolean; dynamicLights: boolean; shadows: boolean; particleDensity: 25 | 50 | 100;
+  backgroundParallax: boolean; impactFlashes: boolean; heatEffects: boolean; fpsLimit: FpsLimit;
+  colorPalette: ColorPalette; screenShake: ScreenShake; flashReduction: boolean; textSize: TextSize; highContrastHud: boolean; toggleCharge: boolean;
+  goo: GooSetting; forcedGoo?: 'familiar';
   touchControls: 'auto' | 'on' | 'off';
   iosInstallHintDismissed: boolean;
   insectBarks: boolean;
@@ -47,7 +58,11 @@ function prefersReducedMotion(): boolean {
   catch { return false; }
 }
 export const defaultSettings: Settings = {
-  volume: 100, musicVolume: 70, sfxVolume: 100, language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(), touchControls: 'auto', iosInstallHintDismissed: false, insectBarks: true,
+  volume: 100, musicVolume: 70, sfxVolume: 100, voiceVolume: 100, ambientVolume: 100, muteWhenHidden: true, vibration: false,
+  language: 'es', showHints: true, quality: 'auto', insectStyle: 'gang', reducedMotion: prefersReducedMotion(), touchControls: 'auto', iosInstallHintDismissed: false, insectBarks: true,
+  graphicsPreset: 'auto', postProcessing: true, dynamicLights: true, shadows: true, particleDensity: 100, backgroundParallax: true, impactFlashes: true, heatEffects: true, fpsLimit: 'unlimited',
+  colorPalette: 'normal', screenShake: 100, flashReduction: false, textSize: 100, highContrastHud: false, toggleCharge: false,
+  goo: 'familiar',
   controls: { profile: 'artillery' },
   controlsHelpSeen: false,
 };
@@ -68,13 +83,35 @@ export function loadSettings(): Settings {
   const saved = read('killsect.settings');
   const data = record(saved);
   const hasSavedSettings = saved !== null && typeof saved === 'object' && !Array.isArray(saved);
+  const quality = choice(data.quality, ['auto', 'high', 'low'] as const, defaultSettings.quality);
   return {
     volume: typeof data.volume === 'number' && Number.isFinite(data.volume) ? Math.max(0, Math.min(100, data.volume)) : defaultSettings.volume,
     musicVolume: typeof data.musicVolume === 'number' && Number.isFinite(data.musicVolume) ? Math.max(0, Math.min(100, data.musicVolume)) : defaultSettings.musicVolume,
     sfxVolume: typeof data.sfxVolume === 'number' && Number.isFinite(data.sfxVolume) ? Math.max(0, Math.min(100, data.sfxVolume)) : defaultSettings.sfxVolume,
+    voiceVolume: typeof data.voiceVolume === 'number' && Number.isFinite(data.voiceVolume) ? Math.max(0, Math.min(100, data.voiceVolume)) : defaultSettings.voiceVolume,
+    ambientVolume: typeof data.ambientVolume === 'number' && Number.isFinite(data.ambientVolume) ? Math.max(0, Math.min(100, data.ambientVolume)) : defaultSettings.ambientVolume,
+    muteWhenHidden: typeof data.muteWhenHidden === 'boolean' ? data.muteWhenHidden : defaultSettings.muteWhenHidden,
+    vibration: typeof data.vibration === 'boolean' ? data.vibration : defaultSettings.vibration,
     language: choice(data.language, ['es', 'en'] as const, defaultSettings.language),
     showHints: typeof data.showHints === 'boolean' ? data.showHints : defaultSettings.showHints,
-    quality: choice(data.quality, ['auto', 'high', 'low'] as const, defaultSettings.quality),
+    quality,
+    graphicsPreset: choice(data.graphicsPreset, ['auto', 'low', 'medium', 'high', 'ultra', 'custom'] as const, quality),
+    postProcessing: typeof data.postProcessing === 'boolean' ? data.postProcessing : defaultSettings.postProcessing,
+    dynamicLights: typeof data.dynamicLights === 'boolean' ? data.dynamicLights : defaultSettings.dynamicLights,
+    shadows: typeof data.shadows === 'boolean' ? data.shadows : defaultSettings.shadows,
+    particleDensity: choice(data.particleDensity, [25, 50, 100] as const, defaultSettings.particleDensity),
+    backgroundParallax: typeof data.backgroundParallax === 'boolean' ? data.backgroundParallax : defaultSettings.backgroundParallax,
+    impactFlashes: typeof data.impactFlashes === 'boolean' ? data.impactFlashes : defaultSettings.impactFlashes,
+    heatEffects: typeof data.heatEffects === 'boolean' ? data.heatEffects : defaultSettings.heatEffects,
+    fpsLimit: choice(data.fpsLimit, ['30', '60', 'unlimited'] as const, defaultSettings.fpsLimit),
+    colorPalette: choice(data.colorPalette, ['normal', 'deuteranopia', 'protanopia', 'tritanopia'] as const, defaultSettings.colorPalette),
+    screenShake: choice(data.screenShake, [0, 50, 100] as const, defaultSettings.screenShake),
+    flashReduction: typeof data.flashReduction === 'boolean' ? data.flashReduction : defaultSettings.flashReduction,
+    textSize: choice(data.textSize, [100, 125, 150] as const, defaultSettings.textSize),
+    highContrastHud: typeof data.highContrastHud === 'boolean' ? data.highContrastHud : defaultSettings.highContrastHud,
+    toggleCharge: typeof data.toggleCharge === 'boolean' ? data.toggleCharge : defaultSettings.toggleCharge,
+    goo: choice(data.goo, ['familiar', 'intense', 'off'] as const, defaultSettings.goo),
+    ...(data.forcedGoo === 'familiar' ? { forcedGoo: 'familiar' as const } : {}),
     insectStyle: choice(data.insectStyle, ['gang', 'classic'] as const, defaultSettings.insectStyle),
     reducedMotion: typeof data.reducedMotion === 'boolean' ? data.reducedMotion : defaultSettings.reducedMotion,
     touchControls: choice(data.touchControls, ['auto', 'on', 'off'] as const, defaultSettings.touchControls),
@@ -83,6 +120,16 @@ export function loadSettings(): Settings {
     controls: sanitizeControls(data.controls, hasSavedSettings ? 'modern' : defaultSettings.controls.profile),
     controlsHelpSeen: typeof data.controlsHelpSeen === 'boolean' ? data.controlsHelpSeen : false,
   };
+}
+export function applyFpsLimit(game: Phaser.Game): void {
+  const limit = state.settings.fpsLimit === 'unlimited' ? 0 : Number(state.settings.fpsLimit);
+  const loop = game.loop as typeof game.loop & { fpsLimit: number; hasFpsLimit: boolean; _limitRate: number };
+  if (loop.fpsLimit === limit) return;
+  const restart = loop.running && (loop.hasFpsLimit !== (limit > 0));
+  loop.fpsLimit = limit;
+  loop.hasFpsLimit = limit > 0;
+  loop._limitRate = limit > 0 ? 1000 / limit : 0;
+  if (restart) window.setTimeout(() => { if (loop.running) { loop.sleep(); loop.wake(); } }, 0);
 }
 export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {
   if (game.renderer.type !== Phaser.WEBGL || state.settings.quality === 'low') return 'low';

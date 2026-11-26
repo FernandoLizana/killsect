@@ -16,6 +16,7 @@ export class CameraRig {
   private base: Vec2 | null = null;
   private snapBase = false;
   private reducedMotion = false;
+  private shakeScale = 1;
   private breathing = 0;
   private zoomBreath = 1;
   private panOffset = { x: 0, y: 0 };
@@ -62,7 +63,8 @@ export class CameraRig {
   }
 
   holdImpact(pos: Vec2, until: number): void { this.impactFocus = { x: pos.x, y: pos.y, until }; }
-  shake(duration: number, intensity: number): void { this.pendingShake = { duration, intensity }; }
+  shake(duration: number, intensity: number): void { this.pendingShake = { duration, intensity: intensity * this.shakeScale }; }
+  setShakeScale(scale: number): void { this.shakeScale = Phaser.Math.Clamp(scale, 0, 1); }
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
     if (reduced) this.breathing = 0;

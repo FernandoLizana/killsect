@@ -21,6 +21,11 @@ export class LightRig {
   private readonly selected: (LightCandidate | undefined)[] = new Array(12);
   private candidateCount = 0;
   private readonly biome: ReturnType<typeof biomeForLevel>;
+  private dynamicEnabled = true;
+  private flashesEnabled = true;
+  private flashScale = 1;
+  private readonly planets: readonly { center: Vec2; gravityRadius: number }[];
+  private readonly center: Vec2;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -28,47 +33,84 @@ export class LightRig {
     level: LevelDef,
     planets: readonly { center: Vec2; gravityRadius: number }[],
     center: Vec2,
+    dynamicEnabled = true,
   ) {
     this.high = effectiveQuality(scene.game) === 'high';
     this.biome = biomeForLevel(level);
+    this.planets = planets; this.center = center; this.dynamicEnabled = dynamicEnabled;
+    this.setupQuality();
+  }
+
+  private setupQuality(): void {
     if (this.high) {
       const art = this.biome.lighting;
-      scene.lights.enable().setAmbientColor(art.ambient);
-      const largestRadius = Math.max(0, ...planets.map((planet) => planet.gravityRadius));
-      const farthestOffset = Math.max(0, ...planets.map((planet) => Math.hypot(planet.center.x - center.x, planet.center.y - center.y)));
-      const span = planets.length > 1 ? largestRadius + farthestOffset : largestRadius;
-      const origin = planets.length > 1 ? center : (planets[0]?.center ?? center);
+      this.scene.lights.enable().setAmbientColor(art.ambient);
+      const largestRadius = Math.max(0, ...this.planets.map((planet) => planet.gravityRadius));
+      const farthestOffset = Math.max(0, ...this.planets.map((planet) => Math.hypot(planet.center.x - this.center.x, planet.center.y - this.center.y)));
+      const span = this.planets.length > 1 ? largestRadius + farthestOffset : largestRadius;
+      const origin = this.planets.length > 1 ? this.center : (this.planets[0]?.center ?? this.center);
       const distance = span * 2.2;
       const radius = Math.max(800, span * 3);
       const { x: dx, y: dy } = art.sun.direction;
       this.staticLights.push(
-        scene.lights.addLight(origin.x + dx * distance, origin.y + dy * distance, radius, art.sun.color, art.sun.intensity),
-        scene.lights.addLight(origin.x - dx * distance, origin.y - dy * distance, radius, art.fill.color, art.fill.intensity),
+        this.scene.lights.addLight(origin.x + dx * distance, origin.y + dy * distance, radius, art.sun.color, art.sun.intensity),
+        this.scene.lights.addLight(origin.x - dx * distance, origin.y - dy * distance, radius, art.fill.color, art.fill.intensity),
       );
-      for (let index = 0; index < 6; index++) {
-        this.lightPool.push(scene.lights.addLight(center.x, center.y, 1, 0xffffff, 0).setVisible(false));
-      }
+      if (this.dynamicEnabled) this.createLightPool();
     } else {
-      scene.lights.disable();
-      this.createGlowPool();
+      this.scene.lights.disable();
+      if (this.dynamicEnabled) this.createGlowPool();
     }
   }
 
   setQuality(high: boolean): void {
     if (this.high === high) return;
-    this.high = high;
-    if (high) return;
     for (const object of this.litObjects) if (object.active) object.resetPipeline();
-    this.litObjects.clear();
-    for (const light of [...this.staticLights, ...this.lightPool]) this.scene.lights.removeLight(light);
+    this.removeLights();
+    this.removeGlows();
+    for (const light of this.staticLights) this.scene.lights.removeLight(light);
     this.staticLights.length = 0;
+    this.events.length = 0;
+    this.high = high;
+    this.setupQuality();
+    if (high) for (const object of this.litObjects) if (object.active) object.setPipeline('Light2D');
+  }
+
+  setDynamicEnabled(enabled: boolean): void {
+    if (this.dynamicEnabled === enabled) return;
+    this.dynamicEnabled = enabled;
+    this.events.length = 0;
+    this.removeLights(); this.removeGlows();
+    if (enabled) {
+      if (this.high) this.createLightPool();
+      else this.createGlowPool();
+    }
+  }
+
+  setImpactFlashes(enabled: boolean): void {
+    this.flashesEnabled = enabled;
+    if (!enabled) this.events.length = 0;
+  }
+
+  setFlashReduction(enabled: boolean): void { this.flashScale = enabled ? 0.4 : 1; }
+
+  private createLightPool(): void {
+    if (!this.high || this.lightPool.length) return;
+    for (let index = 0; index < 6; index++) this.lightPool.push(this.scene.lights.addLight(this.center.x, this.center.y, 1, 0xffffff, 0).setVisible(false));
+  }
+
+  private removeLights(): void {
+    for (const light of this.lightPool) this.scene.lights.removeLight(light);
     this.lightPool.length = 0;
-    this.scene.lights.disable();
-    this.createGlowPool();
+  }
+
+  private removeGlows(): void {
+    for (const glow of this.glowPool) glow.destroy();
+    this.glowPool.length = 0;
   }
 
   private createGlowPool(): void {
-    if (!this.scene.textures.exists('hd2d2-common-glow') || this.glowPool.length > 0) return;
+    if (!this.dynamicEnabled || !this.scene.textures.exists('hd2d2-common-glow') || this.glowPool.length > 0) return;
     for (let index = 0; index < 12; index++) {
       const glow = this.scene.add.image(0, 0, 'hd2d2-common-glow').setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
       this.worldLayer.add(glow);
@@ -77,13 +119,14 @@ export class LightRig {
   }
 
   apply(object: Phaser.GameObjects.Image | Phaser.GameObjects.Sprite | undefined): void {
-    if (this.high && object?.active) {
-      object.setPipeline('Light2D');
+    if (object?.active) {
+      if (this.high) object.setPipeline('Light2D');
       this.litObjects.add(object);
     }
   }
 
   flash(kind: 'explosion' | 'muzzle', pos: Vec2, radius = 0, color = kind === 'explosion' ? 0xffa24a : 0xffd27a): void {
+    if (!this.dynamicEnabled || !this.flashesEnabled) return;
     const duration = kind === 'explosion' ? 600 : 120;
     this.events.push({ kind, x: pos.x, y: pos.y, radius, remaining: duration, color });
     if (this.events.length > 24) this.events.splice(0, this.events.length - 24);
@@ -97,6 +140,7 @@ export class LightRig {
     flame: Vec2 | undefined,
     extraGlows: readonly { pos: Vec2 }[] = [],
   ): void {
+    if (!this.dynamicEnabled) return;
     for (const event of this.events) event.remaining -= delta;
     for (let index = this.events.length - 1; index >= 0; index--) {
       if ((this.events[index]?.remaining ?? 0) <= 0) this.events.splice(index, 1);
@@ -108,8 +152,8 @@ export class LightRig {
       const remaining = Math.max(0, event.remaining / duration);
       this.addCandidate(
         event.x, event.y,
-        event.kind === 'explosion' ? Math.max(1, event.radius * 3) : 140,
-        startIntensity * remaining * remaining,
+        (event.kind === 'explosion' ? Math.max(1, event.radius * 3) : 140) * this.flashScale,
+        startIntensity * this.flashScale * remaining * remaining,
         event.color,
         priority[event.kind],
       );
@@ -173,8 +217,10 @@ export class LightRig {
   }
 
   destroy(): void {
-    for (const light of [...this.staticLights, ...this.lightPool]) this.scene.lights.removeLight(light);
-    for (const glow of this.glowPool) glow.destroy();
+    this.removeLights();
+    for (const light of this.staticLights) this.scene.lights.removeLight(light);
+    this.staticLights.length = 0;
+    this.removeGlows();
     this.litObjects.clear();
     this.events.length = 0;
   }

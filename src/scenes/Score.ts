@@ -10,6 +10,7 @@ import { trimHex, type TeamProfile, type VoiceId } from '../profile/playerProfil
 import { onlineRequest } from '../online/api';
 import { MenuScene } from './menu';
 import { FONT_TITLE } from '../ui/theme';
+import { teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 
 export interface ScoreEntry {
   teamIndex: number;
@@ -53,7 +54,8 @@ export class Score extends MenuScene {
     this.background('bg-victory', 0);
     const team = this.match.teams[this.winner];
     if (team) sfx.playVoice(team.species, 'victory', this.voices[this.winner] ?? 'chirp');
-    this.text(960, 310, team ? `${t('winner')}: ${team.name}` : t('draw'), 64, team ? `#${team.color.toString(16).padStart(6, '0')}` : '#ffffff', FONT_TITLE);
+    this.text(960, 310, team ? `${t('winner')}: ${teamPatternMark(this.winner)} ${team.name}` : t('draw'), 64,
+      team ? `#${teamDisplayColor(team.color, this.winner).toString(16).padStart(6, '0')}` : '#ffffff', FONT_TITLE);
     const showPodium = this.match.teams.length > 2;
     if (!showPodium && team && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
       this.add.sprite(1560, 690, `hd2d2-${team.species}`, `${team.species}_victory_0`)
@@ -61,12 +63,12 @@ export class Score extends MenuScene {
     }
     if (showPodium) { this.renderPodium(); return; }
     const scoreText = this.match.mode === 'deathmatch'
-      ? this.match.teams.map((item, i) => `${item.name}: ${this.killCounts[i] ?? 0} ${t('kills')}`).join('   ·   ')
-      : this.match.teams.map((item, i) => `${item.name}: ${this.scores[i]}`).join('   ·   ');
+      ? this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.killCounts[i] ?? 0} ${t('kills')}`).join('   ·   ')
+      : this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.scores[i]}`).join('   ·   ');
     this.text(960, 440, scoreText, this.match.mode === 'deathmatch' ? 34 : 38);
-    this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem));
+    this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 440, emblem, index));
     if (this.match.mode === 'deathmatch') this.text(960, 515, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 26);
-    this.text(960, this.match.mode === 'deathmatch' ? 565 : 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
+    this.text(960, this.match.mode === 'deathmatch' ? 565 : 520, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${teamPatternMark(i)} ${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 24);
     this.text(960, this.match.mode === 'deathmatch' ? 615 : 575, t(getLevelDef(this.levelId).nameKey as TextKey), 30, '#72e0cb');
     this.scoreStatus = this.text(960, this.match.mode === 'deathmatch' ? 665 : 625, t('scoreSaving'), 24, '#a7c7d8');
     if (!this.online) this.button(960, 750, 400, 80, t('rematch'), () => this.startScene('Game', {
@@ -97,15 +99,16 @@ export class Score extends MenuScene {
     const positions = [{ x: 960, y: 440, base: 575 }, { x: 480, y: 475, base: 605 }, { x: 1440, y: 500, base: 625 }];
     const podium = this.add.graphics();
     this.layer.add(podium);
-    ranking.forEach(({ team, score }, rank) => {
+    ranking.forEach(({ team, teamIndex, score }, rank) => {
       const position = positions[rank]!;
       this.image(getSpeciesDef(team.species).portraitKey, position.x, position.y, 100, 100);
-      this.text(position.x, position.y + 72, `${rank + 1}. ${team.name} · ${score}`, 24, `#${team.color.toString(16).padStart(6, '0')}`);
-      podium.fillStyle(team.color, 0.8).fillRect(position.x - 100, position.base, 200, 54);
+      const color = teamDisplayColor(team.color, teamIndex);
+      this.text(position.x, position.y + 72, `${teamPatternMark(teamIndex)} ${rank + 1}. ${team.name} · ${score}`, 24, `#${color.toString(16).padStart(6, '0')}`);
+      podium.fillStyle(color, 0.8).fillRect(position.x - 100, position.base, 200, 54);
     });
     const stats = this.match.teams.map((team, teamIndex) => {
       const entry = this.scoreEntries.find((item) => item.teamIndex === teamIndex);
-      return `${team.name}: ${t('rounds')} ${entry?.roundsWon ?? this.scores[teamIndex] ?? 0} · ${t('kills')} ${entry?.kills ?? 0} · ${t('damage')} ${entry?.damageDealt ?? 0}`;
+      return `${teamPatternMark(teamIndex)} ${team.name}: ${t('rounds')} ${entry?.roundsWon ?? this.scores[teamIndex] ?? 0} · ${t('kills')} ${entry?.kills ?? 0} · ${t('damage')} ${entry?.damageDealt ?? 0}`;
     }).join('\n');
     this.text(960, 715, stats, 19);
     if (this.match.mode === 'deathmatch') this.text(960, 785, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 22);
@@ -117,8 +120,8 @@ export class Score extends MenuScene {
     this.button(960, 1030, 400, 72, t('menu'), () => this.back());
   }
 
-  private drawEmblem(x: number, y: number, emblem: TeamProfile['emblem']): void {
-    const graphics = this.add.graphics(); const color = trimHex(emblem.color);
+  private drawEmblem(x: number, y: number, emblem: TeamProfile['emblem'], teamIndex: number): void {
+    const graphics = this.add.graphics(); const color = teamDisplayColor(trimHex(emblem.color), teamIndex);
     graphics.lineStyle(3, 0x172125).fillStyle(color);
     if (emblem.icon === 'leaf') graphics.fillEllipse(x, y, 34, 20).lineBetween(x - 12, y + 7, x + 12, y - 7);
     else if (emblem.icon === 'flower') {

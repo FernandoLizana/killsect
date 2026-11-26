@@ -14,9 +14,18 @@ export class Particles {
   private blastFlash: { x: number; y: number; radius: number; life: number; color: number } | null = null;
   private readonly splashes: { x: number; y: number; life: number }[] = [];
   private performanceScale = 1;
+  private densityScale = 1;
   private replaySuppressed = false;
+  private impactFlashes = true;
+  private flashScale = 1;
 
-  setPerformanceLow(): void { this.performanceScale = 0.5; }
+  setPerformanceLow(low = true): void { this.performanceScale = low ? 0.5 : 1; }
+  setDensity(density: 25 | 50 | 100): void { this.densityScale = density / 100; }
+  setImpactFlashes(enabled: boolean): void {
+    this.impactFlashes = enabled;
+    if (!enabled) { this.muzzleFlash = null; this.blastFlash = null; }
+  }
+  setFlashReduction(enabled: boolean): void { this.flashScale = enabled ? 0.4 : 1; }
   setReplaySuppressed(suppressed: boolean): void { this.replaySuppressed = suppressed; }
 
   private availableParticle(): Particle | undefined {
@@ -28,14 +37,14 @@ export class Particles {
   }
 
   impact(pos: Vec2, radius: number, color = 0xfff1cf): void {
-    if (!this.replaySuppressed) this.blastFlash = { x: pos.x, y: pos.y, radius, life: 180, color };
+    if (!this.replaySuppressed && this.impactFlashes) this.blastFlash = { x: pos.x, y: pos.y, radius, life: 180, color };
   }
   splash(pos: Vec2): void { if (!this.replaySuppressed) this.splashes.push({ x: pos.x, y: pos.y, life: 0 }); }
 
   emit(pos: Vec2, count: number, speed: number, effect: Effect, palette: readonly number[]): void {
     if (this.replaySuppressed) return;
-    if (effect === 'muzzle') this.muzzleFlash = { x: pos.x, y: pos.y, life: 65 };
-    const scaledCount = Math.ceil(count * this.performanceScale);
+    if (effect === 'muzzle' && this.impactFlashes) this.muzzleFlash = { x: pos.x, y: pos.y, life: 65 };
+    const scaledCount = Math.ceil(count * this.performanceScale * this.densityScale);
     for (let i = 0; i < scaledCount; i++) {
       const particle = this.availableParticle();
       if (!particle) break;
@@ -54,7 +63,8 @@ export class Particles {
 
   emitWeapon(pos: Vec2, kind: WeaponParticleKind, color: number, count: number, speed: number, size: number, lifeMs: number, driftX = 0, driftY = 0): void {
     if (this.replaySuppressed || this.performanceScale < 1) return;
-    for (let index = 0; index < count; index++) {
+    const scaledCount = Math.ceil(count * this.densityScale);
+    for (let index = 0; index < scaledCount; index++) {
       const particle = this.availableParticle();
       if (!particle) return;
       const angle = viewRandom() * Math.PI * 2;
@@ -80,7 +90,7 @@ export class Particles {
     if (this.muzzleFlash) {
       this.muzzleFlash.life -= delta;
       if (this.muzzleFlash.life > 0) {
-        const alpha = this.muzzleFlash.life / 65;
+        const alpha = this.muzzleFlash.life / 65 * this.flashScale;
         graphics.fillStyle(0xfff6bd, alpha).fillCircle(this.muzzleFlash.x, this.muzzleFlash.y, 14 * alpha);
       } else this.muzzleFlash = null;
     }
@@ -90,8 +100,8 @@ export class Particles {
         const progress = 1 - this.blastFlash.life / 180;
         const alpha = this.blastFlash.life / 180;
         const radius = this.blastFlash.radius;
-        graphics.fillStyle(this.blastFlash.color, alpha * 0.32).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * (0.25 + progress * 0.45));
-        graphics.fillStyle(this.blastFlash.color, alpha * 0.2).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * progress);
+        graphics.fillStyle(this.blastFlash.color, alpha * 0.32 * this.flashScale).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * (0.25 + progress * 0.45));
+        graphics.fillStyle(this.blastFlash.color, alpha * 0.2 * this.flashScale).fillCircle(this.blastFlash.x, this.blastFlash.y, radius * progress);
       } else this.blastFlash = null;
     }
     for (let index = 0; index < this.pool.length; index++) {

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { effectiveQuality, saveSettings, state, teamDefaults, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
+import { applyFpsLimit, effectiveQuality, saveSettings, state, teamDefaults, type MatchConfig, type PlanetPreset } from '../config/matchConfig';
 import { applySchemeToMatch, sanitizeScheme } from '../config/scheme';
 import { artKey, type ArtKey } from '../assets/art';
 import { t, type TextKey } from '../i18n';
@@ -30,6 +30,7 @@ import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
 import { createControlsHelp, deviceActionGlyph } from '../ui/ControlsHelp';
 import { Particles } from '../fx/Particles';
+import { InsectGoo } from '../fx/InsectGoo';
 import { WeaponFx } from '../fx/weaponFx';
 import { viewRandom } from '../fx/viewRandom';
 import { LightRig } from '../fx/LightRig';
@@ -41,6 +42,7 @@ import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
 import { isTouchDevice } from '../ui/device';
 import { textStyle } from '../ui/theme';
+import { accessibleTextSize, shakeScale, teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
 import { hitscan } from '../weapons/hitscan';
@@ -175,6 +177,8 @@ export class Game extends Phaser.Scene {
   private charging = false;
   private cancelCharge = false;
   private fireHeld = false;
+  private toggleChargeHeld = false;
+  private toggleFireDown = false;
   private chargeMs = 0;
   private walkDirection = 0;
   private trailBuffer = Array.from({ length: 512 }, () => ({ x: 0, y: 0, life: 0 }));
@@ -207,6 +211,7 @@ export class Game extends Phaser.Scene {
   private cameraRig!: CameraRig;
   private backgroundCamera!: Phaser.Cameras.Scene2D.Camera;
   private particles!: Particles;
+  private goo!: InsectGoo;
   private weaponFx!: WeaponFx;
   private scores: number[] = [0, 0];
   private matchStats: TeamMatchStats[] = [];
@@ -324,7 +329,7 @@ export class Game extends Phaser.Scene {
     this.damageSources = {}; this.damageActorSources = {}; this.actorKills = {}; this.statusSources = {}; this.statusActorSources = {};
     this.jumpHeld = false; this.backflipHeld = false;
     this.menuInputLatch = false;
-    this.charging = false; this.fireHeld = true; this.cancelCharge = false;
+    this.charging = false; this.fireHeld = true; this.cancelCharge = false; this.toggleChargeHeld = false; this.toggleFireDown = false;
     this.chargeMs = 0; this.starLayers = []; this.waterGraphics = null;
     this.waterCameraX = Number.NaN; this.waterCameraY = Number.NaN; this.waterCameraZoom = Number.NaN;
     this.actors = []; this.respawnSamples = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
@@ -361,8 +366,8 @@ export class Game extends Phaser.Scene {
   }
 
   create(): void {
-    sfx.setMusic('game'); sfx.stopAllWeaponFlights(); sfx.setReplayMuted(this.replay !== null); this.footstepAt = 0;
-    this.events.once('shutdown', () => { sfx.stopAllWeaponFlights(); sfx.setReplayMuted(false); });
+    sfx.setMusic('game'); sfx.stopAllWeaponFlights(); sfx.setReplayMuted(this.replay !== null); sfx.setAmbience(biomeForLevel(this.level).ambientSound); this.footstepAt = 0;
+    this.events.once('shutdown', () => { sfx.stopAllWeaponFlights(); sfx.setAmbience(null); sfx.setReplayMuted(false); });
     this.legacyBackdropObjects.length = 0;
     this.worldLayer = this.add.layer();
     this.barkBubble = this.add.text(0, 0, '', { ...textStyle(18, { color: '#172132' }), backgroundColor: '#fff2d6', padding: { x: 8, y: 5 }, align: 'center' }).setOrigin(0.5, 1).setDepth(10000).setVisible(false);
@@ -437,7 +442,7 @@ export class Game extends Phaser.Scene {
       this.worldLayer.add(planet.image);
     });
     if (this.level.gravity?.kind === 'flat') this.drawFlatWater();
-    this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER);
+    this.lightRig = new LightRig(this, this.worldLayer, this.level, this.terrain.planets, CENTER, state.settings.dynamicLights);
     this.events.once('shutdown', () => this.lightRig.destroy());
     this.terrain.planets.forEach((planet) => this.lightRig.apply(planet.image));
     this.createWorldObjectTextures();
@@ -450,7 +455,7 @@ export class Game extends Phaser.Scene {
     const cameraFrame = this.getCameraFrame();
 
     const count = this.match.teams.reduce((sum, team) => sum + team.insects, 0);
-    this.shadowRig = new BlobShadows(this, this.worldLayer, count);
+    this.shadowRig = new BlobShadows(this, this.worldLayer, count, state.settings.shadows);
     this.events.once('shutdown', () => this.shadowRig.destroy());
     const remaining = this.match.teams.map((team) => team.insects);
     const spawnTeams: number[] = [];
@@ -524,7 +529,7 @@ export class Game extends Phaser.Scene {
       const position = spawn?.position ?? (fallbackSample ? new Phaser.Math.Vector2(fallbackSample.point.x, fallbackSample.point.y - 2) : new Phaser.Math.Vector2(planet?.center.x ?? CENTER.x, (planet?.center.y ?? CENTER.y) - (planet?.gravityRadius ?? baseRadius[this.match.planetPreset]) - 30));
       const localUp = spawn?.localUp ?? fallbackUp;
       const actor = createInsect(this, {
-        id: String(index), team: teamIndex, hp: this.match.hp, species: team.species, color: team.color,
+        id: String(index), team: teamIndex, hp: this.match.hp, species: team.species, color: teamDisplayColor(team.color, teamIndex),
         displayName: profile.insectNames[teamSlot] || `${team.name.slice(0, 14)} ${teamSlot + 1}`,
         accessory: profile.accessory, tombstone: profile.tombstone, position, localUp, planetIndex: spawn?.planetIndex ?? this.terrain.planetIndexAt(position), respawnable: this.match.mode === 'deathmatch',
       });
@@ -609,8 +614,11 @@ export class Game extends Phaser.Scene {
     this.drawStaticHazards();
     this.weaponGraphics = this.add.graphics();
     this.worldLayer.add(this.weaponGraphics);
+    this.goo = new InsectGoo(this, this.worldLayer, this.uiLayer, this.terrain, { left: CENTER.x - this.worldHalf, top: CENTER.y - this.worldHalf, size: this.worldHalf * 2 });
     this.particles = new Particles();
     this.particles.setReplaySuppressed(this.replay !== null);
+    this.particles.setDensity(state.settings.particleDensity);
+    this.particles.setImpactFlashes(state.settings.impactFlashes);
     this.cameraRig = new CameraRig(this.cameras.main, cameraFrame);
     this.weaponFx = new WeaponFx(this.particles, this.lightRig, this.cameraRig);
     this.projectiles = new ProjectileSystem({
@@ -658,6 +666,8 @@ export class Game extends Phaser.Scene {
     const foregroundLayer = this.add.layer();
     this.backdrop = new Backdrop(this, biomeForLevel(this.level).base, backdropLayer, foregroundLayer);
     this.backdrop.setReducedMotion(state.settings.reducedMotion);
+    this.backdrop.setParallaxEnabled(state.settings.backgroundParallax);
+    this.backdrop.setParticleDensity(state.settings.particleDensity);
     if (this.backdrop.available) this.legacyBackdropObjects.forEach((object) => object.setVisible(false));
     const backgroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
     this.backgroundCamera = backgroundCamera;
@@ -668,7 +678,7 @@ export class Game extends Phaser.Scene {
     const sceneId = biomeForLevel(this.level).base;
     const highQuality = effectiveQuality(this.game) === 'high';
     this.postFx = new PostFx(this, sceneId, this.cameras.main, backgroundCamera,
-      highQuality && !this.autoQualityDowngraded, state.settings.reducedMotion);
+      highQuality && !this.autoQualityDowngraded, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
     this.cameraRig.setReducedMotion(state.settings.reducedMotion);
     if (!highQuality) this.backdrop.applyLowTint(hd2d2Scenes[sceneId].grade.highlightTint);
     if (this.autoQualityDowngraded) {
@@ -676,6 +686,8 @@ export class Game extends Phaser.Scene {
       this.lightRig.setQuality(false);
       this.particles.setPerformanceLow();
     }
+    this.applyGraphicsSettings();
+    this.applyAccessibilitySettings();
     this.cameras.main.ignore([backdropLayer, foregroundLayer]);
     const foregroundCamera = this.cameras.add(0, 0, WIDTH, HEIGHT).setZoom(1);
     foregroundCamera.ignore([this.worldLayer, this.uiLayer, backdropLayer]);
@@ -739,7 +751,7 @@ export class Game extends Phaser.Scene {
       if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen || event.defaultPrevented || !this.liveInput.isBound('pause', event.code)) return;
       if (this.weaponMenu.close()) return;
       if (this.online) { this.requestOnlineExit(); return; }
-      this.charging = false; this.fireHeld = true; this.cancelCharge = true;
+      this.charging = false; this.fireHeld = true; this.cancelCharge = true; this.toggleChargeHeld = false; this.toggleFireDown = true;
       this.scene.pause(); this.scene.launch('Pause');
     };
     const resume = (): void => {
@@ -1017,7 +1029,8 @@ export class Game extends Phaser.Scene {
     this.drawStaticHazards();
   }
 
-  private announceTurn(name: string): void {
+  private announceTurn(name: string, teamIndex: number): void {
+    name = `${teamPatternMark(teamIndex)} ${name}`;
     const seconds = this.match.scheme.hotSeatHandoffSec;
     if (this.online || seconds === 0) { this.pendingTurnBanner = name; return; }
     this.handoffBanner.setText(`${t('nextPlayer')}: ${name}`).setVisible(true);
@@ -1173,7 +1186,7 @@ export class Game extends Phaser.Scene {
     if (pressed('pause')) {
       if (!this.weaponMenu.close()) {
         if (this.online) this.requestOnlineExit();
-        else { this.charging = false; this.fireHeld = true; this.cancelCharge = true; this.scene.pause(); this.scene.launch('Pause'); }
+        else { this.charging = false; this.fireHeld = true; this.cancelCharge = true; this.toggleChargeHeld = false; this.toggleFireDown = true; this.scene.pause(); this.scene.launch('Pause'); }
       }
       return;
     }
@@ -1200,15 +1213,64 @@ export class Game extends Phaser.Scene {
 
   getPolledGamepads(): readonly (Gamepad | null)[] { return this.polledGamepads; }
 
+  applyGraphicsSettings(resetAutoQuality = false): void {
+    if (!this.postFx) return;
+    if (resetAutoQuality || state.settings.quality !== 'auto') this.autoQualityDowngraded = false;
+    applyFpsLimit(this.game);
+    const high = effectiveQuality(this.game) === 'high' && !this.autoQualityDowngraded;
+    this.postFx.configure({ high, reducedMotion: state.settings.reducedMotion, enabled: state.settings.postProcessing, heatEffects: state.settings.heatEffects });
+    this.lightRig.setQuality(high);
+    this.lightRig.setDynamicEnabled(state.settings.dynamicLights);
+    this.lightRig.setImpactFlashes(state.settings.impactFlashes);
+    this.shadowRig.setEnabled(state.settings.shadows);
+    this.particles.setPerformanceLow(this.autoQualityDowngraded);
+    this.particles.setDensity(state.settings.particleDensity);
+    this.particles.setImpactFlashes(state.settings.impactFlashes);
+    this.backdrop.setQuality(high);
+    this.backdrop.setParallaxEnabled(state.settings.backgroundParallax);
+    this.backdrop.setParticleDensity(state.settings.particleDensity);
+  }
+
+  applyAccessibilitySettings(): void {
+    if (!this.cameraRig) return;
+    this.cameraRig.setShakeScale(shakeScale());
+    this.cameraRig.setReducedMotion(state.settings.reducedMotion);
+    this.backdrop?.setReducedMotion(state.settings.reducedMotion);
+    this.postFx?.configure({ reducedMotion: state.settings.reducedMotion });
+    this.lightRig?.setFlashReduction(state.settings.flashReduction);
+    this.particles?.setFlashReduction(state.settings.flashReduction);
+    this.hud?.applyAccessibility(this.match.teams.length);
+    this.weaponMenu?.setTextScale(state.settings.textSize / 100);
+    this.barkBubble?.setFontSize(accessibleTextSize(18)).setBackgroundColor(state.settings.highContrastHud ? '#000000' : '#fff2d6').setColor(state.settings.highContrastHud ? '#ffffff' : '#172132');
+    this.wingLabel?.setFontSize(accessibleTextSize(24));
+    this.motionWarning?.setFontSize(accessibleTextSize(22));
+    this.handoffBanner?.setFontSize(accessibleTextSize(38));
+    this.hint?.setFontSize(accessibleTextSize(28));
+    for (const actor of this.actors) {
+      if (actor.label.active) actor.label.setFontSize(accessibleTextSize(18)).setBackgroundColor(state.settings.highContrastHud ? '#000000' : '#18212c');
+      actor.labelColorValue = -1;
+      const stone = actor.tombstoneView;
+      if (stone?.active) {
+        const alpha = stone.alpha; const scale = stone.scaleX;
+        stone.destroy();
+        const color = teamDisplayColor(this.match.teams[actor.team]!.color, actor.team);
+        actor.tombstoneView = createTombstone(this, actor.position, actor.tombstone, color)
+          .setPosition(actor.position.x + actor.localUp.x * 17, actor.position.y + actor.localUp.y * 17)
+          .setRotation(Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2).setAlpha(alpha).setScale(scale);
+        this.worldLayer.add(actor.tombstoneView);
+      }
+    }
+  }
+
   private handleDeviceShellPortrait(visible: boolean): void {
     if (!visible || this.online || this.ending || this.joystickWizardOpen || this.scene.isActive('Pause')) return;
-    this.charging = false; this.fireHeld = true; this.cancelCharge = true;
+    this.charging = false; this.fireHeld = true; this.cancelCharge = true; this.toggleChargeHeld = false; this.toggleFireDown = true;
     this.scene.pause(); this.scene.launch('Pause');
   }
 
 
   private showPadToast(message: string, onClick?: () => void): void {
-    const toast = this.add.text(WIDTH / 2, 170, message, { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } })
+    const toast = this.add.text(WIDTH / 2, 170, message, { ...textStyle(accessibleTextSize(22)), backgroundColor: '#182736', padding: { x: 16, y: 9 } })
       .setOrigin(0.5).setDepth(15000);
     if (onClick) toast.setInteractive({ useHandCursor: true }).on('pointerdown', onClick);
     this.uiLayer.add(toast);
@@ -1266,7 +1328,7 @@ export class Game extends Phaser.Scene {
     this.backdrop.setQuality(false);
     this.particles.setPerformanceLow();
     const toast = this.add.text(WIDTH / 2, 78, t('qualityReduced'), {
-      ...textStyle(24), backgroundColor: '#182736',
+      ...textStyle(accessibleTextSize(24)), backgroundColor: '#182736',
       padding: { x: 18, y: 12 }, align: 'center',
     }).setOrigin(0.5).setDepth(10000);
     this.uiLayer.add(toast);
@@ -1768,6 +1830,15 @@ export class Game extends Phaser.Scene {
     }
     if (!this.turnTimeAvailable() || active.hp <= 0) this.charging = false;
     const sampled = this.inputSource.read(active.localUp);
+    if (!replayAction) {
+      const physicalCharge = sampled.charge;
+      if (state.settings.toggleCharge && this.weapon.aimMode === 'arc') {
+        if (physicalCharge && !this.toggleFireDown && (!this.fireHeld || this.toggleChargeHeld)) this.toggleChargeHeld = !this.toggleChargeHeld;
+        if (this.liveInput.suspended) this.toggleChargeHeld = false;
+        sampled.charge = this.toggleChargeHeld;
+      } else this.toggleChargeHeld = false;
+      this.toggleFireDown = physicalCharge;
+    }
     if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch) { sampled.jump ||= this.touchFly; sampled.walk = this.touchWalk || sampled.walk; }
     if (!replayAction && !this.weaponMenu.isOpen && !this.menuInputLatch && this.weapon.aimMode === 'point' && !this.uiPointer && this.input.activePointer.leftButtonDown()) {
       const pointer = this.cameras.main.getWorldPoint(this.input.activePointer.x, this.input.activePointer.y);
@@ -1938,7 +2009,8 @@ export class Game extends Phaser.Scene {
       if (event.type === 'match') { this.endMatch(event.winner); return; }
       this.charging = false; this.fireHeld = true; this.walkDirection = 0;
       this.startAction(); sfx.play('turn');
-      this.announceTurn(this.match.teams[this.actors[this.turns.active].team].name);
+      const teamIndex = this.actors[this.turns.active].team;
+      this.announceTurn(this.match.teams[teamIndex]!.name, teamIndex);
       return;
     }
     const backflip = canMove && Boolean(sampled.backflip);
@@ -2050,11 +2122,13 @@ export class Game extends Phaser.Scene {
     if (event.type === 'match') { this.endMatch(event.winner); return; }
     this.charging = false; this.fireHeld = true; this.walkDirection = 0;
     this.startAction(); sfx.play('turn');
-    this.announceTurn(this.match.teams[this.actors[this.turns.active].team].name);
+    const teamIndex = this.actors[this.turns.active].team;
+    this.announceTurn(this.match.teams[teamIndex]!.name, teamIndex);
   }
 
   private startAction(): void {
     this.weaponMenu?.close();
+    this.toggleChargeHeld = false;
     this.tick = 0;
     this.shotCount = 0;
     if (this.level.motion?.length && this.match.scheme.levelMotion === 'on') this.applyLevelMotion(this.levelMotion.turn + 1);
@@ -2220,7 +2294,7 @@ export class Game extends Phaser.Scene {
 
   private showWeaponToast(weapon: WeaponDef): void {
     if (this.weaponToast) { this.tweens.killTweensOf(this.weaponToast); this.weaponToast.destroy(); }
-    const label = this.add.text(0, 0, t(weapon.nameKey), textStyle(23)).setOrigin(0, 0.5);
+    const label = this.add.text(0, 0, t(weapon.nameKey), textStyle(accessibleTextSize(23))).setOrigin(0, 0.5);
     const width = label.width + 78;
     const background = this.add.graphics().fillStyle(0x142436, 0.96).fillRoundedRect(-width / 2, -31, width, 62, 12)
       .lineStyle(2, 0x72e0cb).strokeRoundedRect(-width / 2, -31, width, 62, 12);
@@ -2729,7 +2803,7 @@ export class Game extends Phaser.Scene {
       actor.insect.setVisible(true).setAlpha(0).setScale(0.72); actor.marker.setVisible(false);
       const pendingDeath = this.pendingDeaths.indexOf(actor);
       if (pendingDeath >= 0) { this.pendingDeaths.splice(pendingDeath, 1); actor.label.destroy(); }
-      actor.label = this.add.text(0, 0, '', { ...textStyle(18), backgroundColor: '#18212c' }).setOrigin(0.5, 1);
+      actor.label = this.add.text(0, 0, '', { ...textStyle(accessibleTextSize(18)), backgroundColor: state.settings.highContrastHud ? '#000000' : '#18212c' }).setOrigin(0.5, 1);
       actor.labelHp = -1; actor.labelDisplayName = ''; actor.labelColorValue = -1;
       this.worldLayer.add(actor.label);
       delete this.statuses[actor.id]; delete this.statusSources[actor.id]; delete this.statusActorSources[actor.id]; delete this.damageSources[actor.id]; delete this.damageActorSources[actor.id];
@@ -2758,7 +2832,7 @@ export class Game extends Phaser.Scene {
         continue;
       }
       drawInsectView(
-        actor, this.match.teams[actor.team], actor === active && actor.hp > 0,
+        actor, { ...this.match.teams[actor.team]!, color: teamDisplayColor(this.match.teams[actor.team]!.color, actor.team), mark: teamPatternMark(actor.team) }, actor === active && actor.hp > 0,
         actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0,
         this.charging && actor.hp > 0, time, this.walkDirection,
         this.wingActive && actor === active, actor.team === this.gangVictoryTeam,
@@ -2808,10 +2882,11 @@ export class Game extends Phaser.Scene {
   private drawAtmosphere(): void {
     this.atmosphereGraphics.clear();
     if (!this.suddenDeathStarted || this.match.scheme.suddenDeath !== 'atmosphere') return;
-    const pulse = 0.1 + (Math.sin(this.time.now * 0.003) + 1) * 0.035;
+    const reduction = state.settings.flashReduction ? 0.4 : 1;
+    const pulse = (0.1 + (Math.sin(this.time.now * 0.003) + 1) * 0.035) * reduction;
     this.atmosphereGraphics.fillStyle(0x731b2a, pulse);
     this.atmosphereGraphics.fillRect(0, 0, WIDTH, 44).fillRect(0, HEIGHT - 44, WIDTH, 44).fillRect(0, 0, 44, HEIGHT).fillRect(WIDTH - 44, 0, 44, HEIGHT);
-    this.atmosphereGraphics.lineStyle(7, 0xff796a, 0.75).strokeRoundedRect(10, 10, WIDTH - 20, HEIGHT - 20, 32);
+    this.atmosphereGraphics.lineStyle(7, 0xff796a, 0.75 * reduction).strokeRoundedRect(10, 10, WIDTH - 20, HEIGHT - 20, 32);
   }
 
   private observeVoiceEvents(active: Actor): void {
@@ -2904,15 +2979,20 @@ export class Game extends Phaser.Scene {
       });
     }
     for (const actor of this.pendingFlashes.splice(0)) {
-      actor.flash.setVisible(true);
-      this.time.delayedCall(100, () => { if (actor.flash.active) actor.flash.setVisible(false); });
+      if (!this.replay) this.goo.hit(actor.position, actor.localUp, this.match.teams[actor.team]!.species, false);
+      if (!state.settings.flashReduction) {
+        actor.flash.setVisible(true);
+        this.time.delayedCall(100, () => { if (actor.flash.active) actor.flash.setVisible(false); });
+      }
     }
     for (const actor of this.pendingDeaths.splice(0)) {
+      if (!this.replay) this.goo.hit(actor.position, actor.localUp, this.match.teams[actor.team]!.species, true);
       actor.label.destroy();
-      const ring = this.add.circle(actor.position.x, actor.position.y, 10).setStrokeStyle(3, this.match.teams[actor.team].color);
+      const teamColor = teamDisplayColor(this.match.teams[actor.team]!.color, actor.team);
+      const ring = this.add.circle(actor.position.x, actor.position.y, 10).setStrokeStyle(3, teamColor);
       this.worldLayer.add(ring);
       this.tweens.add({ targets: ring, scale: 4, alpha: 0, duration: 300, onComplete: () => ring.destroy() });
-      const tombstone = createTombstone(this, actor.position, actor.tombstone, this.match.teams[actor.team].color)
+      const tombstone = createTombstone(this, actor.position, actor.tombstone, teamColor)
         .setPosition(actor.position.x + actor.localUp.x * 17, actor.position.y + actor.localUp.y * 17)
         .setRotation(Math.atan2(actor.localUp.y, actor.localUp.x) + Math.PI / 2).setAlpha(0.15).setScale(0.55);
       actor.tombstoneView = tombstone;
@@ -2920,7 +3000,7 @@ export class Game extends Phaser.Scene {
       this.tweens.add({ targets: tombstone, scale: 1, alpha: 1, duration: 320, ease: 'Back.Out' });
     }
     for (const item of this.pendingDamageNumbers.splice(0)) {
-      const text = this.add.text(item.x, item.y, `-${item.amount}`, textStyle(26));
+      const text = this.add.text(item.x, item.y, `-${item.amount}`, textStyle(accessibleTextSize(26)));
       this.worldLayer.add(text);
       this.tweens.add({ targets: text, y: text.y - 50, alpha: 0, duration: 700, onComplete: () => text.destroy() });
     }
@@ -2932,7 +3012,7 @@ export class Game extends Phaser.Scene {
     if (this.inputSource.read().precise && active.hp > 0) {
       const direction = active.localUp.clone().rotate(active.aimAngle);
       const origin = active.position.clone().add(active.localUp.clone().scale(30));
-      g.fillStyle(0xd7f4ff, 0.72);
+      g.fillStyle(teamDisplayColor(0xd7f4ff, active.team), 0.72);
       for (let distance = 12; distance <= 240; distance += 18) {
         g.fillCircle(origin.x + direction.x * distance, origin.y + direction.y * distance, 2);
       }
@@ -2941,7 +3021,7 @@ export class Game extends Phaser.Scene {
       const up = active.localUp, tangent = new Phaser.Math.Vector2(-up.y, up.x);
       const center = active.position.clone().add(up.clone().scale(18));
       const span = 15 + 5 * Math.sin(this.time.now * 0.02);
-      g.lineStyle(4, 0xb9e8ff, 0.8).lineBetween(center.x - tangent.x * span, center.y - tangent.y * span, center.x + tangent.x * span, center.y + tangent.y * span);
+      g.lineStyle(4, teamDisplayColor(0xb9e8ff, active.team), 0.8).lineBetween(center.x - tangent.x * span, center.y - tangent.y * span, center.x + tangent.x * span, center.y + tangent.y * span);
     }
     for (const particle of this.simParticles.pool) if (particle) g.fillStyle(particle.kind === 'gas' ? 0x8dd64b : 0xff7c22, 0.55).fillCircle(particle.x, particle.y, particle.kind === 'gas' ? 8 : 5);
     for (const actor of this.actors) {
@@ -2969,6 +3049,7 @@ export class Game extends Phaser.Scene {
       this.trailCount--;
     }
     this.particles.draw(g, delta, this.gravityAt, this.terrain);
+    this.goo.update(g, delta, this.gravityAt);
   }
 
   private addTrail(pos: Vec2): void {

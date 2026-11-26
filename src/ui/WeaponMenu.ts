@@ -48,6 +48,7 @@ export class WeaponMenu {
   private heldCard = -1;
   private holdTriggered = false;
   private fuseLocked = false;
+  private textScale = 1;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -145,6 +146,14 @@ export class WeaponMenu {
     if (this.touchMode === touch) return;
     this.touchMode = touch;
     this.keyHint.setVisible(!touch);
+    this.drawButton();
+  }
+
+  setTextScale(scale: number): void {
+    this.textScale = Phaser.Math.Clamp(scale, 1, 1.5);
+    this.info.setFontSize(18 * this.textScale).setLineSpacing(12 * this.textScale);
+    this.description.setFontSize(20 * this.textScale);
+    this.fitInfo();
     this.drawButton();
   }
 
@@ -320,7 +329,10 @@ export class WeaponMenu {
     const bounces = weapon.kind === 'thrown';
     const wind = projectile ? Boolean(weapon.windFactor) : weapon.kind === 'spray';
     this.info.setText(`${t(weapon.nameKey)}\n\n✦ ${t('damage')}: ${value(effect?.maxDamage)}${bar(effect?.maxDamage)}\n◉ ${t('weaponRadius')}: ${value(effect?.damageRadius)}${bar(effect?.damageRadius)}\n⌛ ${t('weaponFuse')}: ${fuseText}\n↗ ${t('weaponBounce')}: ${t(bounces ? 'on' : 'off')}\n≈ ${t('weaponWind')}: ${t(wind ? 'on' : 'off')}\n▣ ${t('ammo')}: ${stock?.ammo === 'infinite' ? '∞' : stock?.ammo ?? 0}\n◷ ${t('delay')}: ${stock?.delay ?? 0}`);
+    this.fitInfo();
   }
+
+  private fitInfo(): void { this.info.setScale(Math.min(1, 570 / Math.max(1, this.info.height))); }
 
   private drawCard(card: Card, stock?: Stock): void {
     const x = -315 + card.column * 126;
@@ -359,14 +371,14 @@ export class WeaponMenu {
       this.buttonBackground.clear().fillStyle(0x253d55, 0.96).fillRoundedRect(x - 60, y - 60, 120, 120, 14)
         .lineStyle(2, 0x72e0cb).strokeRoundedRect(x - 60, y - 60, 120, 120, 14);
       this.buttonIcon.setDisplaySize(32, 32).setPosition(x, y - 20);
-      this.buttonLabel.setOrigin(0.5).setPosition(x, y + 35).setFontSize('18px');
+      this.buttonLabel.setOrigin(0.5).setPosition(x, y + 35).setFontSize(`${18 * this.textScale}px`);
       this.buttonZone.setPosition(x, y).setSize(120, 120);
     } else {
       const width = Math.max(220, this.buttonLabel.width + 78);
       this.buttonBackground.clear().fillStyle(0x253d55, 0.96).fillRoundedRect(35, 155, width, 58, 12)
         .lineStyle(2, 0x52667c).strokeRoundedRect(35, 155, width, 58, 12);
       this.buttonIcon.setDisplaySize(32, 32).setPosition(55, 184);
-      this.buttonLabel.setOrigin(0, 0.5).setPosition(79, 184).setFontSize('24px');
+      this.buttonLabel.setOrigin(0, 0.5).setPosition(79, 184).setFontSize(`${24 * this.textScale}px`);
       this.buttonZone.setPosition(35 + width / 2, 184).setSize(width, 58);
     }
   }

@@ -219,6 +219,10 @@ export class Backdrop {
   private grass: { image: Phaser.GameObjects.TileSprite; sheet: SheetSpec; frame: number } | null = null;
   private aurora: { image: Phaser.GameObjects.TileSprite; sheet: SheetSpec; frame: number } | null = null;
   private readonly sceneId: Hd2d2SceneId;
+  private readonly lightingEnabled: boolean;
+  private parallaxEnabled = true;
+  private particleDensity = 100;
+  private qualityParticleScale = 1;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -228,6 +232,7 @@ export class Backdrop {
     lighting = true,
   ) {
     this.sceneId = sceneId;
+    this.lightingEnabled = lighting;
     this.available = layerSpecs.every(({ name }) => scene.textures.exists(`hd2d2-${sceneId}-${name}`));
     this.high = effectiveQuality(scene.game) === 'high';
     if (!this.available) return;
@@ -269,22 +274,44 @@ export class Backdrop {
     this.reducedMotion = reduced;
   }
 
+  setParallaxEnabled(enabled: boolean): void { this.parallaxEnabled = enabled; }
+
+  setParticleDensity(density: 25 | 50 | 100): void {
+    this.particleDensity = density;
+    this.updateParticleVisibility();
+  }
+
   setQuality(high: boolean): void {
     if (this.high === high) return;
     this.high = high;
-    if (high || !this.available) return;
-    for (const layer of this.layers.values()) layer.resetPipeline();
-    this.applyLowTint(hd2d2Scenes[this.sceneId].grade.highlightTint);
-    this.godRays.forEach((ray) => ray.image.setVisible(false));
+    if (!this.available) return;
+    this.qualityParticleScale = high ? 1 : 0.5;
+    for (const spec of layerSpecs) {
+      const layer = this.layers.get(spec.name);
+      if (!layer) continue;
+      if (high) {
+        attachNormalMap(this.scene, this.sceneId, spec, layer.texture, this.lightingEnabled);
+        layer.setTint(spec.name === 'far' ? farTints[this.sceneId] : 0xffffff);
+        if (this.lightingEnabled && spec.lit && this.scene.game.renderer.type === Phaser.WEBGL) layer.setPipeline('Light2D');
+      } else layer.resetPipeline();
+    }
+    if (!high) this.applyLowTint(hd2d2Scenes[this.sceneId].grade.highlightTint);
+    this.godRays.forEach((ray) => ray.image.setVisible(high));
     this.fogLayers.forEach((fog, index) => {
-      fog.image.setVisible(index === 0);
-      if (index === 0) fog.image.setAlpha(fogSpecs[this.sceneId].alpha * 0.5);
+      fog.image.setVisible(high || index === 0);
+      fog.image.setAlpha(fogSpecs[this.sceneId].alpha * (high ? 1 : index === 0 ? 0.5 : 0));
     });
-    this.particles.forEach((particle, index) => particle.image.setVisible(index < Math.ceil(this.particles.length / 2)));
+    this.updateParticleVisibility();
+    this.aurora?.image.setVisible(high);
     if (this.aurora && this.aurora.frame !== 0) {
       this.aurora.image.setFrame(0);
       this.aurora.frame = 0;
     }
+  }
+
+  private updateParticleVisibility(): void {
+    const visibleCount = Math.ceil(this.particles.length * this.qualityParticleScale * this.particleDensity / 100);
+    this.particles.forEach((particle, index) => particle.image.setVisible(index < visibleCount));
   }
 
   private createEmissive(backgroundLayer: Phaser.GameObjects.Layer, sceneId: Hd2d2SceneId): void {
@@ -457,7 +484,7 @@ export class Backdrop {
     particle.age = 0;
     particle.life = spec.life[0] + Math.random() * (spec.life[1] - spec.life[0]);
     particle.phase = Math.random() * Math.PI * 2;
-    particle.image.setVisible(true).setAlpha(spec.alpha?.[1] ?? 1).setPosition(particle.x, particle.y);
+    particle.image.setAlpha(spec.alpha?.[1] ?? 1).setPosition(particle.x, particle.y);
     if (particle.frame !== 0) {
       particle.image.setFrame(0);
       particle.frame = 0;
@@ -512,7 +539,7 @@ export class Backdrop {
     for (const spec of layerSpecs) {
       const tile = this.layers.get(spec.name);
       if (!tile) continue;
-      const parallax = spec.parallax * (this.reducedMotion ? 0.5 : 1);
+      const parallax = spec.parallax * (this.reducedMotion ? 0.5 : 1) * (this.parallaxEnabled ? 1 : 0);
       tile.tilePositionX = Math.round(camera.scrollX * parallax / spec.scale);
       tile.tilePositionY = 0;
       const baseY = spec.anchor === null ? 0 : HEIGHT * spec.anchor;
@@ -523,7 +550,7 @@ export class Backdrop {
     }
     for (let index = 0; index < this.clouds.length; index++) {
       const cloud = this.clouds[index]!;
-      const parallax = this.reducedMotion ? 0.01 : 0.02;
+      const parallax = this.parallaxEnabled ? this.reducedMotion ? 0.01 : 0.02 : 0;
       cloud.image.x = this.wrap(cloud.x + cloud.speed * time / 1000 - camera.scrollX * parallax, WORLD_WIDTH + cloud.width) - cloud.width;
     }
     if (this.grass) {
@@ -541,7 +568,7 @@ export class Backdrop {
         this.aurora.image.setFrame(frame);
         this.aurora.frame = frame;
       }
-      this.aurora.image.tilePositionX = Math.round(camera.scrollX * 0.01 * motionScale / 3);
+      this.aurora.image.tilePositionX = Math.round(camera.scrollX * 0.01 * motionScale * (this.parallaxEnabled ? 1 : 0) / 3);
     }
     for (const overlay of this.overlays) {
       const position = this.overlayPosition(overlay.spec, overlay.layerSpec);
@@ -604,7 +631,7 @@ export class Backdrop {
     }
     for (const fog of this.fogLayers) {
       const motionScale = this.reducedMotion ? 0.5 : 1;
-      fog.image.tilePositionX = Math.round(time * fog.band.speed * motionScale / 1000 - camera.scrollX * fog.band.parallax * motionScale);
+      fog.image.tilePositionX = Math.round(time * fog.band.speed * motionScale / 1000 - camera.scrollX * fog.band.parallax * motionScale * (this.parallaxEnabled ? 1 : 0));
       fog.image.y = fog.y + this.verticalOffset(fog.layer);
     }
     for (const ray of this.godRays) {

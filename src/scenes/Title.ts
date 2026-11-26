@@ -33,6 +33,7 @@ export class Title extends MenuScene {
     this.tweens.add({ targets: prompt, alpha: 0.35, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
   }
   update(time: number, delta: number): void { this.menuBackdrop?.update(time, delta); }
+  applyGraphicsSettings(): void { this.menuBackdrop?.applySettings(); }
   create(): void {
     this.menuBackdrop = null;
     super.create();

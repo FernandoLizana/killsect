@@ -116,6 +116,7 @@ export class MainMenu extends MenuScene {
     }
   }
   update(time: number, delta: number): void { this.menuBackdrop?.update(time, delta); }
+  applyGraphicsSettings(): void { this.menuBackdrop?.applySettings(); }
 
   private drawTitle(): void {
     const letters = [...'KILLSECT'].map((letter) => this.text(0, 130, letter, 96, palette.amber, FONT_TITLE));

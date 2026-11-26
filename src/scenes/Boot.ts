@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { effectiveQuality, state } from '../config/matchConfig';
+import { applyFpsLimit, effectiveQuality, state } from '../config/matchConfig';
 import { artFileCount, preloadArt } from '../assets/art';
 import { prepareGangAssets, queueGangAssets } from '../assets/gangSprites';
 import { bazooka } from '../weapons/bazooka';
@@ -206,7 +206,7 @@ async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObje
     } catch {
       // The texture and post-processing warm-up still helps if Light2D is unavailable.
     }
-    new PostFx(scene, sceneId, mainCamera, backgroundCamera, true, state.settings.reducedMotion);
+    new PostFx(scene, sceneId, mainCamera, backgroundCamera, true, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
     await new Promise<void>((resolve) => {
       let rendered = 0;
       const finish = (): void => {
@@ -218,7 +218,7 @@ async function prewarmHd2d2(scene: Phaser.Scene, loadingObjects: Phaser.GameObje
         rendered++;
         if (rendered === 1 && sceneId !== 'dust' && !state.settings.reducedMotion) {
           try {
-            new PostFx(scene, 'dust', mainCamera!, backgroundCamera!, true, state.settings.reducedMotion);
+            new PostFx(scene, 'dust', mainCamera!, backgroundCamera!, true, state.settings.reducedMotion, state.settings.postProcessing, state.settings.heatEffects);
           } catch {
             finish();
           }
@@ -256,7 +256,15 @@ export class Boot extends Phaser.Scene {
     const weapons = new WeaponRegistry(); [bazooka, gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings].forEach((weapon) => weapons.register(weapon));
     this.registry.set('weapons', weapons);
     createSchemeIconTextures(this);
-    this.sound.volume = state.settings.volume / 100;
+    applyFpsLimit(this.game);
+    const syncAudioVisibility = (): void => {
+      const muted = state.settings.muteWhenHidden && document.hidden;
+      this.sound.volume = muted ? 0 : state.settings.volume / 100;
+      sfx.setPageMuted(muted);
+    };
+    syncAudioVisibility();
+    document.addEventListener('visibilitychange', syncAudioVisibility);
+    this.game.events.once(Phaser.Core.Events.DESTROY, () => document.removeEventListener('visibilitychange', syncAudioVisibility));
     const firstScene = new URLSearchParams(window.location.search).has('room') ? 'OnlineLobby' : 'Title';
     const background = this.add.rectangle(960, 540, 1920, 1080, 0x080b14);
     const title = this.add.text(960, 420, 'KILLSECT', { ...textStyle(64, { title: true, shadow: true }), letterSpacing: 8 }).setOrigin(0.5);

@@ -16,6 +16,7 @@ import { profileEditorHtml, randomizeProfileTeam, updateProfileField } from '../
 import { FONT_TITLE, FONT_UI } from '../ui/theme';
 import { schemeIconSources } from '../ui/schemeIcons';
 import { biomeForLevel } from '../fx/biomes';
+import { teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 
 function next<T>(value: T, values: readonly T[]): T { return values[(values.indexOf(value) + 1) % values.length]; }
 const setupModes: MatchMode[] = ['classic', 'deathmatch', 'ffa'];
@@ -149,8 +150,9 @@ export class MatchSetup extends MenuScene {
         else team.color = next(team.color, teamDefaults.map((item) => item.color));
         this.changed();
       });
-      const swatch = this.add.graphics(); swatch.fillStyle(team.color).fillCircle(x - 155, y - 62, 13); this.layer.add(swatch);
-      this.button(x + 10, y - 62, 250, 50, team.name, () => {
+      const displayColor = teamDisplayColor(team.color, index);
+      const swatch = this.add.graphics(); swatch.fillStyle(displayColor).fillCircle(x - 155, y - 62, 13); this.layer.add(swatch);
+      this.button(x + 10, y - 62, 250, 50, `${teamPatternMark(index)} ${team.name}`, () => {
         const names = teamDefaults.map((entry) => entry.name).filter((name) => !state.match.teams.some((other, otherIndex) => otherIndex !== index && other.name === name));
         team.name = next(team.name, names.length ? names : teamDefaults.map((entry) => entry.name));
         const profile = profileState.teams[index]; if (profile) profile.name = team.name;
@@ -163,7 +165,7 @@ export class MatchSetup extends MenuScene {
         saveProfile(); this.changed();
       };
       this.button(x - 145, y + 8, 48, 48, '◀', () => select(-1));
-      const border = this.add.graphics().lineStyle(2, team.color).strokeRoundedRect(x - 48, y - 36, 96, 90, 8); this.layer.add(border);
+      const border = this.add.graphics().lineStyle(2, displayColor).strokeRoundedRect(x - 48, y - 36, 96, 90, 8); this.layer.add(border);
       this.image(def.portraitKey, x, y + 8, 84, 80);
       this.button(x + 145, y + 8, 48, 48, '▶', () => select(1));
       this.text(x, y + 59, t(def.nameKey), 16);

@@ -38,9 +38,18 @@ class AudioEngine {
   private voiceSources: AudioScheduledSourceNode[] = [];
   private voicePriority = 0;
   private voiceGeneration = 0;
+  private masterBus: GainNode | null = null;
   private musicBus: GainNode | null = null;
+  private musicDuck: GainNode | null = null;
   private sfxBus: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
+  private ambienceBus: GainNode | null = null;
   private replayMuted = false;
+  private pageMuted = false;
+  private ambienceKind: 'bosque' | 'agua' | 'viento' | null = null;
+  private ambienceSource: AudioBufferSourceNode | null = null;
+  private ambienceFilter: BiquadFilterNode | null = null;
+  private ambienceGain: GainNode | null = null;
   private weaponLoad: Promise<void> | null = null;
   private readonly weaponBuffers = new Map<string, AudioBuffer>();
   private readonly pendingWeaponBuffers = new Map<string, ArrayBuffer>();
@@ -52,8 +61,9 @@ class AudioEngine {
       try {
         if (!this.context) this.context = new AudioContext();
         void this.context.resume().catch(() => undefined);
-        if (!this.musicBus) { this.musicBus = this.context.createGain(); this.musicBus.connect(this.context.destination); }
-        this.ensureSfxBus(this.context);
+        this.ensureBuses(this.context);
+        this.applySettings();
+        this.startAmbience();
         void this.decodePendingWeaponBuffers(this.context);
         void preloadVoiceClips(this.context);
         if (this.timer === null) this.timer = window.setInterval(() => this.note(), 350);
@@ -66,14 +76,26 @@ class AudioEngine {
   }
 
   setMusic(music: 'menu' | 'game'): void { if (music !== this.music) { this.previous = this.music; this.music = music; this.transition = performance.now(); } }
+  applySettings(): void {
+    this.pageMuted = typeof document !== 'undefined' && state.settings.muteWhenHidden && document.hidden;
+    if (this.context) this.updateBusVolumes(this.context);
+    if (this.pageMuted) { this.stopAllWeaponFlights(); this.stopVoices(); }
+  }
+  setPageMuted(muted: boolean): void {
+    this.pageMuted = muted;
+    if (this.context) this.updateBusVolumes(this.context);
+    if (muted) { this.stopAllWeaponFlights(); this.stopVoices(); }
+  }
+  setAmbience(kind: 'bosque' | 'agua' | 'viento' | null): void {
+    if (kind === this.ambienceKind && (kind === null || this.ambienceSource)) return;
+    this.ambienceKind = kind;
+    this.stopAmbience();
+    if (kind) this.startAmbience();
+  }
   setReplayMuted(muted: boolean): void {
     if (this.replayMuted === muted) return;
     this.replayMuted = muted;
-    const now = this.context?.currentTime;
-    if (now !== undefined) {
-      if (this.musicBus) { this.musicBus.gain.cancelScheduledValues(now); this.musicBus.gain.setValueAtTime(muted ? 0 : 1, now); }
-      if (this.sfxBus) { this.sfxBus.gain.cancelScheduledValues(now); this.sfxBus.gain.setValueAtTime(muted ? 0 : Math.max(0, state.settings.volume / 100 * state.settings.sfxVolume / 100), now); }
-    }
+    if (this.context) this.updateBusVolumes(this.context);
     if (muted) {
       this.stopAllWeaponFlights();
       this.stopVoices();
@@ -114,14 +136,80 @@ class AudioEngine {
     return this.weaponLoad;
   }
 
+  private ensureBuses(context: AudioContext): void {
+    if (!this.masterBus) { this.masterBus = context.createGain(); this.masterBus.connect(context.destination); }
+    if (!this.musicBus) this.musicBus = context.createGain();
+    if (!this.musicDuck) { this.musicDuck = context.createGain(); this.musicDuck.gain.value = 1; this.musicDuck.connect(this.masterBus); this.musicBus.connect(this.musicDuck); }
+    if (!this.sfxBus) { this.sfxBus = context.createGain(); this.sfxBus.connect(this.masterBus); }
+    if (!this.voiceBus) { this.voiceBus = context.createGain(); this.voiceBus.connect(this.masterBus); }
+    if (!this.ambienceBus) { this.ambienceBus = context.createGain(); this.ambienceBus.connect(this.masterBus); }
+  }
+
+  private updateBusVolumes(context: AudioContext): void {
+    this.ensureBuses(context);
+    const now = context.currentTime;
+    const master = this.replayMuted || this.pageMuted ? 0 : Math.max(0, state.settings.volume / 100);
+    this.masterBus!.gain.setTargetAtTime(master, now, 0.015);
+    this.musicBus!.gain.setTargetAtTime(Math.max(0, state.settings.musicVolume / 100), now, 0.015);
+    this.sfxBus!.gain.setTargetAtTime(Math.max(0, state.settings.sfxVolume / 100), now, 0.015);
+    this.voiceBus!.gain.setTargetAtTime(Math.max(0, state.settings.voiceVolume / 100), now, 0.015);
+    this.ambienceBus!.gain.setTargetAtTime(Math.max(0, state.settings.ambientVolume / 100), now, 0.015);
+  }
+
   private ensureSfxBus(context: AudioContext): number {
-    if (!this.sfxBus) {
-      this.sfxBus = context.createGain();
-      this.sfxBus.connect(context.destination);
+    this.ensureBuses(context);
+    return this.replayMuted || this.pageMuted ? 0 : Math.max(0, state.settings.volume / 100 * state.settings.sfxVolume / 100);
+  }
+
+  private ensureVoiceBus(context: AudioContext): number {
+    this.ensureBuses(context);
+    return this.replayMuted || this.pageMuted ? 0 : Math.max(0, state.settings.volume / 100 * state.settings.voiceVolume / 100);
+  }
+
+  private startAmbience(): void {
+    const context = this.context; const kind = this.ambienceKind;
+    if (!context || !kind || this.ambienceSource) return;
+    this.ensureBuses(context);
+    try {
+      const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
+      const samples = buffer.getChannelData(0);
+      for (let index = 0; index < samples.length; index++) samples[index] = Math.random() * 2 - 1;
+      const source = context.createBufferSource(); const filter = context.createBiquadFilter(); const gain = context.createGain();
+      source.buffer = buffer; source.loop = true;
+      filter.type = kind === 'bosque' ? 'bandpass' : 'lowpass';
+      filter.frequency.value = kind === 'bosque' ? 1250 : kind === 'agua' ? 650 : 260;
+      filter.Q.value = kind === 'bosque' ? 0.5 : 0.7;
+      gain.gain.value = 0.035;
+      source.connect(filter); filter.connect(gain); gain.connect(this.ambienceBus!); source.start();
+      this.ambienceSource = source; this.ambienceFilter = filter; this.ambienceGain = gain;
+    } catch {
+      this.stopAmbience();
     }
-    const volume = this.replayMuted ? 0 : Math.max(0, state.settings.volume / 100 * state.settings.sfxVolume / 100);
-    this.sfxBus.gain.setTargetAtTime(volume, context.currentTime, 0.015);
-    return volume;
+  }
+
+  private stopAmbience(): void {
+    const source = this.ambienceSource;
+    if (source) {
+      source.onended = null;
+      try { source.stop(); } catch { /* The ambient bed may already have stopped. */ }
+      source.disconnect();
+    }
+    this.ambienceFilter?.disconnect(); this.ambienceGain?.disconnect();
+    this.ambienceSource = null; this.ambienceFilter = null; this.ambienceGain = null;
+  }
+
+  private vibrate(intensity: number): void {
+    if (!state.settings.vibration || typeof navigator === 'undefined') return;
+    const duration = Math.round(55 + intensity * 90);
+    try { navigator.vibrate?.(duration); } catch { /* Vibration is optional and may be denied. */ }
+    try {
+      for (const candidate of navigator.getGamepads?.() ?? []) {
+        const pad = candidate as (Gamepad & { vibrationActuator?: { playEffect: (type: 'dual-rumble', effect: { duration: number; strongMagnitude: number; weakMagnitude: number }) => Promise<string> } }) | null;
+        if (pad?.connected && pad.vibrationActuator) {
+          void pad.vibrationActuator.playEffect('dual-rumble', { duration, strongMagnitude: intensity, weakMagnitude: intensity * 0.55 }).catch(() => undefined);
+        }
+      }
+    } catch { /* Gamepad haptics are optional. */ }
   }
 
   private async decodePendingWeaponBuffers(context: AudioContext): Promise<void> {
@@ -140,7 +228,8 @@ class AudioEngine {
 
   private tone(frequency: number, duration: number, volume: number, type: OscillatorType, end = frequency, music = false): void {
     const ctx = this.context; if (!ctx || ctx.state !== 'running' || volume <= 0) return;
-    const destination = music ? this.musicBus ?? ctx.destination : this.sfxBus ?? ctx.destination;
+    this.ensureBuses(ctx);
+    const destination = music ? this.musicBus! : this.sfxBus!;
     if (!music && this.ensureSfxBus(ctx) <= 0) return;
     const oscillator = ctx.createOscillator(); const gain = ctx.createGain();
     oscillator.type = type; oscillator.frequency.setValueAtTime(frequency, ctx.currentTime); oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, end), ctx.currentTime + duration);
@@ -149,10 +238,10 @@ class AudioEngine {
     oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
   }
   private note(): void {
-    if (this.replayMuted) return;
+    if (this.replayMuted || this.pageMuted) return;
     const patterns = { menu: [220, 277, 330, 277, 247, 294, 370, 294], game: [110, 165, 196, 165, 123, 185, 220, 185] };
     const index = this.beat++ % 8; const mix = Math.min(1, (performance.now() - this.transition) / 1000);
-    const volume = 0.035 * state.settings.volume / 100 * state.settings.musicVolume / 100;
+    const volume = 0.035;
     const playVoices = (pattern: number[], level: number): void => {
       const note = pattern[index];
       this.tone(note / 2, 0.48, level * 0.45, 'triangle', note / 2, true);
@@ -163,7 +252,7 @@ class AudioEngine {
     if (mix < 1) playVoices(patterns[this.previous], volume * (1 - mix));
   }
   play(sound: Sound, size = 48, pitch = 1): void {
-    if (this.replayMuted) return;
+    if (this.replayMuted || this.pageMuted) return;
     const ctx = this.context;
     if (!ctx || ctx.state !== 'running' || this.ensureSfxBus(ctx) <= 0) return;
     const sounds: Record<Sound, [number, number, number, OscillatorType]> = {
@@ -172,6 +261,7 @@ class AudioEngine {
       turn: [350, 600, 0.2, 'sine'], round: [300, 750, 0.35, 'triangle'], win: [440, 880, 0.6, 'sine'],
     };
     const [start, end, duration, type] = sounds[sound];
+    if (sound === 'explosion' || sound === 'hit' || sound === 'death') this.vibrate(sound === 'explosion' ? 0.65 : 0.35);
     const sizeScale = Math.min(1.8, Math.max(0.65, size / 48));
     if (sound === 'explosion') this.tone(88 * sizeScale, 0.32, 0.14 * sizeScale, 'sine', 28 * sizeScale);
     else this.tone(start * pitch, duration, 0.09, type, end * pitch);
@@ -276,13 +366,13 @@ class AudioEngine {
 
   playBark(species: SpeciesId, voice: VoiceId): void {
     const context = this.context;
-    if (this.replayMuted || this.hasActiveVoice() || !context || context.state !== 'running' || this.ensureSfxBus(context) <= 0) return;
+    if (this.replayMuted || this.pageMuted || this.hasActiveVoice() || !context || context.state !== 'running' || this.ensureVoiceBus(context) <= 0) return;
     this.playSynthVoice(context, species, 'hit', 0.55, 1, ++this.voiceGeneration, voice);
   }
 
   playVoice(species: SpeciesId, event: VoiceEvent, voice: VoiceId = 'chirp'): void {
     const ctx = this.context;
-    const volume = ctx ? this.ensureSfxBus(ctx) : 0;
+    const volume = ctx ? this.ensureVoiceBus(ctx) : 0;
     if (this.replayMuted || !ctx || ctx.state !== 'running' || volume <= 0) return;
     const priority = voicePriority[event];
     if (this.voiceSources.length && priority <= this.voicePriority) return;
@@ -299,7 +389,7 @@ class AudioEngine {
       playbackRate,
       filterType: style.filter,
       filterFrequency: style.cutoff,
-      destination: this.sfxBus ?? ctx.destination,
+      destination: this.voiceBus ?? ctx.destination,
       onEnded: () => this.finishVoice(generation),
     });
     if (clip) {
@@ -368,7 +458,7 @@ class AudioEngine {
         gain.gain.setValueAtTime(0.0001, noteStart);
         gain.gain.linearRampToValueAtTime(0.1 * volume, noteStart + 0.012);
         gain.gain.exponentialRampToValueAtTime(0.0001, noteStart + duration);
-        oscillator.connect(filter); filter.connect(gain); gain.connect(this.sfxBus ?? ctx.destination);
+        oscillator.connect(filter); filter.connect(gain); gain.connect(this.voiceBus ?? ctx.destination);
         oscillator.onended = () => {
           oscillator.disconnect(); filter.disconnect(); gain.disconnect();
           remaining--;
@@ -386,12 +476,12 @@ class AudioEngine {
   }
 
   private duckMusic(duration: number): void {
-    const ctx = this.context; const bus = this.musicBus;
-    if (!ctx || !bus) return;
+    const ctx = this.context;
+    if (!ctx || !this.musicDuck) return;
     const now = ctx.currentTime;
-    bus.gain.cancelScheduledValues(now);
-    bus.gain.setTargetAtTime(0.6, now, 0.03);
-    bus.gain.setTargetAtTime(1, now + Math.max(0, duration), 0.1);
+    this.musicDuck.gain.cancelScheduledValues(now);
+    this.musicDuck.gain.setTargetAtTime(0.6, now, 0.03);
+    this.musicDuck.gain.setTargetAtTime(1, now + Math.max(0, duration), 0.1);
   }
 
   private finishVoice(generation: number): void {

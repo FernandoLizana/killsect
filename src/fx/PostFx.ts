@@ -5,6 +5,8 @@ export class PostFx {
   private high: boolean;
   private readonly webgl: boolean;
   private reducedMotion = false;
+  private enabled = true;
+  private heatEffects = true;
   private displacement: Phaser.FX.Displacement | null = null;
   private heatCanvas: Phaser.Textures.CanvasTexture | null = null;
   private heatImage: HTMLImageElement | null = null;
@@ -17,22 +19,35 @@ export class PostFx {
     private readonly backgroundCamera: Phaser.Cameras.Scene2D.Camera,
     high: boolean,
     reducedMotion = false,
+    enabled = true,
+    heatEffects = true,
   ) {
     this.webgl = scene.game.renderer.type === Phaser.WEBGL;
     this.high = high;
     this.reducedMotion = reducedMotion;
+    this.enabled = enabled;
+    this.heatEffects = heatEffects;
     this.apply();
   }
 
   setQuality(high: boolean): void {
-    if (this.high === high) return;
-    this.high = high;
-    this.apply();
+    this.configure({ high });
   }
 
   setReducedMotion(reduced: boolean): void {
-    if (this.reducedMotion === reduced) return;
-    this.reducedMotion = reduced;
+    this.configure({ reducedMotion: reduced });
+  }
+
+  configure(options: { high?: boolean; reducedMotion?: boolean; enabled?: boolean; heatEffects?: boolean }): void {
+    const changed = (options.high !== undefined && options.high !== this.high) ||
+      (options.reducedMotion !== undefined && options.reducedMotion !== this.reducedMotion) ||
+      (options.enabled !== undefined && options.enabled !== this.enabled) ||
+      (options.heatEffects !== undefined && options.heatEffects !== this.heatEffects);
+    if (!changed) return;
+    if (options.high !== undefined) this.high = options.high;
+    if (options.reducedMotion !== undefined) this.reducedMotion = options.reducedMotion;
+    if (options.enabled !== undefined) this.enabled = options.enabled;
+    if (options.heatEffects !== undefined) this.heatEffects = options.heatEffects;
     this.apply();
   }
 
@@ -58,6 +73,7 @@ export class PostFx {
     for (const [camera, isMain] of [[this.mainCamera, true], [this.backgroundCamera, false]] as const) {
       try {
         camera.resetPostPipeline();
+        if (!this.enabled) continue;
         camera.initPostPipeline();
         if (this.high) this.applyGrade(camera, data.grade);
         if (isMain) camera.postFX.addVignette(0.5, 0.5, 0.82, data.grade.vignette);
@@ -69,7 +85,7 @@ export class PostFx {
             camera.postFX.addBloom(data.bloom.color, 1, 1, data.bloom.blur, data.bloom.strength * 0.7, data.bloom.steps);
           }
           camera.postFX.addTiltShift(0.18, 0.16, 0.2, 1, 0.45, 0.24);
-          if (this.sceneId === 'dust' && !this.reducedMotion) this.addHeatDisplacement(camera);
+          if (this.sceneId === 'dust' && this.heatEffects && !this.reducedMotion) this.addHeatDisplacement(camera);
         }
       } catch {
         try { camera.resetPostPipeline(); } catch { /* Keep the unfiltered camera if FX setup fails. */ }

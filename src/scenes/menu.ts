@@ -6,10 +6,10 @@ import { FONT_UI, palette, textStyle } from '../ui/theme';
 import { actions } from '../input/bindings';
 import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBindingsFor, padInUse, readJoystickProfiles, readStandardPad } from '../input/gamepad';
 import { claimJoystickPrompt, joystickLabel, markLastUsedDevice } from '../input/joystick';
-import { t } from '../i18n';
+import { t, type TextKey } from '../i18n';
 import { isTouchDevice } from '../ui/device';
 
-type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void };
+type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void; adjust?: (direction: number) => void };
 
 function drawFrame(graphics: Phaser.GameObjects.Graphics, x: number, y: number, width: number, height: number, button = false, active = false): void {
   const left = Math.round(x - width / 2); const top = Math.round(y - height / 2);
@@ -59,7 +59,9 @@ export abstract class MenuScene extends Phaser.Scene {
       const direction = directions[event.key];
       if (!direction || !this.items.length) return;
       event.preventDefault();
-      this.moveFocus(direction[0], direction[1]);
+      const current = this.items[this.selected];
+      if (direction[0] !== 0 && current?.adjust) current.adjust(direction[0]);
+      else this.moveFocus(direction[0], direction[1]);
     };
     keyboard.on('keydown', handleKey);
     const previous = createPadSnapshot(); const pad = createPadSnapshot();
@@ -96,8 +98,8 @@ export abstract class MenuScene extends Phaser.Scene {
       const wasDown = actionDownFor(previous, 'aimDown') || (previous.aim !== null && previous.aim > 0) || (previous.aimPoint && previous.aimVectorY > 0.5);
       if (pad.buttons.has('B') && !previous.buttons.has('B') || actionPressed('pause')) this.back();
       else if (pad.buttons.has('A') && !previous.buttons.has('A') || actionPressed('fire')) this.items[this.selected]?.action();
-      else if (left && !wasLeft) this.moveFocus(-1, 0);
-      else if (right && !wasRight) this.moveFocus(1, 0);
+      else if (left && !wasLeft) { const adjust = this.items[this.selected]?.adjust; if (adjust) adjust(-1); else this.moveFocus(-1, 0); }
+      else if (right && !wasRight) { const adjust = this.items[this.selected]?.adjust; if (adjust) adjust(1); else this.moveFocus(1, 0); }
       else if (up && !wasUp) this.moveFocus(0, -1);
       else if (down && !wasDown) this.moveFocus(0, 1);
     };
@@ -186,6 +188,47 @@ export abstract class MenuScene extends Phaser.Scene {
       action();
     });
     return container;
+  }
+  protected tabs(labels: readonly TextKey[], active: number, onSelect: (index: number) => void, y = 170): void {
+    const gap = 12; const width = (1680 - gap * (labels.length - 1)) / labels.length;
+    labels.forEach((key, index) => {
+      const x = 960 - (width * (labels.length - 1) + gap * (labels.length - 1)) / 2 + index * (width + gap);
+      this.button(x, y, width, 66, `${index === active ? '◆ ' : ''}${t(key)}`, () => onSelect(index));
+    });
+  }
+  protected slider(x: number, y: number, width: number, height: number, label: string, value: number, onChange: (value: number) => void, step = 5): void {
+    const container = this.add.container(x, y); this.layer.add(container);
+    const glow = this.textures.exists('hd2d2-common-glow')
+      ? this.add.image(0, 0, 'hd2d2-common-glow').setDisplaySize(width * 1.4, height * 1.4).setAlpha(0).setBlendMode(Phaser.BlendModes.ADD)
+      : null;
+    if (glow) container.add(glow);
+    const panel = this.add.graphics(); container.add(panel);
+    panel.setData('w', width); panel.setData('h', height);
+    const text = this.add.text(0, -9, '', { ...textStyle(25, { shadow: true }), align: 'center' }).setOrigin(0.5);
+    container.add(text);
+    const track = this.add.graphics(); container.add(track);
+    const hit = this.add.zone(0, 0, width, isTouchDevice() ? Math.max(height, 120) : height).setInteractive({ useHandCursor: true }); container.add(hit);
+    let current = Math.max(0, Math.min(100, Math.round(value)));
+    const left = -width / 2 + 55; const right = width / 2 - 55;
+    const draw = (): void => {
+      text.setText(`${label}: ${current}%`);
+      track.clear().lineStyle(8, 0x52667c).lineBetween(left, 19, right, 19);
+      track.lineStyle(8, 0x72e0cb).lineBetween(left, 19, left + (right - left) * current / 100, 19);
+      track.fillStyle(0x72e0cb).fillCircle(left + (right - left) * current / 100, 19, 12);
+    };
+    const set = (next: number): void => {
+      current = Math.max(0, Math.min(100, Math.round(next / step) * step));
+      onChange(current); draw();
+    };
+    const updatePointer = (pointer: Phaser.Input.Pointer): void => set((pointer.worldX - (x + left)) * 100 / (right - left));
+    const item: Item = {
+      x, y, container, panel, glow, label: text, hit,
+      action: () => set(current + step), adjust: (direction) => set(current + direction * step),
+    };
+    const index = this.items.push(item) - 1; this.paint(item, index === this.selected); draw();
+    hit.on('pointerover', () => this.select(index));
+    hit.on('pointerdown', (pointer: Phaser.Input.Pointer) => { this.select(index); sfx.play('click'); updatePointer(pointer); });
+    hit.on('pointermove', (pointer: Phaser.Input.Pointer) => { if (pointer.isDown) updatePointer(pointer); });
   }
   private paint(item: Item, active: boolean): void {
     const w = item.panel.getData('w') as number | undefined; const h = item.panel.getData('h') as number | undefined;

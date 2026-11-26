@@ -402,7 +402,7 @@ export function gangAnimFor(actor: InsectActor, viewCtx: GangViewContext): strin
   return 'idle';
 }
 
-export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0, wingHover = false, victorious = false): void {
+export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species; mark?: string }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0, wingHover = false, victorious = false): void {
   const deathProgress = actor.deadAt === null ? 0 : Phaser.Math.Clamp((time - actor.deadAt) / 520, 0, 1);
   if (deathProgress >= 1) {
     if (!actor.respawnable && !(actor.gangSprite && time - (actor.deadAt ?? time) < 700)) actor.insect.destroy();
@@ -473,13 +473,17 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
   actor.marker.setPosition(actor.position.x + actor.localUp.x * (64 + bob), actor.position.y + actor.localUp.y * (64 + bob))
     .setRotation(rotation).setVisible(active);
   actor.label.setPosition(actor.position.x + actor.localUp.x * 64, actor.position.y + actor.localUp.y * 64);
-  if (actor.labelHp !== actor.hp || actor.labelDisplayName !== actor.displayName) {
-    actor.labelText = `${actor.displayName} ${actor.hp}`;
-    actor.label.setText(actor.labelText); actor.labelHp = actor.hp; actor.labelDisplayName = actor.displayName;
+  const markedName = `${team.mark ? `${team.mark} ` : ''}${actor.displayName}`;
+  if (actor.labelHp !== actor.hp || actor.labelDisplayName !== markedName) {
+    actor.labelText = `${markedName} ${actor.hp}`;
+    actor.label.setText(actor.labelText); actor.labelHp = actor.hp; actor.labelDisplayName = markedName;
   }
   if (actor.labelColorValue !== team.color) {
     actor.labelColor = `#${team.color.toString(16).padStart(6, '0')}`;
-    actor.label.setColor(actor.labelColor); actor.labelColorValue = team.color;
+    actor.label.setColor(actor.labelColor);
+    actor.marker.clear().fillStyle(team.color).fillTriangle(-7, 0, 7, 0, 0, -12);
+    actor.gangSprite?.setTint(state.settings.colorPalette === 'normal' ? 0xffffff : team.color);
+    actor.labelColorValue = team.color;
   }
 }
 

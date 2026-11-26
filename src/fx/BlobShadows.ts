@@ -24,8 +24,10 @@ function prepareTexture(scene: Phaser.Scene): void {
 
 export class BlobShadows {
   private readonly images: Phaser.GameObjects.Image[] = [];
+  private enabled = true;
 
-  constructor(scene: Phaser.Scene, worldLayer: Phaser.GameObjects.Layer, count: number) {
+  constructor(scene: Phaser.Scene, worldLayer: Phaser.GameObjects.Layer, count: number, enabled = true) {
+    this.enabled = enabled;
     prepareTexture(scene);
     if (!scene.textures.exists(TEXTURE_KEY)) return;
     for (let index = 0; index < count; index++) {
@@ -35,7 +37,14 @@ export class BlobShadows {
     }
   }
 
+  setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (!enabled) this.images.forEach((image) => image.setVisible(false));
+  }
+
   update(actors: readonly InsectActor[], terrain: TerrainWorld): void {
+    if (!this.enabled) return;
     const visibleActors = actors.filter((actor) => actor.hp > 0 && actor.deadAt === null && actor.insect.active);
     for (let index = 0; index < this.images.length; index++) {
       const shadow = this.images[index];

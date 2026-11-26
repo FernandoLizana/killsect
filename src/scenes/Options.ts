@@ -1,85 +1,198 @@
 import Phaser from 'phaser';
-import { saveSettings, state } from '../config/matchConfig';
-import { t } from '../i18n';
+import { applyFpsLimit, saveSettings, state, type ColorPalette, type GraphicsPreset, type ScreenShake, type TextSize } from '../config/matchConfig';
+import { t, type TextKey } from '../i18n';
+import { sfx } from '../audio/Sfx';
 import { MenuScene } from './menu';
 import { FONT_TITLE } from '../ui/theme';
-import { isTouchDevice } from '../ui/device';
+
+const tabs: TextKey[] = ['optionsTabGraphics', 'optionsTabAudio', 'optionsTabControls', 'optionsTabAccessibility', 'optionsTabGame'];
 
 export class Options extends MenuScene {
   private caller = 'MainMenu';
+  private activeTab = 0;
+  private persistTimer: number | null = null;
   constructor() { super('Options'); }
-  init(data: { caller?: string }): void { this.caller = data.caller ?? 'MainMenu'; }
+  init(data: { caller?: string }): void { this.caller = data.caller ?? 'MainMenu'; this.activeTab = 0; }
   protected back(): void {
     this.fadeOut(() => {
+      if (this.persistTimer !== null) window.clearTimeout(this.persistTimer);
+      this.persistTimer = null;
       saveSettings();
       if (this.caller === 'Pause') { this.scene.stop(); this.scene.resume('Pause'); }
       else this.scene.start(this.caller);
     });
   }
   protected render(): void {
-    const touch = isTouchDevice();
-    const volumeY = touch ? 220 : 290;
-    const firstRow = touch ? 350 : 380;
-    const rowGap = touch ? 120 : 75;
-    const controlsY = touch ? 830 : 790;
-    const finalRow = touch ? 950 : 930;
-    this.background(); this.text(960, 80, t('options'), 64, '#72e0cb', FONT_TITLE); this.panel(960, 550, 1100, touch ? 1000 : 820);
-    this.text(720, touch ? 150 : 210, t('volume'), 34);
-    this.button(810, volumeY, 65, 60, '−', () => this.setVolume(state.settings.volume - 10));
-    this.button(1110, volumeY, 65, 60, '+', () => this.setVolume(state.settings.volume + 10));
-    const track = this.add.graphics(); this.layer.add(track);
-    const zone = this.add.zone(960, volumeY, 200, touch ? 120 : 60).setInteractive(); this.layer.add(zone);
-    const value = this.text(960, volumeY - 40, '', 25);
-    const draw = (): void => {
-      track.clear().lineStyle(10, 0x52667c).lineBetween(860, volumeY, 1060, volumeY);
-      track.fillStyle(0x72e0cb).fillCircle(860 + state.settings.volume * 2, volumeY, 13);
-      value.setText(`${state.settings.volume}%`);
+    this.background(); this.text(960, 65, t('options'), 64, '#72e0cb', FONT_TITLE); this.panel(960, 565, 1700, 850);
+    this.tabs(tabs, this.activeTab, (index) => { this.activeTab = index; this.refresh(); });
+    if (this.activeTab === 0) this.renderGraphics();
+    else if (this.activeTab === 1) this.renderAudio();
+    else if (this.activeTab === 2) this.renderControls();
+    else if (this.activeTab === 3) this.renderAccessibility();
+    else this.renderGame();
+    this.button(960, 955, 360, 60, t('accept'), () => this.back());
+  }
+  private renderGraphics(): void {
+    const presetLabels: Record<GraphicsPreset, TextKey> = {
+      auto: 'qualityAuto', low: 'qualityLow', medium: 'presetMedium', high: 'qualityHigh', ultra: 'presetUltra', custom: 'presetCustom',
     };
-    const drag = (pointer: Phaser.Input.Pointer): void => {
-      state.settings.volume = Math.max(0, Math.min(100, Math.round((pointer.worldX - 860) / 2)));
-      this.sound.volume = state.settings.volume / 100; draw();
-    };
-    draw(); zone.on('pointerdown', drag);
-    zone.on('pointermove', (pointer: Phaser.Input.Pointer) => { if (pointer.isDown) drag(pointer); });
-    this.button(710, firstRow, 380, 65, `${t('music')}: ${state.settings.musicVolume}%`, () => { state.settings.musicVolume = (state.settings.musicVolume + 10) % 110; this.refresh(); });
-    this.button(1210, firstRow, 380, 65, `${t('sfx')}: ${state.settings.sfxVolume}%`, () => { state.settings.sfxVolume = (state.settings.sfxVolume + 10) % 110; this.refresh(); });
-    this.button(710, firstRow + rowGap, 500, 65, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => { state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.refresh(); });
-    this.button(1210, firstRow + rowGap, 500, 65, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => { state.settings.showHints = !state.settings.showHints; this.refresh(); });
-    const qualityLabel = state.settings.quality === 'auto' ? 'qualityAuto' : state.settings.quality === 'high' ? 'qualityHigh' : 'qualityLow';
-    this.button(710, firstRow + rowGap * 2, 500, 65, `${t('quality')}: ${t(qualityLabel)}`, () => {
-      const choices = ['auto', 'high', 'low'] as const;
-      state.settings.quality = choices[(choices.indexOf(state.settings.quality) + 1) % choices.length];
-      this.refresh();
+    const presets: Exclude<GraphicsPreset, 'custom'>[] = ['auto', 'low', 'medium', 'high', 'ultra'];
+    const shownPreset = state.settings.graphicsPreset;
+    this.button(960, 290, 1000, 70, `${t('quality')}: ${t(presetLabels[shownPreset])}`, () => {
+      const current = presets.indexOf(shownPreset as Exclude<GraphicsPreset, 'custom'>);
+      this.applyPreset(presets[(current + 1 + presets.length) % presets.length]!);
     });
-    this.button(1210, firstRow + rowGap * 2, 500, 65, `${t('insects')}: ${t(state.settings.insectStyle === 'gang' ? 'gang' : 'classics')}`, () => {
-      state.settings.insectStyle = state.settings.insectStyle === 'gang' ? 'classic' : 'gang';
-      this.refresh();
+    const toggles: [TextKey, boolean, (value: boolean) => void][] = [
+      ['postProcessing', state.settings.postProcessing, (value) => { state.settings.postProcessing = value; }],
+      ['dynamicLights', state.settings.dynamicLights, (value) => { state.settings.dynamicLights = value; }],
+      ['shadows', state.settings.shadows, (value) => { state.settings.shadows = value; }],
+      ['backgroundParallax', state.settings.backgroundParallax, (value) => { state.settings.backgroundParallax = value; }],
+      ['impactFlashes', state.settings.impactFlashes, (value) => { state.settings.impactFlashes = value; }],
+      ['heatEffects', state.settings.heatEffects, (value) => { state.settings.heatEffects = value; }],
+    ];
+    const leftX = 520; const rightX = 1400; const rows = [390, 510, 630];
+    toggles.forEach(([key, enabled, set], index) => {
+      const column = index < 3 ? 0 : 1; const row = index % 3;
+      this.button(column === 0 ? leftX : rightX, rows[row]!, 760, 70, `${t(key)}: ${t(enabled ? 'on' : 'off')}`, () => {
+        set(!enabled); state.settings.graphicsPreset = 'custom'; this.persist(); this.applyGraphics(); this.refresh();
+      });
     });
-    this.button(710, firstRow + rowGap * 3, 500, 65, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => {
-      state.settings.reducedMotion = !state.settings.reducedMotion;
-      this.refresh();
+    const densityLabel: TextKey = state.settings.particleDensity === 25 ? 'percent25' : state.settings.particleDensity === 50 ? 'percent50' : 'percent100';
+    this.button(leftX, 750, 760, 70, `${t('particleDensity')}: ${t(densityLabel)}`, () => {
+      const choices = [25, 50, 100] as const;
+      state.settings.particleDensity = choices[(choices.indexOf(state.settings.particleDensity) + 1) % choices.length]!;
+      state.settings.graphicsPreset = 'custom'; this.persist(); this.applyGraphics(); this.refresh();
     });
-    const touchChoice = state.settings.touchControls === 'auto' ? 'qualityAuto' : state.settings.touchControls === 'on' ? 'on' : 'off';
-    this.button(1210, firstRow + rowGap * 3, 500, 65, `${t('touchControls')}: ${t(touchChoice)}`, () => {
-      const choices = ['auto', 'on', 'off'] as const;
-      state.settings.touchControls = choices[(choices.indexOf(state.settings.touchControls) + 1) % choices.length];
-      this.refresh();
+    const fpsLabel: TextKey = state.settings.fpsLimit === '30' ? 'fps30' : state.settings.fpsLimit === '60' ? 'fps60' : 'fpsUnlimited';
+    this.button(rightX, 750, 760, 70, `${t('fpsLimit')}: ${t(fpsLabel)}`, () => {
+      const choices = ['30', '60', 'unlimited'] as const;
+      state.settings.fpsLimit = choices[(choices.indexOf(state.settings.fpsLimit) + 1) % choices.length]!;
+      state.settings.graphicsPreset = 'custom'; this.persist(); this.applyGraphics(); this.refresh();
     });
-    const controlProfileKey = state.settings.controls.profile === 'modern' ? 'controlsProfileModern'
+  }
+  private applyPreset(preset: Exclude<GraphicsPreset, 'custom'>): void {
+    const settings = state.settings;
+    settings.graphicsPreset = preset;
+    settings.quality = preset === 'auto' ? 'auto' : preset === 'low' ? 'low' : 'high';
+    settings.postProcessing = true; settings.dynamicLights = true; settings.shadows = true;
+    settings.particleDensity = 100; settings.backgroundParallax = true; settings.impactFlashes = true; settings.heatEffects = true;
+    settings.fpsLimit = 'unlimited';
+    if (preset === 'medium') {
+      settings.dynamicLights = false; settings.particleDensity = 50; settings.impactFlashes = false; settings.heatEffects = false; settings.fpsLimit = '60';
+    } else if (preset === 'ultra') settings.fpsLimit = '60';
+    this.persist(); this.applyGraphics(true); this.refresh();
+  }
+  private applyGraphics(resetAutoQuality = false): void {
+    applyFpsLimit(this.game);
+    for (const key of ['Game', 'MainMenu', 'Title']) {
+      try {
+        const scene = this.scene.get(key) as Phaser.Scene & { applyGraphicsSettings?: (resetAutoQuality?: boolean) => void };
+        scene.applyGraphicsSettings?.(resetAutoQuality);
+      } catch { /* Scenes that have not been registered yet have no live graphics to update. */ }
+    }
+  }
+  private renderAudio(): void {
+    const rows = [285, 400, 515, 630, 745];
+    const audioRows: [TextKey, number, (value: number) => void][] = [
+      ['masterVolume', state.settings.volume, (value) => { state.settings.volume = value; }],
+      ['music', state.settings.musicVolume, (value) => { state.settings.musicVolume = value; }],
+      ['sfx', state.settings.sfxVolume, (value) => { state.settings.sfxVolume = value; }],
+      ['voiceVolume', state.settings.voiceVolume, (value) => { state.settings.voiceVolume = value; }],
+      ['ambientVolume', state.settings.ambientVolume, (value) => { state.settings.ambientVolume = value; }],
+    ];
+    audioRows.forEach(([key, value, set], index) => {
+      this.slider(960, rows[index]!, 1180, 68, t(key), value, (next) => { set(next); this.applyAudio(); this.persist(); });
+    });
+    this.button(960, 860, 900, 70, `${t('muteWhenHidden')}: ${t(state.settings.muteWhenHidden ? 'on' : 'off')}`, () => {
+      state.settings.muteWhenHidden = !state.settings.muteWhenHidden; this.applyAudio(); this.persist(); this.refresh();
+    });
+  }
+  private renderControls(): void {
+    const controlProfileKey: TextKey = state.settings.controls.profile === 'modern' ? 'controlsProfileModern'
       : state.settings.controls.profile === 'custom' ? 'controlsProfileCustom' : 'controlsProfileArtillery';
-    this.button(710, controlsY, 500, 60, `${t('controlsProfile')}: ${t(controlProfileKey)}`, () => {
+    this.button(700, 330, 620, 76, `${t('controlsProfile')}: ${t(controlProfileKey)}`, () => {
       const choices = ['artillery', 'modern'] as const;
       const index = choices.indexOf(state.settings.controls.profile as typeof choices[number]);
       state.settings.controls.profile = choices[(index + 1) % choices.length]!;
-      this.refresh();
+      this.persist(); this.refresh();
     });
-    this.button(1210, controlsY, 500, 60, t('editControls'), () => this.startScene('Controls', { caller: 'Options', optionsCaller: this.caller }));
-    this.button(650, finalRow, 320, 55, t('joystickSetup'), () => {
-      this.scene.launch('JoystickSetup', { caller: 'Options' });
-      this.scene.pause('Options');
+    this.button(1220, 330, 420, 76, `${t('vibration')}: ${t(state.settings.vibration ? 'on' : 'off')}`, () => {
+      state.settings.vibration = !state.settings.vibration; this.persist(); this.refresh();
     });
-    this.button(1030, finalRow, 420, 55, `${t('insectBarks')}: ${t(state.settings.insectBarks ? 'on' : 'off')}`, () => { state.settings.insectBarks = !state.settings.insectBarks; this.refresh(); });
-    this.button(1370, finalRow, 200, 55, t('accept'), () => this.back());
+    this.button(960, 460, 1000, 76, t('editControls'), () => {
+      this.persist(); this.startScene('Controls', { caller: 'Options', optionsCaller: this.caller });
+    });
+    this.button(700, 590, 620, 76, t('joystickSetup'), () => {
+      this.persist(); this.scene.launch('JoystickSetup', { caller: 'Options' }); this.scene.pause('Options');
+    });
+    const touchChoice: TextKey = state.settings.touchControls === 'auto' ? 'qualityAuto' : state.settings.touchControls === 'on' ? 'on' : 'off';
+    this.button(1220, 590, 620, 76, `${t('touchControls')}: ${t(touchChoice)}`, () => {
+      const choices = ['auto', 'on', 'off'] as const;
+      state.settings.touchControls = choices[(choices.indexOf(state.settings.touchControls) + 1) % choices.length]!;
+      this.persist(); this.refresh();
+    });
   }
-  private setVolume(value: number): void { state.settings.volume = Math.max(0, Math.min(100, value)); this.sound.volume = state.settings.volume / 100; this.refresh(); }
+  private renderAccessibility(): void {
+    const paletteLabels: Record<ColorPalette, TextKey> = {
+      normal: 'paletteNormal', deuteranopia: 'paletteDeuteranopia', protanopia: 'paletteProtanopia', tritanopia: 'paletteTritanopia',
+    };
+    const palettes: ColorPalette[] = ['normal', 'deuteranopia', 'protanopia', 'tritanopia'];
+    const shakeLabels: Record<ScreenShake, TextKey> = { 0: 'shake0', 50: 'shake50', 100: 'shake100' };
+    const textLabels: Record<TextSize, TextKey> = { 100: 'text100', 125: 'text125', 150: 'text150' };
+    const rows = [310, 440, 570, 700];
+    this.button(520, rows[0]!, 760, 70, `${t('reducedMotion')}: ${t(state.settings.reducedMotion ? 'on' : 'off')}`, () => this.updateAccessibility(() => { state.settings.reducedMotion = !state.settings.reducedMotion; }));
+    this.button(1400, rows[0]!, 760, 70, `${t('colourPalette')}: ${t(paletteLabels[state.settings.colorPalette])}`, () => this.updateAccessibility(() => {
+      state.settings.colorPalette = palettes[(palettes.indexOf(state.settings.colorPalette) + 1) % palettes.length]!;
+    }));
+    this.button(520, rows[1]!, 760, 70, `${t('screenShake')}: ${t(shakeLabels[state.settings.screenShake])}`, () => this.updateAccessibility(() => {
+      const choices: ScreenShake[] = [0, 50, 100];
+      state.settings.screenShake = choices[(choices.indexOf(state.settings.screenShake) + 1) % choices.length]!;
+    }));
+    this.button(1400, rows[1]!, 760, 70, `${t('flashReduction')}: ${t(state.settings.flashReduction ? 'on' : 'off')}`, () => this.updateAccessibility(() => { state.settings.flashReduction = !state.settings.flashReduction; }));
+    this.button(520, rows[2]!, 760, 70, `${t('textSize')}: ${t(textLabels[state.settings.textSize])}`, () => this.updateAccessibility(() => {
+      const choices: TextSize[] = [100, 125, 150];
+      state.settings.textSize = choices[(choices.indexOf(state.settings.textSize) + 1) % choices.length]!;
+    }));
+    this.button(1400, rows[2]!, 760, 70, `${t('highContrastHud')}: ${t(state.settings.highContrastHud ? 'on' : 'off')}`, () => this.updateAccessibility(() => { state.settings.highContrastHud = !state.settings.highContrastHud; }));
+    this.button(520, rows[3]!, 760, 70, `${t('toggleCharge')}: ${t(state.settings.toggleCharge ? 'on' : 'off')}`, () => this.updateAccessibility(() => { state.settings.toggleCharge = !state.settings.toggleCharge; }));
+  }
+  private updateAccessibility(change: () => void): void {
+    change(); this.persist();
+    try {
+      const game = this.scene.get('Game') as Phaser.Scene & { applyAccessibilitySettings?: () => void };
+      game.applyAccessibilitySettings?.();
+    } catch { /* No active match scene needs these settings from the title screen. */ }
+    this.refresh();
+  }
+  private renderGame(): void {
+    this.button(700, 330, 620, 76, `${t('language')}: ${state.settings.language.toUpperCase()}`, () => {
+      state.settings.language = state.settings.language === 'es' ? 'en' : 'es'; this.persist(); this.refresh();
+    });
+    this.button(1220, 330, 620, 76, `${t('hints')}: ${t(state.settings.showHints ? 'on' : 'off')}`, () => {
+      state.settings.showHints = !state.settings.showHints; this.persist(); this.refresh();
+    });
+    this.button(700, 460, 620, 76, `${t('insects')}: ${t(state.settings.insectStyle === 'gang' ? 'gang' : 'classics')}`, () => {
+      state.settings.insectStyle = state.settings.insectStyle === 'gang' ? 'classic' : 'gang'; this.persist(); this.refresh();
+    });
+    this.button(1220, 460, 620, 76, `${t('insectBarks')}: ${t(state.settings.insectBarks ? 'on' : 'off')}`, () => {
+      state.settings.insectBarks = !state.settings.insectBarks; this.persist(); this.refresh();
+    });
+    const goo = state.settings.forcedGoo ?? state.settings.goo;
+    const gooLabel: TextKey = goo === 'familiar' ? 'gooFamiliar' : goo === 'intense' ? 'gooIntense' : 'gooOff';
+    this.button(960, 600, 1100, 76, `${t('gooSetting')}: ${t(gooLabel)}`, () => {
+      if (state.settings.forcedGoo) return;
+      const choices = ['familiar', 'intense', 'off'] as const;
+      state.settings.goo = choices[(choices.indexOf(state.settings.goo) + 1) % choices.length]!;
+      this.persist(); this.refresh();
+    });
+    this.text(960, 665, t('gooWarning'), 22);
+  }
+  private applyAudio(): void {
+    this.sound.volume = state.settings.muteWhenHidden && document.hidden ? 0 : state.settings.volume / 100;
+    sfx.applySettings();
+  }
+  private persist(): void {
+    if (this.persistTimer !== null) window.clearTimeout(this.persistTimer);
+    this.persistTimer = window.setTimeout(() => { saveSettings(); this.persistTimer = null; }, 120);
+  }
 }

@@ -5,6 +5,7 @@ import { Backdrop } from '../fx/Backdrop';
 
 export interface MenuBackdrop {
   detailLayer: Phaser.GameObjects.Layer;
+  applySettings(): void;
   update(time: number, delta: number): void;
 }
 
@@ -13,6 +14,11 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
   const foregroundLayer = scene.add.layer().setDepth(-9).setVisible(false);
   const detailLayer = scene.add.layer().setDepth(-1);
   const backdrop = new Backdrop(scene, 'moss', backgroundLayer, foregroundLayer, false);
+  const applySettings = (): void => {
+    backdrop.setParallaxEnabled(state.settings.backgroundParallax);
+    backdrop.setParticleDensity(state.settings.particleDensity);
+  };
+  applySettings();
 
   if (!backdrop.available) {
     const key = artKey(scene, 'bg-title');
@@ -28,6 +34,7 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
 
   return {
     detailLayer,
+    applySettings,
     update(time, delta): void {
       if (state.settings.reducedMotion) return;
       const seconds = time / 1000;
