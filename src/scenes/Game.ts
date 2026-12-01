@@ -292,6 +292,7 @@ export class Game extends Phaser.Scene {
   private onlinePlayerId = '';
   private onlinePlayerToken = '';
   private onlineTeam = 0;
+  private onlineForfeitSeqs = new Map<number, number>();
   private onlineLastSeq = -1;
   private onlineReplayAction: TurnAction | null = null;
   private pendingOnlineActions: TurnAction[] = [];
@@ -342,12 +343,12 @@ export class Game extends Phaser.Scene {
     if (!['classic', 'deathmatch', 'ffa'].includes(this.match.mode)) this.match.mode = 'classic';
     if (![5, 10, 15].includes(this.match.killTarget)) this.match.killTarget = 10;
     this.match.teams = this.match.mode === 'classic' ? this.match.teams.slice(0, 2) : this.match.teams.slice(0, 4);
+    if (this.match.mode === 'ffa' && this.match.teams.length < 3) {
+      const teams = this.match.teams.slice(0, 2);
+      teams.push(...teamDefaults.slice(teams.length, 2).map((team) => structuredClone(team)));
+      this.match.mode = 'classic'; this.match.teams = teams;
+    }
     if (data.online === true) {
-      if (this.match.mode === 'ffa' && this.match.teams.length < 3) {
-        const teams = this.match.teams.slice(0, 2);
-        teams.push(...teamDefaults.slice(teams.length, 2).map((team) => structuredClone(team)));
-        this.match.mode = 'classic'; this.match.teams = teams;
-      }
       this.match.teams.forEach((team) => { team.controller = 'human'; });
     }
     this.match.scheme = sanitizeScheme(data.scheme ?? this.match.scheme ?? state.scheme);
@@ -379,6 +380,8 @@ export class Game extends Phaser.Scene {
     this.levelMotion = { turn: -1, steps: (this.level.motion ?? []).map(() => 0), offsets: this.level.planets.map(() => ({ x: 0, y: 0 })), acidRadius: 0 };
     this.pendingDamageNumbers = []; this.pendingDeaths = []; this.pendingFlashes = [];
     this.frameAccumulator = 0; this.tick = 0; this.simTicks = 0; this.actions = data.actions ?? [];
+    this.onlineForfeitSeqs = new Map((this.onlineStart?.roster ?? []).flatMap((player) =>
+      player.team !== undefined && player.forfeitedAtSeq !== undefined ? [[player.team, player.forfeitedAtSeq] as const] : []));
     this.onlineLastSeq = this.actions.length - 1; this.onlineReplayAction = null; this.pendingOnlineActions = data.pendingOnlineActions ?? [];
     this.pendingOnlineSnapshots = data.pendingOnlineSnapshots ?? [];
     this.onlinePolling = false; this.onlinePosting = false; this.onlineExitConfirm = false;
@@ -1604,7 +1607,7 @@ export class Game extends Phaser.Scene {
 
   private updateTouchUi(): void {
     const preference = state.settings.touchControls;
-    const enabled = preference !== 'off' && (this.autoTouchActivated || isTouchDevice());
+    const enabled = preference === 'on' || (preference === 'auto' && (this.autoTouchActivated || isTouchDevice()));
     if (this.touchUi !== enabled) {
       this.touchUi = enabled;
       this.weaponMenu?.setTouchMode(enabled);
@@ -1693,10 +1696,15 @@ export class Game extends Phaser.Scene {
       await this.flushOnlineSnapshot();
       if (generation !== this.onlineGeneration) return;
       const snapshotQuery = this.onlineRecoverySeq === null ? '' : `&snapshotSince=${this.onlineRecoverySeq - 1}`;
-      const result = await onlineRequest<{ room: { status: string; winnerTeam?: number; finishedReason?: string; players?: { id: string; lastSeen?: number }[] }; serverNow?: number; actions?: TurnAction[]; snapshot?: { seq: number; hash: string; state: OnlineSnapshot } }>(
+      const result = await onlineRequest<{ room: { status: string; winnerTeam?: number; finishedReason?: string; players?: { id: string; team?: number; lastSeen?: number; forfeitedAtSeq?: number }[] }; serverNow?: number; actions?: TurnAction[]; snapshot?: { seq: number; hash: string; state: OnlineSnapshot } }>(
         `/api/rooms/${this.onlineRoomCode}/state?since=${this.onlineLastSeq}${snapshotQuery}`, undefined, this.onlinePlayerToken,
       );
       if (generation !== this.onlineGeneration) return;
+      for (const player of result.room.players ?? []) {
+        if (player.team !== undefined && player.forfeitedAtSeq !== undefined) {
+          this.onlineForfeitSeqs.set(player.team, player.forfeitedAtSeq);
+        }
+      }
       if (result.room.status === 'finished' && result.room.winnerTeam !== undefined) {
         if (result.room.finishedReason === 'forfeit') {
           this.finishOnlineResult(result.room.winnerTeam, true);
@@ -1706,6 +1714,7 @@ export class Game extends Phaser.Scene {
       }
       const previousNotice = this.onlineNotice;
       this.onlineNotice = '';
+      this.skipForfeitedActiveTurn();
       const rival = result.room.players?.find((player) => player.id !== this.onlinePlayerId);
       const active = this.actors[this.turns.active];
       const waitingOnRival = Boolean(active && active.team !== this.onlineTeam) || this.onlineRemoteWaitSince > 0;
@@ -2182,8 +2191,10 @@ export class Game extends Phaser.Scene {
         this.onlineRecoveryNeedsNextAction = event.type === 'turn';
         return;
       }
+      if (this.online) this.applyOnlineForfeitsAfterAction(this.action.seq);
       if (event.type === 'match') { this.endMatch(event.winner); return; }
       this.charging = false; this.fireHeld = true; this.walkDirection = 0;
+      this.skipEliminatedActiveTurns();
       this.startAction(); sfx.play('turn');
       const teamIndex = this.actors[this.turns.active].team;
       this.announceTurn(this.match.teams[teamIndex]!.name, teamIndex);
@@ -2327,9 +2338,11 @@ export class Game extends Phaser.Scene {
       this.onlineRecoveryNeedsNextAction = event.type === 'turn';
       return;
     }
+    if (this.online) this.applyOnlineForfeitsAfterAction(this.action.seq);
     if (event.type === 'round') { this.endRound(event.winner); return; }
     if (event.type === 'match') { this.endMatch(event.winner); return; }
     this.charging = false; this.fireHeld = true; this.walkDirection = 0;
+    this.skipEliminatedActiveTurns();
     this.startAction(); sfx.play('turn');
     const teamIndex = this.actors[this.turns.active].team;
     this.announceTurn(this.match.teams[teamIndex]!.name, teamIndex);
@@ -2832,6 +2845,55 @@ export class Game extends Phaser.Scene {
         this.replay = null; this.inputSource = this.liveInput;
       }
     }
+  }
+
+  private eliminateOnlineTeam(team: number): void {
+    this.flow.respawnQueue.splice(0, this.flow.respawnQueue.length, ...this.flow.respawnQueue.filter((item) => item.team !== team));
+    this.flow.eliminatedTeams[team] = true;
+    for (const actor of this.actors) {
+      if (actor.team !== team) continue;
+      actor.hp = 0; actor.waitingToRespawn = false; actor.spawnShield = false;
+      if (actor.deadAt === null) {
+        actor.deadAt = this.time.now;
+        actor.marker.setVisible(false);
+        this.pendingDeaths.push(actor);
+      }
+    }
+  }
+
+  private applyOnlineForfeitsAfterAction(seq: number): void {
+    let applied = false;
+    for (const [team, forfeitSeq] of this.onlineForfeitSeqs) {
+      if (forfeitSeq > seq) continue;
+      this.eliminateOnlineTeam(team);
+      this.onlineForfeitSeqs.delete(team);
+      applied = true;
+    }
+    if (applied) this.skipEliminatedActiveTurns();
+  }
+
+  private skipForfeitedActiveTurn(): void {
+    let skipped = false;
+    while (true) {
+      const active = this.actors[this.turns.active];
+      if (!active) break;
+      const forfeitSeq = this.onlineForfeitSeqs.get(active.team);
+      if (forfeitSeq === undefined || this.action.seq < forfeitSeq) break;
+      this.eliminateOnlineTeam(active.team);
+      this.onlineForfeitSeqs.delete(active.team);
+      this.flow.skip();
+      skipped = true;
+    }
+    if (!skipped) return;
+    this.skipEliminatedActiveTurns();
+    this.startAction();
+    const teamIndex = this.actors[this.turns.active]!.team;
+    this.announceTurn(this.match.teams[teamIndex]!.name, teamIndex);
+  }
+
+  private skipEliminatedActiveTurns(): void {
+    let attempts = this.match.teams.length;
+    while (attempts-- > 0 && (this.actors[this.turns.active]?.hp ?? 0) <= 0) this.flow.skip();
   }
 
   private totals(): number[] { return this.match.teams.map((_team, i) => this.actors.filter((actor) => actor.team === i).reduce((sum, actor) => sum + Math.max(0, actor.hp), 0)); }

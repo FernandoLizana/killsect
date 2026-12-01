@@ -61,6 +61,7 @@ export class Training extends Phaser.Scene {
   private panelChoice = 0;
   private lastInputPad = false;
   private touchEnabled = false;
+  private touchControlsCreated = false;
   private uiPointer = false;
   private backflipUsed = false;
   private previousY = groundY;
@@ -77,12 +78,12 @@ export class Training extends Phaser.Scene {
     this.x = 150; this.y = groundY; this.vx = 0; this.vy = 0; this.grounded = true; this.angle = -0.22;
     this.stage = 0; this.chargeMs = 0; this.charging = false; this.previousCharge = false; this.fuseMs = 3000;
     this.selectedWeapon = 'bazooka'; this.weaponPanelOpen = false; this.panelChoice = 0; this.panel = null; this.skipModal = null;
-    this.lastInputPad = false; this.uiPointer = false; this.backflipUsed = false; this.previousY = groundY;
+    this.lastInputPad = false; this.touchControlsCreated = false; this.uiPointer = false; this.backflipUsed = false; this.previousY = groundY;
     this.targetX = 1620; this.targetDirection = 1; this.waitingForDuel = false; this.practiceMode = false; this.endChoice = 0;
     this.practiceChoices = null; this.choiceButtons = []; this.modalChoiceButtons = [];
     state.settings.trainingSeen = true;
     saveSettings();
-    this.touchEnabled = state.settings.touchControls !== 'off' && isTouchDevice();
+    this.touchEnabled = state.settings.touchControls === 'on' || (state.settings.touchControls === 'auto' && isTouchDevice());
     this.arena = this.add.graphics();
     this.add.text(width / 2, 65, t('trainingMenu'), { ...textStyle(accessibleTextSize(42), { color: '#ffcf6b' }), fontFamily: FONT_TITLE }).setOrigin(0.5);
     this.stepText = this.add.text(width / 2, 125, '', { ...textStyle(accessibleTextSize(22), { color: '#9ce17b' }) }).setOrigin(0.5);
@@ -117,10 +118,18 @@ export class Training extends Phaser.Scene {
     this.input.keyboard?.on('keydown', keyDown);
     this.input.keyboard?.on('keyup', keyUp);
     this.input.on('pointerup', pointerUp);
+    const touchPointer = (pointer: Phaser.Input.Pointer): void => {
+      if (!pointer.wasTouch || state.settings.touchControls !== 'auto' || this.touchEnabled) return;
+      this.touchEnabled = true;
+      this.refreshControlChips();
+      this.createTouchControls();
+    };
+    this.input.on('pointerdown', touchPointer);
     this.events.once('shutdown', () => {
       this.input.keyboard?.off('keydown', keyDown);
       this.input.keyboard?.off('keyup', keyUp);
       this.input.off('pointerup', pointerUp);
+      this.input.off('pointerdown', touchPointer);
       this.releaseVirtualKeys();
     });
   }
@@ -476,7 +485,8 @@ export class Training extends Phaser.Scene {
   }
 
   private createTouchControls(): void {
-    if (!this.touchEnabled) return;
+    if (!this.touchEnabled || this.touchControlsCreated) return;
+    this.touchControlsCreated = true;
     const buttons: { action: Action; label: string; x: number; y: number }[] = [
       { action: 'walkLeft', label: '◀', x: 170, y: 980 }, { action: 'walkRight', label: '▶', x: 340, y: 980 },
       { action: 'jump', label: t('trainingTouchJump'), x: 510, y: 980 }, { action: 'backflip', label: t('trainingTouchBackflip'), x: 680, y: 980 },

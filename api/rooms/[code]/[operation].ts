@@ -91,9 +91,17 @@ export default async function operation(req: Request, res: Response): Promise<vo
         const player = authenticate(stored, data.playerToken);
         if (room.status === 'finished') return { room };
         if (room.status !== 'in_match' || player.team === undefined) return fail(409, 'Match is not in progress');
-        const winner = room.players.find((item) => item.id !== player.id);
-        if (!winner || winner.team === undefined) return fail(409, 'No opponent is available');
-        room.status = 'finished'; room.winnerTeam = winner.team; room.finishedReason = 'forfeit';
+        if (room.players.length < 3) {
+          const winner = room.players.find((item) => item.id !== player.id);
+          if (!winner || winner.team === undefined) return fail(409, 'No opponent is available');
+          room.status = 'finished'; room.winnerTeam = winner.team; room.finishedReason = 'forfeit';
+        } else {
+          player.forfeitedAtSeq ??= await redis.llen(`room:${id}:actions`);
+          const remainingTeams = [...new Set(room.players.flatMap((item) => item.team !== undefined && item.forfeitedAtSeq === undefined ? [item.team] : []))];
+          if (remainingTeams.length === 1) {
+            room.status = 'finished'; room.winnerTeam = remainingTeams[0]; room.finishedReason = 'forfeit';
+          }
+        }
       } else if (op === 'claim') {
         const player = authenticate(stored, data.playerToken);
         if (room.status === 'finished') return { room };
@@ -140,6 +148,7 @@ export default async function operation(req: Request, res: Response): Promise<vo
         const turn = action(data.action);
         const length = await redis.llen(`room:${id}:actions`);
         if (turn.team !== player.team) return fail(403, 'Wrong team');
+        if (player.forfeitedAtSeq !== undefined) return fail(403, 'Team has forfeited');
         if (turn.seq < length) {
           const existing = await redis.lrange<TurnAction>(`room:${id}:actions`, turn.seq, turn.seq);
           if (existing[0]?.hash !== turn.hash) return fail(409, 'Conflicting action sequence');

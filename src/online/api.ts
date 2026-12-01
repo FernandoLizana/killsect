@@ -6,6 +6,7 @@ export interface OnlinePlayer {
   team?: number;
   profile?: unknown;
   lastSeen?: number;
+  forfeitedAtSeq?: number;
 }
 
 export interface OnlineRoom {

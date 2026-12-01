@@ -3,7 +3,7 @@ import { fail, optionalText, text } from './http.js';
 
 export type RoomVisibility = 'public' | 'private';
 export type RoomStatus = 'waiting' | 'in_match' | 'finished';
-export interface Player { id: string; name: string; ready: boolean; isHost: boolean; team?: number; profile?: unknown; lastSeen?: number }
+export interface Player { id: string; name: string; ready: boolean; isHost: boolean; team?: number; profile?: unknown; lastSeen?: number; forfeitedAtSeq?: number }
 export interface Room {
   code: string; name: string; visibility: RoomVisibility; status: RoomStatus; hostId: string;
   maxPlayers: number; schemeId: string; scheme: unknown | null; levelId: string; planetSeed: number;
