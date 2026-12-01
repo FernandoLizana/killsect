@@ -54,7 +54,7 @@ import { createBiomeHazards, type BiomeHazardState } from '../game/BiomeHazards'
 import { hitscan } from '../weapons/hitscan';
 import { meleeContains } from '../weapons/melee';
 import { SimParticles, type SimParticle } from '../sim/SimParticles';
-import { tickStatus, type Status } from '../sim/Status';
+import { applyBurn, applyChill, applyOil, applyPoison, applyWet, tickStatus, type Status } from '../sim/Status';
 import { OnlineApiError, onlineRequest, type OnlineStartPayload } from '../online/api';
 import { ACCESSORY_IDS, EMBLEM_ICONS, TEAM_TRIMS, TOMBSTONE_IDS, VOICE_IDS, profileState, teamFromPayload, type TeamProfile } from '../profile/playerProfile';
 import { createMatchStats, insectMatchStats, recordMatchDamage, recordMatchKill, recordMatchTurn, registerMatchShot, type TeamMatchStats } from '../game/matchStats';
@@ -1077,7 +1077,7 @@ export class Game extends Phaser.Scene {
       for (const actor of this.actors) if (actor.hp > 0 && !actor.spawnShield) actor.hp = 1;
     } else if (this.match.scheme.suddenDeath === 'plague') {
       for (const actor of this.actors) if (actor.hp > 0 && !actor.spawnShield) {
-        this.statuses[actor.id] = { ...(this.statuses[actor.id] ?? {}), poison: { hp: 4, turns: 3 } };
+        applyPoison(this.statuses[actor.id] ??= {}, 4, 3);
         if (this.match.mode === 'deathmatch') { delete this.statusSources[actor.id]; delete this.statusActorSources[actor.id]; }
       }
     }
@@ -2023,7 +2023,10 @@ export class Game extends Phaser.Scene {
           this.scorches.push({ pos: hit.pos, team: active.team });
           this.carveTerrain(hit.pos, 12);
           const target = this.actors.find((actor) => actor.id === hit.targetId);
-          if (target) this.directHit(target, 25, direction, 220, this.action.team, active.id, shotKey);
+          if (target) {
+            this.directHit(target, 25, direction, 220, this.action.team, active.id, shotKey);
+            if (target.hp > 0) applyWet(this.statuses[target.id] ??= {}, 2);
+          }
         }
       } else {
         let meleeHit = false;
@@ -2170,7 +2173,14 @@ export class Game extends Phaser.Scene {
         if (actor.hp <= 0) continue;
         const wasGrounded = actor.grounded;
         const landingSpeed = actor.velocity.length();
-        stepInsect(actor, { walk: actor === active ? direction : 0 }, this.terrain, this.gravityAt, STEP);
+        stepInsect(actor, {
+          walk: actor === active ? direction : 0,
+          chilled: actor === active && Boolean(this.statuses[actor.id]?.chilled),
+        }, this.terrain, this.gravityAt, STEP);
+        const planet = this.terrain.planets[actor.planetIndex];
+        if (actor.grounded && planet?.isIceAt(actor.position.x - actor.localUp.x * 1.5, actor.position.y - actor.localUp.y * 1.5)) {
+          applyChill(this.statuses[actor.id] ??= {}, 2);
+        }
         if (!wasGrounded && actor.grounded) {
           actor.landedAt = this.time.now;
           actor.backflipStartedAt = null;
@@ -2179,6 +2189,9 @@ export class Game extends Phaser.Scene {
           this.applyFallDamage(actor, landingSpeed);
         }
         const flatAcid = this.level.motion?.some((motion) => motion.kind === 'rising-liquid' && motion.liquid === 'acid') ?? false;
+        if (this.terrain.isFlat && !flatAcid && this.terrain.waterLevel !== undefined && actor.position.y > this.terrain.waterLevel) {
+          applyWet(this.statuses[actor.id] ??= {}, 2);
+        }
         if (this.terrain.isFlat && !flatAcid && this.terrain.waterLevel !== undefined && actor.position.y + actor.localUp.y * 20 > this.terrain.waterLevel) {
           this.particles.splash(actor.position);
           if (this.damageSources[actor.id] === this.action.team && this.damageSources[actor.id] !== actor.team && this.action.fire) this.flow.recordKill();
@@ -2481,7 +2494,10 @@ export class Game extends Phaser.Scene {
       if (center) {
         for (const actor of this.actors) {
           const x = actor.position.x + actor.localUp.x * 20; const y = actor.position.y + actor.localUp.y * 20;
-          if (actor.hp > 0 && Math.hypot(x - center.x, y - center.y) <= this.levelMotion.acidRadius) this.damage({ x, y }, 1, 10, 0, -1, actor);
+          if (actor.hp > 0 && Math.hypot(x - center.x, y - center.y) <= this.levelMotion.acidRadius) {
+            applyWet(this.statuses[actor.id] ??= {}, 2);
+            this.damage({ x, y }, 1, 10, 0, -1, actor);
+          }
         }
         for (let index = this.objects.bodies.length - 1; index >= 0; index--) {
           const body = this.objects.bodies[index]!;
@@ -2492,7 +2508,10 @@ export class Game extends Phaser.Scene {
     if (this.terrain.isFlat && this.terrain.waterLevel !== undefined && motions.some((motion) => motion.kind === 'rising-liquid' && motion.liquid === 'acid')) {
       for (const actor of this.actors) {
         const x = actor.position.x + actor.localUp.x * 20; const y = actor.position.y + actor.localUp.y * 20;
-        if (actor.hp > 0 && y > this.terrain.waterLevel) this.damage({ x, y }, 1, 10, 0, -1, actor);
+        if (actor.hp > 0 && y > this.terrain.waterLevel) {
+          applyWet(this.statuses[actor.id] ??= {}, 2);
+          this.damage({ x, y }, 1, 10, 0, -1, actor);
+        }
       }
     }
     if (due.length) {
@@ -2944,7 +2963,9 @@ export class Game extends Phaser.Scene {
     const ownerTeam = this.actors.find((actor) => actor.id === body.ownerId)?.team ?? -1;
     for (const actor of this.actors) {
       if (actor.hp <= 0 || actor.spawnShield || Math.hypot(actor.position.x - body.pos.x, actor.position.y - body.pos.y) > 58) continue;
-      (this.statuses[actor.id] ??= {}).poison = { hp: 2, turns: 2 };
+      const status = this.statuses[actor.id] ??= {};
+      applyPoison(status, 2, 2);
+      applyOil(status, 2);
       this.statusSources[actor.id] = ownerTeam;
       if (this.match.mode === 'deathmatch') this.statusActorSources[actor.id] = body.ownerId;
     }
@@ -3096,7 +3117,9 @@ export class Game extends Phaser.Scene {
         const count = counts[actor.id] = (counts[actor.id] ?? 0) + 1;
         if (count <= (particle.data.mushroom ? 3 : 10)) this.directHit(actor, particle.data.mushroom ? 1 : 2, { x: particle.vx / (Math.hypot(particle.vx, particle.vy) || 1), y: particle.vy / (Math.hypot(particle.vx, particle.vy) || 1) }, 40, attackerTeam, owner?.id, shotKey);
         if (count === (particle.data.mushroom ? 2 : 3)) {
-          (this.statuses[actor.id] ??= {}).poison = particle.data.mushroom ? { hp: 2, turns: 2 } : { hp: 4, turns: 3 };
+          const status = this.statuses[actor.id] ??= {};
+          applyPoison(status, particle.data.mushroom ? 2 : 4, particle.data.mushroom ? 2 : 3);
+          if (particle.data.mushroom) applyOil(status, 2);
           this.statusSources[actor.id] = attackerTeam;
           if (this.match.mode === 'deathmatch') {
             if (owner) this.statusActorSources[actor.id] = owner.id; else delete this.statusActorSources[actor.id];
@@ -3112,7 +3135,7 @@ export class Game extends Phaser.Scene {
         this.pendingFlashes.push(actor);
         this.pendingDamageNumbers.push({ x: actor.position.x, y: actor.position.y - 35, amount });
         if (actor.hp <= 0) this.kill(actor);
-        (this.statuses[actor.id] ??= {}).burn = { hp: 2, turns: 2 }; this.statusSources[actor.id] = attackerTeam;
+        applyBurn(this.statuses[actor.id] ??= {}, 2, 2); this.statusSources[actor.id] = attackerTeam;
         if (this.match.mode === 'deathmatch') {
           if (owner) this.statusActorSources[actor.id] = owner.id; else delete this.statusActorSources[actor.id];
         }
@@ -3240,11 +3263,16 @@ export class Game extends Phaser.Scene {
         actor.heldAimInitialized = false;
         continue;
       }
+      const status = this.statuses[actor.id];
+      const statusText = [
+        status?.poison ? t('statusPoison') : '', status?.burn ? t('statusBurn') : '',
+        status?.wet ? t('statusWet') : '', status?.oily ? t('statusOil') : '', status?.chilled ? t('statusChill') : '',
+      ].filter(Boolean).join(' · ');
       drawInsectView(
         actor, { ...this.match.teams[actor.team]!, color: teamDisplayColor(this.match.teams[actor.team]!.color, actor.team), mark: teamPatternMark(actor.team) }, actor === active && actor.hp > 0,
         actor === active && actor.hp > 0 && canMove && this.walkDirection !== 0,
         this.charging && actor.hp > 0, time, this.walkDirection,
-        this.wingActive && actor === active, actor.team === this.gangVictoryTeam,
+        this.wingActive && actor === active, actor.team === this.gangVictoryTeam, statusText,
       );
       const canShowHeldWeapon = actor === active && actor.hp > 0 && !this.ending && !this.pendingWeapon && !this.pendingSkip &&
         !this.weaponMenu.isOpen && !this.menuInputLatch && !this.wingActive && this.walkDirection === 0 && this.touchWalk === 0 &&
@@ -3278,9 +3306,16 @@ export class Game extends Phaser.Scene {
     }
     this.backgroundCamera.setScroll(breathingOffset.x * 0.3, breathingOffset.y * 0.3);
     if (this.backdrop?.available) this.backdrop.update(this.cameras.main, this.actors, delta, time, this.wind);
+    const activeStatus = this.statuses[active.id];
+    const statusMessage = activeStatus?.wetFire || activeStatus?.wet && activeStatus.burn ? t('statusComboWetBurn')
+      : activeStatus?.poisonWetExtended || activeStatus?.wet && activeStatus.poison ? t('statusComboWetPoison')
+        : activeStatus?.oilIgnited || activeStatus?.oily && activeStatus.burn ? t('statusComboOilBurn')
+          : activeStatus?.poison ? t('statusPoisonDesc') : activeStatus?.burn ? t('statusBurnDesc')
+            : activeStatus?.wet ? t('statusWetDesc') : activeStatus?.oily ? t('statusOilDesc')
+              : activeStatus?.chilled ? t('statusChillDesc') : '';
     this.hud.update(this.match, this.flow.scores, active.team, this.flow.turnMs, this.flow.roundMs, this.totals(), this.wind, this.flow.kills,
       this.match.teams.map((_team, index) => this.actors.filter((actor) => actor.team === index && actor.hp > 0).length),
-      this.inputSource instanceof PlagaInput && this.inputSource.thinking, this.match.teams.map((_team, index) => this.profileForTeam(index).faction));
+      this.inputSource instanceof PlagaInput && this.inputSource.thinking, this.match.teams.map((_team, index) => this.profileForTeam(index).faction), statusMessage);
     const wingText = this.wingActive ? `${t('wings')}: ${'▰'.repeat(Math.ceil(this.wingEnergy / 500))} ${(this.wingEnergy / 1000).toFixed(1)}s` : '';
     if (this.wingLabel.text !== wingText) this.wingLabel.setText(wingText);
     this.weaponMenu.update(this.availableWeapons(), this.inventory[active.team], this.weapon, this.fuseMs, this.bounceMode, this.match.scheme.fuseChoice === 'fixed');

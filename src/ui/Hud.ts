@@ -13,6 +13,7 @@ export class Hud {
   private readonly graphics: Phaser.GameObjects.Graphics;
   private readonly turnLabel: Phaser.GameObjects.Text;
   private readonly windLabel: Phaser.GameObjects.Text;
+  private readonly statusLabel: Phaser.GameObjects.Text;
   private readonly plagaLabel: Phaser.GameObjects.Text;
   private readonly teamLabels: Phaser.GameObjects.Text[] = [];
   private readonly factionLabels: Phaser.GameObjects.Text[] = [];
@@ -25,19 +26,25 @@ export class Hud {
     layer.add(this.turnLabel);
     this.windLabel = scene.add.text(960, 82, '', textStyle(22)).setOrigin(0.5).setDepth(11);
     layer.add(this.windLabel);
+    this.statusLabel = scene.add.text(960, 110, '', textStyle(17, { color: '#d7e5ef' })).setOrigin(0.5).setDepth(11).setVisible(false);
+    layer.add(this.statusLabel);
     this.plagaLabel = scene.add.text(960, 150, t('plagaThinking'), textStyle(22, { color: '#ffcf6b' })).setOrigin(0.5).setDepth(11).setVisible(false);
     layer.add(this.plagaLabel);
     this.graphics = scene.add.graphics().setDepth(10);
     layer.add(this.graphics);
   }
 
-  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }, kills: number[] = [], aliveCounts: number[] = [], plagaThinking = false, factions: (FactionId | undefined)[] = []): void {
+  update(match: MatchConfig, scores: number[], activeTeam: number, turnMs: number, matchMs: number, totals: number[], wind: { x: number; y: number }, kills: number[] = [], aliveCounts: number[] = [], plagaThinking = false, factions: (FactionId | undefined)[] = [], statusMessage = ''): void {
     this.plagaLabel.setVisible(plagaThinking);
+    this.statusLabel.setVisible(Boolean(statusMessage));
+    if (this.statusLabel.text !== statusMessage) this.statusLabel.setText(statusMessage);
+    this.statusLabel.setScale(Math.min(1, (WIDTH - 160) / Math.max(1, this.statusLabel.width)));
     const accessibilityKey = `${state.settings.textSize}:${state.settings.highContrastHud}`;
     if (this.lastAccessibility !== accessibilityKey) {
       this.lastAccessibility = accessibilityKey;
       this.turnLabel.setFontSize(accessibleTextSize(match.teams.length > 2 ? 22 : 30));
       this.windLabel.setFontSize(accessibleTextSize(22));
+      this.statusLabel.setFontSize(accessibleTextSize(17));
       this.teamLabels.forEach((label) => label.setFontSize(accessibleTextSize(16)));
       this.factionLabels.forEach((label) => label.setFontSize(accessibleTextSize(15)));
     }
@@ -57,6 +64,7 @@ export class Hud {
     if (this.turnLabel.text !== turnText) this.turnLabel.setText(turnText);
     this.turnLabel.setScale(Math.min(1, (WIDTH - 280) / Math.max(1, this.turnLabel.width)));
     this.graphics.clear();
+    if (statusMessage) this.graphics.fillStyle(state.settings.highContrastHud ? 0x000000 : 0x142435, 0.96).fillRoundedRect(160, 94, 1600, 30, 8);
     match.teams.forEach((_team, index) => {
       const faction = factions[index];
       if (!faction) { this.factionLabels[index]?.setVisible(false); this.factionImages[index]?.setVisible(false); return; }
@@ -115,6 +123,7 @@ export class Hud {
     this.lastAccessibility = `${state.settings.textSize}:${state.settings.highContrastHud}`;
     this.turnLabel.setFontSize(accessibleTextSize(teamCount > 2 ? 22 : 30));
     this.windLabel.setFontSize(accessibleTextSize(22));
+    this.statusLabel.setFontSize(accessibleTextSize(17));
     this.teamLabels.forEach((label) => label.setFontSize(accessibleTextSize(16)));
   }
 

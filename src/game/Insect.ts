@@ -48,6 +48,7 @@ export interface InsectActor {
   labelColor: string;
   labelHp: number;
   labelDisplayName: string;
+  labelStatus: string;
   labelColorValue: number;
   landedAt: number;
   tookOffAt: number;
@@ -373,7 +374,7 @@ export function createInsect(scene: Phaser.Scene, options: {
     heldWeaponId, heldAimAngle: 0, heldAimInitialized: false, heldRecoilAt: null, gangFacing: 1,
     gangView: { time: 0, active: false, walking: false, charging: false, walkDirection: 0, wingHover: false, victorious: false },
     gangAnimation: null, gangHurtUntil: -1, gangFireUntil: -1, gangTauntUntil: -1,
-    marker, label, labelText: '', labelColor: '', labelHp: -1, labelDisplayName: '', labelColorValue: -1,
+    marker, label, labelText: '', labelColor: '', labelHp: -1, labelDisplayName: '', labelStatus: '', labelColorValue: -1,
     landedAt: -1000, tookOffAt: -1000, backflipStartedAt: null, backflipDuration: 1000,
     deadAt: null, respawnable: options.respawnable === true, waitingToRespawn: false, spawnShield: false, spawnViewAt: null,
   };
@@ -454,7 +455,7 @@ export function gangAnimFor(actor: InsectActor, viewCtx: GangViewContext): strin
   return 'idle';
 }
 
-export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species; mark?: string }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0, wingHover = false, victorious = false): void {
+export function drawInsectView(actor: InsectActor, team: { name: string; color: number; species: Species; mark?: string }, active: boolean, walking: boolean, charging: boolean, time: number, walkDirection = 0, wingHover = false, victorious = false, statusText = ''): void {
   const deathProgress = actor.deadAt === null ? 0 : Phaser.Math.Clamp((time - actor.deadAt) / 520, 0, 1);
   if (deathProgress >= 1) {
     if (!actor.respawnable && !(actor.gangSprite && time - (actor.deadAt ?? time) < 700)) actor.insect.destroy();
@@ -527,9 +528,9 @@ export function drawInsectView(actor: InsectActor, team: { name: string; color: 
     .setRotation(rotation).setVisible(active);
   actor.label.setPosition(actor.position.x + actor.localUp.x * 64, actor.position.y + actor.localUp.y * 64);
   const markedName = `${team.mark ? `${team.mark} ` : ''}${actor.displayName}`;
-  if (actor.labelHp !== actor.hp || actor.labelDisplayName !== markedName) {
-    actor.labelText = `${markedName} ${actor.hp}`;
-    actor.label.setText(actor.labelText); actor.labelHp = actor.hp; actor.labelDisplayName = markedName;
+  if (actor.labelHp !== actor.hp || actor.labelDisplayName !== markedName || actor.labelStatus !== statusText) {
+    actor.labelText = `${markedName} ${actor.hp}${statusText ? ` · ${statusText}` : ''}`;
+    actor.label.setText(actor.labelText); actor.labelHp = actor.hp; actor.labelDisplayName = markedName; actor.labelStatus = statusText;
   }
   if (actor.labelColorValue !== team.color) {
     actor.labelColor = `#${team.color.toString(16).padStart(6, '0')}`;

@@ -30,7 +30,7 @@ export function updateInsectLocalUp(actor: InsectActor, terrain: TerrainWorld): 
 
 export function stepInsect(
   actor: InsectActor,
-  input: Pick<InputState, 'walk'>,
+  input: Pick<InputState, 'walk'> & { chilled?: boolean },
   terrain: TerrainWorld,
   gravityAt: (pos: Vec2) => Vec2,
   dt: number,
@@ -48,7 +48,7 @@ export function stepInsect(
       if (support) {
         const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
         const icySupport = planet.isIceAt(support.x - normal.x * 1.5, support.y - normal.y * 1.5);
-        let walkSpeed = input.walk * WALK_SPEED;
+        let walkSpeed = input.walk * WALK_SPEED * (input.chilled ? 0.5 : 1);
         if (icySupport) {
           const currentSpeed = velocity.dot(tangent);
           walkSpeed = currentSpeed + (walkSpeed - currentSpeed) * Math.min(1, dt * 5);
