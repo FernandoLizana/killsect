@@ -534,7 +534,7 @@ export class OnlineLobby extends Phaser.Scene {
       }
     }
     applySchemeToMatch(match, scheme);
-    this.fadeOut(() => this.scene.start('Game', {
+    this.fadeOut(() => this.scene.start('MatchLoading', {
       online: true, roomCode: this.room!.code, playerToken: this.playerToken, startPayload: this.startPayload!,
       playerId: this.playerId,
       match, scheme,

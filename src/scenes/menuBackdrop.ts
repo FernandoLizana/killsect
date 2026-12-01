@@ -9,6 +9,23 @@ import { viewRandom } from '../fx/viewRandom';
 const menuBiomeIds = ['musgo', 'estanque-hundido', 'huerto-frutal', 'prado-nocturno', 'hojarasca-otonal', 'geoda-cristal', 'islas-tormenta'] as const;
 let previousMenuBiome: typeof menuBiomeIds[number] | null = null;
 
+async function loadMenuLayers(scene: Phaser.Scene, base: string): Promise<void> {
+  await Promise.all(['sky', 'far', 'mid1', 'mid2', 'near', 'front'].map((layer) => new Promise<void>((resolve) => {
+    const key = `hd2d2-${base}-${layer}`;
+    if (scene.textures.exists(key)) { resolve(); return; }
+    const image = new Image();
+    const timeout = window.setTimeout(finish, 8000);
+    function finish(): void {
+      window.clearTimeout(timeout);
+      image.onload = null; image.onerror = null;
+      if (image.naturalWidth && !scene.textures.exists(key)) scene.textures.addImage(key, image)?.setFilter(Phaser.Textures.FilterMode.NEAREST);
+      resolve();
+    }
+    image.onload = finish; image.onerror = finish;
+    image.src = `/assets/hd2d2/scenes/${base}/${layer}.png`;
+  })));
+}
+
 function nextMenuBiome(): typeof menuBiomeIds[number] {
   const choices = menuBiomeIds.filter((id) => id !== previousMenuBiome);
   const selected = choices[Math.min(choices.length - 1, Math.floor(viewRandom() * choices.length))] ?? menuBiomeIds[0];
@@ -49,7 +66,7 @@ export function createMenuBackdrop(scene: Phaser.Scene): MenuBackdrop {
   shade.fillGradientStyle(0x0b1220, 0x0b1220, 0x0b1220, 0x0b1220, 0.8, 0.8, 0, 0).fillRect(0, 0, 1920, 360);
   shade.fillGradientStyle(0x0b1220, 0x0b1220, 0x0b1220, 0x0b1220, 0, 0, 0.82, 0.82).fillRect(0, 720, 1920, 360);
   backgroundLayer.add(shade);
-  void prepareBiomeAssets(scene, biome, effectiveQuality(scene.game) === 'high').then(() => {
+  void loadMenuLayers(scene, biome.base).then(() => alive ? prepareBiomeAssets(scene, biome, effectiveQuality(scene.game) === 'high') : undefined).then(() => {
     if (!alive || !scene.sys.isActive() || !backgroundLayer.active || !foregroundLayer.active || !shade.active) return;
     for (const layer of [backgroundLayer, foregroundLayer]) {
       for (const child of layer.list.slice()) if (child !== shade) child.destroy();

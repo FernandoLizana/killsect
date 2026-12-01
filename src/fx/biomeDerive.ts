@@ -674,6 +674,17 @@ export function biomeParticleSheet(biome: BiomeDef, name: string): ParticleSheet
   return particleSheets.get(`${biome.id}:${name}`);
 }
 
+export async function clearDerivedBiomeAssets(scene: Phaser.Scene): Promise<void> {
+  await Promise.all([...preparing.values()]);
+  for (const [id, keys] of derivedBiomes) {
+    keys.forEach((key) => { if (scene.textures.exists(key)) scene.textures.remove(key); });
+    scene.registry.remove(`hd2d2-${id}-props-data`);
+  }
+  derivedBiomes.clear();
+  particleSheets.clear();
+  replacementBiomes.clear();
+}
+
 export async function prepareBiomeAssets(scene: Phaser.Scene, biome: BiomeDef, high: boolean): Promise<void> {
   const key = biome.id;
   if (originalBiomeIds.has(key)) return;

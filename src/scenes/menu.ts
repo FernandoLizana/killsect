@@ -8,6 +8,7 @@ import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBinding
 import { claimJoystickPrompt, joystickLabel, markLastUsedDevice } from '../input/joystick';
 import { t, type TextKey } from '../i18n';
 import { isTouchDevice } from '../ui/device';
+import { loadScenes } from './loadScenes';
 
 type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void; adjust?: (direction: number) => void };
 
@@ -78,7 +79,7 @@ export abstract class MenuScene extends Phaser.Scene {
         if (!claimJoystickPrompt(key)) return;
         const id = key.slice(key.indexOf('|') + 1);
         const notice = this.add.text(960, 100, `${t('joystick')} ${joystickLabel(id)} · ${t('joystickNeedsCalibration')}`, { ...textStyle(22), backgroundColor: '#182736', padding: { x: 16, y: 9 } }).setOrigin(0.5).setDepth(20000).setInteractive({ useHandCursor: true });
-        notice.on('pointerdown', () => { this.scene.launch('JoystickSetup', { caller: this.scene.key }); this.scene.pause(this.scene.key); });
+        notice.on('pointerdown', () => { void loadScenes(this.game).then(() => { if (this.sys.isActive()) { this.scene.launch('JoystickSetup', { caller: this.scene.key }); this.scene.pause(this.scene.key); } }); });
         this.tweens.add({ targets: notice, alpha: 0, delay: 3000, duration: 300, onComplete: () => notice.destroy() });
       });
       const bindings = padBindingsFor(state.settings.controls);
@@ -127,7 +128,15 @@ export abstract class MenuScene extends Phaser.Scene {
     if (this.items.length) this.select(Math.min(this.selected, this.items.length - 1));
   }
   protected startScene(key: string, data?: object): void {
-    this.fadeOut(() => this.scene.start(key, data));
+    if (key === 'Game') key = 'MatchLoading';
+    if (key === 'Title' || key === 'MainMenu') { this.fadeOut(() => this.scene.start(key, data)); return; }
+    if (this.transitionPending) return;
+    this.transitionPending = true;
+    void loadScenes(this.game).then(() => {
+      if (!this.sys.isActive()) return;
+      this.transitionPending = false;
+      this.fadeOut(() => this.scene.start(key, data));
+    }).catch(() => { this.transitionPending = false; });
   }
   protected fadeOut(action: () => void): void {
     if (this.transitionPending) return;

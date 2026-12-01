@@ -119,7 +119,7 @@ export class MatchSetup extends MenuScene {
       const match = structuredClone(state.match);
       delete match.nemesis;
       match.scheme = scheme;
-      saveScheme(state.scheme); saveMatch(); this.scene.start('Game', { match, scheme });
+      saveScheme(state.scheme); saveMatch(); this.scene.start('MatchLoading', { match, scheme });
     }), undefined, true);
   }
   private renderModeSelector(): void {

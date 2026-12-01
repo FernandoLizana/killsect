@@ -11,7 +11,7 @@ interface GangAnimationData {
   species: Partial<Record<SpeciesId, Record<string, GangAnimation>>>;
 }
 
-export function queueGangAssets(scene: Phaser.Scene): void {
+export function queueGangAssets(scene: Phaser.Scene, speciesIds: readonly SpeciesId[] = SPECIES_IDS): void {
   const warned = new Set<string>();
   scene.load.on(Phaser.Loader.Events.FILE_LOAD_ERROR, (file: Phaser.Loader.File) => {
     const url = typeof file.url === 'string' ? file.url : '';
@@ -22,7 +22,8 @@ export function queueGangAssets(scene: Phaser.Scene): void {
     console.warn(`Optional HD-2D sprite asset failed to load: ${failedAsset}.`);
   });
 
-  for (const species of SPECIES_IDS) {
+  for (const species of speciesIds) {
+    if (scene.textures.exists(`hd2d2-${species}`)) continue;
     scene.load.atlas({
       key: `hd2d2-${species}`,
       textureURL: `/assets/hd2d2/sprites/${species}.png`,
@@ -31,7 +32,7 @@ export function queueGangAssets(scene: Phaser.Scene): void {
     });
     scene.load.atlas(`hd2d2-${species}-e`, `/assets/hd2d2/sprites/${species}_e.png`, `/assets/hd2d2/sprites/${species}.json`);
   }
-  scene.load.json('hd2d2-anims', '/assets/hd2d2/sprites/anims.json');
+  if (!scene.cache.json.exists('hd2d2-anims')) scene.load.json('hd2d2-anims', '/assets/hd2d2/sprites/anims.json');
 }
 
 export function prepareGangAssets(scene: Phaser.Scene): void {

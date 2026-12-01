@@ -374,7 +374,8 @@ export class Game extends Phaser.Scene {
     this.onlineServerEnded = false;
     this.pendingOnlineTerminal = null;
     this.onlineRecoveryNeedsNextAction = false;
-    this.autoQualityDowngraded = state.settings.quality === 'auto' && data.performanceLow === true;
+    this.autoQualityDowngraded = state.settings.quality === 'auto' && (data.performanceLow === true ||
+      (state.settings.graphicsPreset === 'auto' && isTouchDevice() && effectiveQuality(this.game) === 'low'));
     this.guardianClock = 0; this.guardianIgnoreUntil = Number.POSITIVE_INFINITY; this.guardianSamples = []; this.guardianLastCheck = 0; this.lowFpsMs = 0;
     this.perfOverlay = null; this.perfClock = 0; this.perfLastUpdate = 0; this.perfSamples = [];
     this.trailStart = 0; this.trailCount = 0; this.glowSources.length = 0;
