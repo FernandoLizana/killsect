@@ -116,7 +116,7 @@ export class WeaponMenu {
     this.confirm.on('pointerout', () => this.confirm.setBackgroundColor('#253d55'));
     this.confirm.on('pointerdown', confirm);
     this.panel.add(this.confirm);
-    this.drawButton();
+    this.refreshBindings();
   }
 
   get isOpen(): boolean { return this.opened; }
@@ -194,6 +194,7 @@ export class WeaponMenu {
       this.drawCard(card, stock);
       card.icon.setAlpha(selectable ? 1 : 0.45);
       card.name.setAlpha(selectable ? 1 : 0.5);
+      card.ammo.setAlpha(selectable ? 1 : 0.55);
       card.ammo.setText(stock?.ammo === 'infinite' ? '∞' : String(stock?.ammo ?? 0));
       card.lockOverlay.setVisible((stock?.delay ?? 0) > 0);
       card.lock.setText((stock?.delay ?? 0) > 0 ? `🔒 ${stock!.delay}` : '').setVisible((stock?.delay ?? 0) > 0);
@@ -338,11 +339,12 @@ export class WeaponMenu {
     const x = -315 + card.column * 126;
     const y = -116 + card.row * 130 + (card.focused ? -2 : 0);
     const selected = card.weapon.id === this.selectedId;
+    const highlighted = selected && card.selectable;
     card.background.clear();
     card.background.fillStyle(card.selectable ? (selected ? 0x1d3b46 : 0x162638) : 0x111a26, card.selectable ? 0.98 : 0.8)
       .fillRoundedRect(x - 56, y - 62, 112, 124, 10);
-    if (selected) card.background.fillStyle(0x72e0cb, 0.12).fillRoundedRect(x - 53, y - 59, 106, 118, 8);
-    card.background.lineStyle(selected ? 3 : card.focused ? 2 : 1, selected ? 0x72e0cb : card.focused ? 0x9bc7c3 : 0x405265, selected ? 1 : 0.85)
+    if (highlighted) card.background.fillStyle(0x72e0cb, 0.12).fillRoundedRect(x - 53, y - 59, 106, 118, 8);
+    card.background.lineStyle(highlighted ? 3 : card.focused ? 2 : 1, highlighted ? 0x72e0cb : card.focused ? 0x9bc7c3 : 0x405265, highlighted ? 1 : 0.85)
       .strokeRoundedRect(x - 56, y - 62, 112, 124, 10);
     card.zone.setPosition(x, y);
     card.icon.setPosition(x, y - 20);
@@ -362,7 +364,8 @@ export class WeaponMenu {
   }
 
   private drawButton(): void {
-    const label = this.touchMode ? t('weapons') : `${this.selectedName || t('weapons')}  ${t('weaponButtonTab')}`;
+    const key = this.panelKeyLabel();
+    const label = this.touchMode ? t('weapons') : `${this.selectedName || t('weapons')}  ${t('weaponButtonTab').replace('{key}', key)}`;
     if (this.buttonLabel.text !== label) this.buttonLabel.setText(label);
     const texture = this.selectedIcon || 'wicon-bazooka';
     if (this.buttonIcon.texture.key !== texture) this.buttonIcon.setTexture(texture);
@@ -381,5 +384,15 @@ export class WeaponMenu {
       this.buttonLabel.setOrigin(0, 0.5).setPosition(79, 184).setFontSize(`${24 * this.textScale}px`);
       this.buttonZone.setPosition(35 + width / 2, 184).setSize(width, 58);
     }
+  }
+
+  refreshBindings(): void {
+    const hint = t('weaponPanelHint').replace('{key}', this.panelKeyLabel());
+    if (this.keyHint.text !== hint) this.keyHint.setText(hint);
+    this.drawButton();
+  }
+
+  private panelKeyLabel(): string {
+    return bindingsFor(state.settings.controls).weaponPanel.map((code) => this.keyLabel(code)).join(' / ') || '—';
   }
 }

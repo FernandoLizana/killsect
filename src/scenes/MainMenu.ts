@@ -8,7 +8,7 @@ import { hasGang } from '../assets/gangSprites';
 import { getInstallPresentation, onInstallStateChange, promptInstall } from '../pwa/install';
 import { createNemesisMatch, nemesisDefinitions, type NemesisId } from '../nemesis/nemesis';
 import { getDailyChallenges } from '../progress/daily';
-import { hasProgressUnlock, loadProgress } from '../progress/progress';
+import { hasProgressUnlock, rankThreshold, readProgress, type RankId } from '../progress/progress';
 
 type CardIcon = 'local' | 'online' | 'ranking' | 'how' | 'options' | 'credits';
 type IconPixel = [number, number, number, number, number];
@@ -42,6 +42,8 @@ const iconPixels: Record<CardIcon, IconPixel[]> = {
     [5, 6, 3, 2, 0xffcf6b], [16, 6, 3, 2, 0xffcf6b],
   ],
 };
+const rankKeys: Record<RankId, TextKey> = { larva: 'rankLarva', pupa: 'rankPupa', worker: 'rankWorker', soldier: 'rankSoldier', queen: 'rankQueen' };
+const rankOrder: RankId[] = ['larva', 'pupa', 'worker', 'soldier', 'queen'];
 
 function prepareMenuIcons(scene: Phaser.Scene): void {
   for (const [name, pixels] of Object.entries(iconPixels) as [CardIcon, IconPixel[]][]) {
@@ -131,7 +133,8 @@ export class MainMenu extends MenuScene {
     const install = getInstallPresentation();
     if (install === 'prompt') this.button(960, 985, 540, 70, t('installGame'), () => { void promptInstall(); });
     else if (install === 'ios') {
-      this.text(760, 980, t('installIos'), 20, palette.amber);
+      const hint = this.text(760, 980, t('installIos'), 20, palette.amber);
+      hint.setScale(Math.min(1, 830 / Math.max(1, hint.width)));
       this.button(1280, 980, 150, 54, t('dismiss'), () => {
         state.settings.iosInstallHintDismissed = true;
         saveSettings();
@@ -149,12 +152,24 @@ export class MainMenu extends MenuScene {
   }
 
   private renderDailyChallenges(): void {
-    const progress = loadProgress();
+    const { progress, available } = readProgress();
     this.panel(190, 560, 350, 430);
     this.text(190, 390, t('dailyHeading'), 24, palette.amber, FONT_TITLE);
-    getDailyChallenges(progress.daily.date).forEach((challenge, index) => {
+    const challenges = getDailyChallenges(progress.daily.date);
+    const nextRank = rankOrder[rankOrder.indexOf(progress.rank) + 1];
+    const rankProgress = nextRank
+      ? `${progress.total}/${rankThreshold(nextRank)} ${t('nectarUnit')}`
+      : `${progress.total} ${t('nectarUnit')}`;
+    const summary = available
+      ? t('dailySummaryLine').replace('{done}', String(challenges.filter((challenge) => progress.daily.done.includes(challenge.id)).length))
+        .replace('{total}', String(challenges.length)).replace('{rank}', t(rankKeys[progress.rank]))
+        .replace('{progress}', rankProgress).replace('{reset}', t('dailyResetsMidnight'))
+      : t('progressReadError');
+    const summaryText = this.text(190, 425, summary, 14, available ? '#a7c7d8' : '#ffb7a8');
+    summaryText.setScale(Math.min(1, 326 / Math.max(1, summaryText.width)));
+    challenges.forEach((challenge, index) => {
       const y = 470 + index * 100;
-      const done = progress.daily.done.includes(challenge.id);
+      const done = available && progress.daily.done.includes(challenge.id);
       this.text(48, y, done ? '✓' : '○', 25, done ? '#9ce17b' : '#a7c7d8');
       this.text(218, y, t(challenge.labelKey), 14, '#e5eaf2').setWordWrapWidth(265);
       this.text(218, y + 50, `+${challenge.reward} ${t('nectarUnit')}`, 14, '#ffdc77');

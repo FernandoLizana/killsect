@@ -104,7 +104,7 @@ export class Score extends MenuScene {
     this.progressReward = awardMatchProgress({
       finished: data.finishedMatch === true, won: this.winner >= 0 && this.winner === this.localTeam,
       kills: this.matchStats[this.localTeam]?.kills ?? 0,
-      awards: this.awardWinners().filter((award) => award.teamIndex === this.localTeam).length,
+      awards: this.awardWinners().slice(0, 4).filter((award) => award.teamIndex === this.localTeam).length,
       nemesisBeaten: Boolean(this.match.nemesis && this.winner === this.localTeam), dailyDone,
     });
   }
@@ -171,15 +171,15 @@ export class Score extends MenuScene {
           awards: 'nectarReasonAwards', nemesis: 'nectarReasonNemesis', daily: 'nectarReasonDaily',
         };
         const count = line.count ? ` ×${line.count}` : '';
-        this.text(520, 375 + index * 54, `${t(key[line.reason])}${count}`, 20, '#e5eaf2');
-        this.text(1020, 375 + index * 54, `+${line.amount} ✦`, 20, '#ffdc77');
+        this.text(410, 375 + index * 54, `${t(key[line.reason])}${count}`, 20, '#e5eaf2');
+        this.text(785, 375 + index * 54, `+${line.amount} ✦`, 20, '#ffdc77');
       });
     } else this.text(520, 430, t('scoreNoNectar'), 21, '#a7c7d8').setWordWrapWidth(600);
     this.text(520, 710, `${t('scoreNectarBalance')}: ${result.after.nectar}`, 24, '#ffdc77');
     const completedDaily = getDailyChallenges(result.after.daily.date).filter((challenge) => result.dailyCompleted.includes(challenge.id));
     if (completedDaily.length) {
-      this.text(520, 760, t('scoreDailyCompleted'), 20, '#9ce17b');
-      completedDaily.forEach((challenge, index) => this.text(520, 802 + index * 26, t(challenge.labelKey), 17, '#e5eaf2').setWordWrapWidth(620));
+      this.text(520, 750, t('scoreDailyCompleted'), 20, '#9ce17b');
+      completedDaily.forEach((challenge, index) => this.text(520, 780 + index * 22, t(challenge.labelKey), 15, '#e5eaf2').setWordWrapWidth(620));
     }
 
     this.text(1400, 315, `${t('scoreRank')}: ${rank}`, 30, '#ffdc77', FONT_TITLE);
@@ -207,17 +207,20 @@ export class Score extends MenuScene {
     const scoreText = this.match.mode === 'deathmatch'
       ? this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.killCounts[i] ?? 0} ${t('kills')}`).join('   ·   ')
       : this.match.teams.map((item, i) => `${teamPatternMark(i)} ${item.name}: ${this.scores[i]}`).join('   ·   ');
-    this.text(960, 225, scoreText, this.match.mode === 'deathmatch' ? 27 : 32);
-    this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 225, emblem, index));
+    const scoreLabel = this.text(960, 225, scoreText, this.match.mode === 'deathmatch' ? 27 : 32);
+    scoreLabel.setScale(Math.min(1, 1740 / Math.max(1, scoreLabel.width)));
+    if (this.match.teams.length === 2) this.emblems.forEach((emblem, index) => this.drawEmblem(560 + index * 800, 225, emblem, index));
     this.match.teams.forEach((_team, index) => {
       const faction = this.scoreEntries.find((entry) => entry.teamIndex === index)?.faction;
       if (!faction) return;
-      const x = this.match.teams.length === 2 ? 520 + index * 880 : 300 + index * 430;
+      if (this.match.teams.length !== 2) return;
+      const x = 420 + index * 880;
       this.layer.add(this.add.image(x, 280, factionEmblemTexture(this, faction)).setDisplaySize(34, 34));
-      this.text(x, 310, factionName(faction), 16);
+      this.text(x + 115, 280, factionName(faction), 16);
     });
     if (this.match.mode === 'deathmatch') this.text(960, 272, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 21);
-    this.text(960, 310, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${teamPatternMark(i)} ${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 20);
+    const insectNames = this.text(960, 310, this.match.teams.map((item, i) => this.insectNames[i]?.length ? `${teamPatternMark(i)} ${item.name}: ${this.insectNames[i].join(' · ')}` : '').filter(Boolean).join('   ·   '), 20);
+    insectNames.setScale(Math.min(1, 1740 / Math.max(1, insectNames.width)));
     this.text(960, 350, t(getLevelDef(this.levelId).nameKey as TextKey), 24, '#72e0cb');
     if (team && this.match.teams.length === 2 && state.settings.insectStyle === 'gang' && hasGang(this, team.species)) {
       const sprite = this.add.sprite(1660, 420, `hd2d2-${team.species}`, `${team.species}_victory_0`)
@@ -225,8 +228,8 @@ export class Score extends MenuScene {
       this.layer.add(sprite);
     }
     if (this.match.teams.length > 2) this.renderPodium();
-    this.renderAwards(this.match.teams.length > 2 ? 675 : 535);
-    if (this.scoreSaveStatus !== 'skipped') this.scoreStatus = this.text(960, 885, t(this.scoreSaveStatus === 'saving' ? 'scoreSaving' : this.scoreSaveStatus === 'saved' ? 'scoreSaved' : 'scoreSaveError'), 20, '#a7c7d8');
+    this.renderAwards(this.match.teams.length > 2 ? 660 : 520);
+    if (this.scoreSaveStatus !== 'skipped') this.scoreStatus = this.text(960, 946, t(this.scoreSaveStatus === 'saving' ? 'scoreSaving' : this.scoreSaveStatus === 'saved' ? 'scoreSaved' : 'scoreSaveError'), 18, '#a7c7d8');
   }
 
   private async postScores(): Promise<void> {
@@ -256,22 +259,26 @@ export class Score extends MenuScene {
   private renderPodium(): void {
     const ranking = this.match.teams.map((team, teamIndex) => ({ team, teamIndex, score: (this.match.mode === 'deathmatch' ? this.killCounts : this.scores)[teamIndex] ?? 0 }))
       .sort((left, right) => Number(right.teamIndex === this.winner) - Number(left.teamIndex === this.winner) || right.score - left.score || left.teamIndex - right.teamIndex).slice(0, 3);
-    const positions = [{ x: 960, y: 440, base: 535 }, { x: 480, y: 465, base: 555 }, { x: 1440, y: 485, base: 575 }];
+    const positions = [{ x: 960, y: 416, base: 502 }, { x: 480, y: 426, base: 512 }, { x: 1440, y: 436, base: 522 }];
     const podium = this.add.graphics();
     this.layer.add(podium);
     ranking.forEach(({ team, teamIndex, score }, rank) => {
       const position = positions[rank]!;
-      this.image(getSpeciesDef(team.species).portraitKey, position.x, position.y, 100, 100);
+      this.image(getSpeciesDef(team.species).portraitKey, position.x, position.y, 88, 88);
+      const emblem = this.emblems[teamIndex];
+      if (emblem) this.drawEmblem(position.x + 70, position.y + 10, emblem, teamIndex);
+      const faction = this.scoreEntries.find((entry) => entry.teamIndex === teamIndex)?.faction;
+      if (faction) this.layer.add(this.add.image(position.x - 70, position.y + 10, factionEmblemTexture(this, faction)).setDisplaySize(30, 30));
       const color = teamDisplayColor(team.color, teamIndex);
-      this.text(position.x, position.y + 72, `${teamPatternMark(teamIndex)} ${rank + 1}. ${team.name} · ${score}`, 24, `#${color.toString(16).padStart(6, '0')}`);
-      podium.fillStyle(color, 0.8).fillRect(position.x - 100, position.base, 200, 54);
+      const label = this.text(position.x, position.y + 67, `${teamPatternMark(teamIndex)} ${rank + 1}. ${team.name} · ${score}`, 20, `#${color.toString(16).padStart(6, '0')}`);
+      label.setScale(Math.min(1, 420 / Math.max(1, label.width)));
+      podium.fillStyle(color, 0.8).fillRect(position.x - 90, position.base, 180, 34);
     });
     const stats = this.match.teams.map((team, teamIndex) => {
       const entry = this.scoreEntries.find((item) => item.teamIndex === teamIndex);
       return `${teamPatternMark(teamIndex)} ${team.name}: ${t('rounds')} ${entry?.roundsWon ?? this.scores[teamIndex] ?? 0} · ${t('kills')} ${entry?.kills ?? 0} · ${t('damage')} ${entry?.damageDealt ?? 0}`;
     }).join('\n');
-    this.text(960, 620, stats, 16);
-    if (this.match.mode === 'deathmatch') this.text(960, 660, `${t('topKiller')}: ${this.topKillerName || t('noTopKiller')}`, 18);
+    this.text(960, 578, stats, 11).setWordWrapWidth(1780);
   }
 
   private insectRows(): { teamIndex: number; stats: InsectMatchStats; name: string }[] {
@@ -301,19 +308,25 @@ export class Score extends MenuScene {
       return;
     }
     this.text(960, y - 32, t('scoreAwardsHeading'), 23, '#f4d883');
-    const width = 386; const gap = 18; const totalWidth = awards.length * width + (awards.length - 1) * gap;
+    const width = 386; const height = 126; const gap = 18; const rowGap = 6; const columns = 4;
     awards.forEach(({ teamIndex, name, value, award }, index) => {
-      const x = 960 - totalWidth / 2 + width / 2 + index * (width + gap);
+      const row = Math.floor(index / columns);
+      const column = index % columns;
+      const rowCount = Math.min(columns, awards.length - row * columns);
+      const totalWidth = rowCount * width + (rowCount - 1) * gap;
+      const x = 960 - totalWidth / 2 + width / 2 + column * (width + gap);
+      const cardY = y + row * (height + rowGap);
       const card = this.add.graphics();
-      card.fillStyle(0x0b1220, 0.86).fillRect(x - width / 2, y - 10, width, 185);
-      card.lineStyle(2, teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex), 0.9).strokeRect(x - width / 2, y - 10, width, 185);
+      card.fillStyle(0x0b1220, 0.86).fillRect(x - width / 2, cardY, width, height);
+      card.lineStyle(2, teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex), 0.9).strokeRect(x - width / 2, cardY, width, height);
       this.layer.add(card);
-      this.image(getSpeciesDef(this.match.teams[teamIndex]!.species).portraitKey, x, y + 34, 54, 54);
-      this.text(x, y + 82, t(award.title), 19, '#f4d883');
-      this.text(x, y + 109, name, 17, '#e5eaf2').setWordWrapWidth(width - 28);
+      this.image(getSpeciesDef(this.match.teams[teamIndex]!.species).portraitKey, x, cardY + 17, 34, 34);
+      this.text(x, cardY + 44, t(award.title), 17, '#f4d883');
+      const nameLabel = this.text(x, cardY + 65, name, 15, '#e5eaf2');
+      nameLabel.setScale(Math.min(1, (width - 28) / Math.max(1, nameLabel.width)));
       const suffix = award.title === 'awardSharpshooter' ? ` ${t('scorePixels')}` : award.reason === 'awardReasonBadAimAccuracy' ? '%' : '';
-      this.text(x, y + 139, `${t(award.reason)} · ${Math.round(value)}${suffix}`, 14, '#a7c7d8').setWordWrapWidth(width - 24);
-      this.text(x, y + 164, teamPatternMark(teamIndex), 13, `#${teamDisplayColor(this.match.teams[teamIndex]!.color, teamIndex).toString(16).padStart(6, '0')}`);
+      const reason = this.text(x, cardY + 94, `${t(award.reason)} · ${Math.round(value)}${suffix}`, 13, '#a7c7d8').setWordWrapWidth(width - 24);
+      reason.setScale(Math.min(1, 28 / Math.max(1, reason.height)));
     });
   }
 
@@ -335,7 +348,7 @@ export class Score extends MenuScene {
       const highest = Math.max(0, ...values.map((entry) => entry.value));
       const leaders = values.filter((entry) => entry.value === highest);
       return highest > 0 && leaders.length === 1 ? [{ ...leaders[0]!, award }] : [];
-    }).slice(0, 4);
+    });
   }
 
   private renderTeamStats(): void {

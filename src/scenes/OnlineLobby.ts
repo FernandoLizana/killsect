@@ -581,7 +581,7 @@ export class OnlineLobby extends Phaser.Scene {
     if (!list) return;
     list.innerHTML = this.publicRooms.length ? this.publicRooms.map((room) => `
       <button class="room-card" data-action="join:${escapeHtml(room.code)}">
-        <strong>${escapeHtml(room.name)}</strong><span>${escapeHtml(room.hostName)} · ${room.playerCount}/${room.maxPlayers}</span>
+        <strong>${escapeHtml(room.name)}</strong><span>${escapeHtml(room.hostName)}</span><span class="room-player-count">${room.playerCount}/${room.maxPlayers}</span>
         <span>${escapeHtml(levelName(room.levelId))} · ${escapeHtml(schemeTitle(room.schemeId))}</span>
       </button>`).join('') : `<p>${escapeHtml(t('noRooms'))}</p>`;
   }
@@ -624,6 +624,7 @@ export class OnlineLobby extends Phaser.Scene {
       #online-lobby .room-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-height:310px;overflow:auto}#online-lobby .room-card{text-align:left;display:flex;flex-direction:column;gap:6px;min-height:92px;font-size:20px}#online-lobby .room-card strong{font-size:24px}
       #online-lobby .online-error{color:#ffb7a8;background:#41282b;border-radius:10px;padding:14px;margin:12px 0}#online-lobby .online-notice{color:#a7f2ce;margin:10px}#online-lobby .room-code{font-size:86px;letter-spacing:16px;color:#72e0cb;font-weight:bold;margin:8px}#online-lobby .player-row{padding:10px;border-bottom:1px solid #52667c}#online-lobby .player-row span{margin-left:10px;color:#9be6d6}#online-lobby .small-note{font-size:20px;color:#bcc8d8}#online-lobby .online-panel footer{display:flex;justify-content:space-between;margin-top:16px}
       @media(max-width:900px){#online-lobby .online-grid,#online-lobby .scheme-style-cards,#online-lobby .scheme-weapons,#online-lobby .room-list,#online-lobby .profile-teams,#online-lobby .profile-team,#online-lobby .profile-insects{grid-template-columns:1fr}#online-lobby .biome-picker{grid-template-columns:repeat(3,minmax(0,1fr))}#online-lobby .online-panel{padding:20px 24px}#online-lobby .room-code{font-size:54px;letter-spacing:8px}#online-lobby .online-panel h1{font-size:38px}#online-lobby .online-box input,#online-lobby .online-box select,#online-lobby .profile-team input,#online-lobby .profile-team select{height:100px!important;font-size:80px!important}#online-lobby .online-btn,#online-lobby .room-card,#online-lobby .scheme-presets button,#online-lobby .scheme-row button{min-height:120px;font-size:44px}}
+      @media(max-width:900px){#online-lobby .online-mode-cards{grid-template-columns:1fr}#online-lobby .online-mode-card{min-height:120px;padding:18px}#online-lobby .online-mode-card strong{font-size:40px}#online-lobby .online-mode-card span{font-size:30px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}#online-lobby .scheme-current{flex-wrap:wrap;justify-content:center}#online-lobby .scheme-current strong{font-size:34px}#online-lobby .scheme-current code{max-width:100%;font-size:24px;letter-spacing:4px;overflow-wrap:anywhere}#online-lobby .scheme-chip{font-size:24px}#online-lobby .scheme-weapon-icon{font-size:28px}#online-lobby .scheme-row{flex-wrap:wrap}#online-lobby .scheme-row button{min-width:0;flex:1}#online-lobby .room-code{letter-spacing:6px;overflow-wrap:anywhere;word-break:break-all}#online-lobby .room-player-count{font-size:36px}#online-lobby .room-card .room-player-count{font-size:36px}#online-lobby .room-card strong{font-size:32px}#online-lobby .room-card span{font-size:26px;overflow-wrap:anywhere}#online-lobby .player-row{overflow-wrap:anywhere}#online-lobby .player-team strong{white-space:normal;overflow-wrap:anywhere}}
       @media(max-height:700px){#online-lobby .online-panel{max-height:94%;padding-top:16px;padding-bottom:16px}#online-lobby .online-box{padding:14px}#online-lobby .online-buttons{margin:12px 0}}
     </style>`;
     const message = this.error || this.notice;
@@ -698,7 +699,7 @@ export class OnlineLobby extends Phaser.Scene {
       <label>${escapeHtml(t('level'))}</label><select name="hostLevel">${levelDefs.map((level) => `<option value="${level.id}" ${(this.draftLevelId ?? room.levelId) === level.id ? 'selected' : ''}>${escapeHtml(t(level.nameKey as TextKey))}</option>`).join('')}</select>
       <label><input type="checkbox" name="hostPlaylist" ${(this.draftPlaylist ?? room.playlist) ? 'checked' : ''}> ${escapeHtml(t('playlist'))}</label>
       <label>${escapeHtml(t('maxPlayers'))}</label><select name="hostMaxPlayers">${maxPlayerChoices.map((value) => `<option value="${value}" ${selectedMaxPlayers === value ? 'selected' : ''} ${value < room.players.length ? 'disabled' : ''}>${value}</option>`).join('')}</select>
-      <p>${escapeHtml(t('playerCount'))}: ${room.players.length}/${selectedMaxPlayers}</p><button class="online-btn" data-action="save-settings" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('saveSettings'))}</button></div>`
+      <p class="room-player-count">${escapeHtml(t('playerCount'))}: ${room.players.length}/${selectedMaxPlayers}</p><button class="online-btn" data-action="save-settings" ${this.busy ? 'disabled' : ''}>${escapeHtml(t('saveSettings'))}</button></div>`
       : (() => {
         const scheme = sanitizeScheme(room.scheme);
         const weaponList = weaponIconIds.map((id) => {
@@ -715,7 +716,7 @@ export class OnlineLobby extends Phaser.Scene {
       })();
     const canStart = room.players.length === selectedMaxPlayers && room.players.every((item) => item.ready);
     return `<section class="online-box"><h2>${escapeHtml(t('waitingRoom'))}</h2><div class="room-code">${escapeHtml(room.code)}</div>
-      <p>${escapeHtml(t('visibility'))}: ${escapeHtml(room.visibility === 'public' ? t('publicRoom') : t('privateRoom'))} · ${escapeHtml(t('playerCount'))}: ${room.players.length}/${room.maxPlayers}</p>
+      <p class="room-player-count">${escapeHtml(t('visibility'))}: ${escapeHtml(room.visibility === 'public' ? t('publicRoom') : t('privateRoom'))} · ${escapeHtml(t('playerCount'))}: ${room.players.length}/${room.maxPlayers}</p>
       <div>${settings}</div><p>${escapeHtml(t('waitingForPlayers'))}</p><div>${rows}</div>
       <div class="online-buttons"><button class="online-btn" data-action="copy">${escapeHtml(t('copyLink'))}</button>
       <button class="online-btn" data-action="ready" ${this.busy || !player ? 'disabled' : ''}>${escapeHtml(player?.ready ? t('notReady') : t('readyState'))}</button>

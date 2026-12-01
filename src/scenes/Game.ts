@@ -31,7 +31,7 @@ import { MatchFlow, type FlowEvent, type MatchModeSnapshot } from '../game/Match
 import { CameraRig, type CameraFrame } from '../game/CameraRig';
 import { Hud } from '../ui/Hud';
 import { WeaponMenu } from '../ui/WeaponMenu';
-import { createControlsHelp, deviceActionGlyph } from '../ui/ControlsHelp';
+import { createControlsHelp, deviceActionGlyph, formatKeyCode } from '../ui/ControlsHelp';
 import { Particles } from '../fx/Particles';
 import { InsectGoo } from '../fx/InsectGoo';
 import { WeaponFx } from '../fx/weaponFx';
@@ -640,7 +640,7 @@ export class Game extends Phaser.Scene {
     this.events.once('shutdown', () => { this.input.off('gameobjectdown', uiDown); this.input.off('pointerup', uiUp); });
     this.updateTouchUi();
     const touchPointer = (pointer: Phaser.Input.Pointer): void => {
-      if (pointer.wasTouch && state.settings.touchControls === 'auto' && !this.touchUi) {
+      if (pointer.wasTouch && state.settings.touchControls !== 'off' && !this.touchUi) {
         this.autoTouchActivated = true;
         this.updateTouchUi();
       }
@@ -770,7 +770,7 @@ export class Game extends Phaser.Scene {
     this.events.once('shutdown', () => { this.input.keyboard!.off('keydown', zoomKey); this.input.off('wheel', wheel); });
     const keyboard = matchKeyboard;
     const panelKey = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || this.controlsEditorOpen || (event.repeat && this.liveInput.isBound('weaponPanel', event.code))) return;
       if (this.weaponMenu.isOpen) {
         if (this.liveInput.isBound('weaponPanel', event.code)) { event.preventDefault(); this.weaponMenu.close(); }
         else this.weaponMenu.handleKey(event, this.liveInput.isBound('nextWeapon', event.code));
@@ -822,14 +822,14 @@ export class Game extends Phaser.Scene {
       this.liveInput.setControls(state.settings.controls);
       this.updateMatchKeyCapture(state.settings.controls);
       this.refreshControlsHelp();
-      this.updateTouchUi(); this.updateGameHint(); this.hint.setVisible(state.settings.showHints);
+      this.weaponMenu.refreshBindings(); this.updateTouchUi(); this.updateGameHint(); this.hint.setVisible(state.settings.showHints);
     };
     const controlsClosed = (): void => {
       this.controlsEditorOpen = false;
       this.menuInputLatch = true;
       this.liveInput.setControls(state.settings.controls);
       this.updateMatchKeyCapture(state.settings.controls);
-      this.refreshControlsHelp(); this.updateGameHint();
+      this.weaponMenu.refreshBindings(); this.refreshControlsHelp(); this.updateGameHint();
     };
     this.events.on('controls-closed', controlsClosed);
     keyboard.on('keydown', pause);
@@ -1266,14 +1266,16 @@ export class Game extends Phaser.Scene {
     if (pressed('zoomOut')) this.cameraRig.key('-');
     const both = pad.buttons.has('LB') && pad.buttons.has('RB');
     if (both && !(this.previousPad.buttons.has('LB') && this.previousPad.buttons.has('RB'))) this.cameraRig.key('z');
-    else if (!both && newly('LB')) this.cycleWeapon(-1);
-    else if (!both && pressed('nextWeapon')) this.cycleWeapon(1);
-    if (this.weaponMenu.isOpen) {
+    const panelPressed = pressed('weaponPanel');
+    if (panelPressed) {
+      if (this.weaponMenu.isOpen) this.weaponMenu.close();
+      else this.weaponMenu.toggle();
+    } else if (this.weaponMenu.isOpen) {
       if (newly('Up')) this.weaponMenu.padMove(-1);
       if (newly('Down')) this.weaponMenu.padMove(1);
       if (newly('A')) this.weaponMenu.padPick();
-      else if (pressed('weaponPanel')) this.weaponMenu.close();
-    } else if (pressed('weaponPanel')) this.weaponMenu.toggle();
+    } else if (!both && newly('LB')) this.cycleWeapon(-1);
+    else if (!both && pressed('nextWeapon')) this.cycleWeapon(1);
     for (const category of weaponCategories) if (pressed(category.action)) this.selectWeaponCategory(category.action);
     if (this.canOpenWeaponMenu() && this.match.scheme.fuseChoice !== 'fixed' && this.weapon.fuse?.selectable) {
       for (let seconds = 1; seconds <= 5; seconds++) if (pressed(`fuse${seconds}` as Action)) this.fuseMs = seconds * 1000;
@@ -1523,12 +1525,14 @@ export class Game extends Phaser.Scene {
       const keyFor = (action: Action): string => profile
         ? deviceActionGlyph(profile, action)?.label ?? '—'
         : padBindingsFor(state.settings.controls)[action] ?? '—';
-      return t(profile ? 'gameHintJoystick' : 'gameHintPad').replace(/\{(left|up|jump|fire|pause)\}/g, (_match, name: string) => {
-        const action = name === 'left' ? 'walkLeft' : name === 'up' ? 'aimUp' : name as Action;
+      return t(profile ? 'gameHintJoystick' : 'gameHintPad').replace(/\{(left|up|jump|fire|pause|panel)\}/g, (_match, name: string) => {
+        const action = name === 'left' ? 'walkLeft' : name === 'up' ? 'aimUp' : name === 'panel' ? 'weaponPanel' : name as Action;
         return keyFor(action);
       });
     }
-    return t(state.settings.controls.profile === 'artillery' ? 'gameHintArtillery' : 'gameHint');
+    const hint = t(state.settings.controls.profile === 'artillery' ? 'gameHintArtillery' : 'gameHint');
+    const panelKey = bindingsFor(state.settings.controls).weaponPanel.map(formatKeyCode).join(' / ') || '—';
+    return hint.replace('{panel}', panelKey);
   }
 
   private refreshControlsHelp(): void {
@@ -1580,7 +1584,7 @@ export class Game extends Phaser.Scene {
 
   private updateTouchUi(): void {
     const preference = state.settings.touchControls;
-    const enabled = preference === 'on' || (preference === 'auto' && (this.autoTouchActivated || isTouchDevice()));
+    const enabled = preference !== 'off' && (this.autoTouchActivated || isTouchDevice());
     if (this.touchUi !== enabled) {
       this.touchUi = enabled;
       this.weaponMenu?.setTouchMode(enabled);

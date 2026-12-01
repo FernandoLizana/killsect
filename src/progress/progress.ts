@@ -6,6 +6,7 @@ export const PROGRESS_KEY = 'killsect.progress';
 export type RankId = 'larva' | 'pupa' | 'worker' | 'soldier' | 'queen';
 export interface ProgressDaily { date: string; done: string[] }
 export interface PlayerProgress { v: 1; nectar: number; total: number; rank: RankId; unlocked: string[]; daily: ProgressDaily }
+export interface ProgressReadResult { progress: PlayerProgress; available: boolean }
 export type NectarReason = 'finished' | 'win' | 'kills' | 'awards' | 'nemesis' | 'daily';
 export interface NectarLine { reason: NectarReason; amount: number; count?: number }
 export interface MatchProgressInput { finished: boolean; won: boolean; kills: number; awards: number; nemesisBeaten?: boolean; dailyDone?: string[] }
@@ -86,17 +87,22 @@ function syncNemesisUnlocks(progress: PlayerProgress): void {
   }
 }
 
-export function loadProgress(): PlayerProgress {
+export function readProgress(): ProgressReadResult {
   const date = localDateString();
   try {
-    if (typeof localStorage === 'undefined') return defaultProgress(date);
-    const progress = sanitizeProgress(JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? 'null'), date);
+    if (typeof localStorage === 'undefined') return { progress: defaultProgress(date), available: false };
+    const stored = localStorage.getItem(PROGRESS_KEY);
+    const value = stored === null ? null : JSON.parse(stored) as unknown;
+    const available = stored === null || record(value).v === 1;
+    const progress = sanitizeProgress(value, date);
     syncNemesisUnlocks(progress);
-    return progress;
+    return { progress, available };
   } catch {
-    return defaultProgress(date);
+    return { progress: defaultProgress(date), available: false };
   }
 }
+
+export function loadProgress(): PlayerProgress { return readProgress().progress; }
 
 export function saveProgress(value: unknown): PlayerProgress {
   const progress = sanitizeProgress(value);
