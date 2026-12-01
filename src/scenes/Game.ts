@@ -2893,7 +2893,11 @@ export class Game extends Phaser.Scene {
 
   private skipEliminatedActiveTurns(): void {
     let attempts = this.match.teams.length;
-    while (attempts-- > 0 && (this.actors[this.turns.active]?.hp ?? 0) <= 0) this.flow.skip();
+    while (attempts-- > 0) {
+      const active = this.actors[this.turns.active];
+      if (active && (active.hp > 0 || active.waitingToRespawn || this.flow.respawnQueue.some((item) => item.team === active.team))) break;
+      this.flow.skip();
+    }
   }
 
   private totals(): number[] { return this.match.teams.map((_team, i) => this.actors.filter((actor) => actor.team === i).reduce((sum, actor) => sum + Math.max(0, actor.hp), 0)); }
