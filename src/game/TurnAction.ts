@@ -12,6 +12,7 @@ export interface TurnAction {
   moves: { tick: number; input: InputState }[];
   fire: { tick: number; angle: number; power: number; params?: Record<string, unknown> } | null;
   shots?: { tick: number; angle: number; power: number; params?: Record<string, unknown> }[];
+  weather?: { wind: { x: number; y: number }; drag: number };
   hash: string;
 }
 

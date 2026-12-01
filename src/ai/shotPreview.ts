@@ -1,5 +1,6 @@
 import { integrate } from '../physics';
 import { bounce } from '../weapons/behaviours/bounce';
+import { projectileAcceleration } from '../weapons/projectile-system';
 import type { Vec2, WeaponDef } from '../weapons/types';
 
 export interface PreviewActor { position: Vec2; radius: number; hp: number; team: number }
@@ -12,6 +13,7 @@ export interface ShotPreviewOptions {
   fuseMs: number;
   bounce: 'low' | 'high';
   wind: Vec2;
+  drag?: number;
   gravityAt: (position: Vec2) => Vec2;
   isSolid: (position: Vec2) => boolean;
   normalAt: (position: Vec2) => Vec2;
@@ -43,10 +45,7 @@ export function previewShot(options: ShotPreviewOptions): ShotPreview {
   while (timeMs < maxTime) {
     const previous = { ...position };
     const gravity = options.gravityAt(position);
-    integrate(position, velocity, {
-      x: gravity.x * (weapon.gravityFactor ?? 1) + options.wind.x * (weapon.windFactor ?? 0),
-      y: gravity.y * (weapon.gravityFactor ?? 1) + options.wind.y * (weapon.windFactor ?? 0),
-    }, STEP);
+    integrate(position, velocity, projectileAcceleration(gravity, options.wind, velocity, weapon, options.drag ?? 0), STEP);
     timeMs += ELAPSED_MS;
     if (Number.isFinite(fuseLeft)) fuseLeft -= ELAPSED_MS;
     const distance = Math.hypot(position.x - previous.x, position.y - previous.y);

@@ -593,9 +593,11 @@ export class Backdrop {
         this.resetParticle(particle, true);
         continue;
       }
-      if (spec.mode === 'drift') particle.x += Math.abs(particle.vx) * (wind.x ? Math.sign(wind.x) : 1) * step;
-      else particle.x += (particle.vx + (spec.windX ? wind.x * 0.15 : 0)) * step;
+      const windDrift = wind.x * 0.15;
+      if (spec.mode === 'drift') particle.x += (Math.abs(particle.vx) * (wind.x ? Math.sign(wind.x) : 1) + windDrift) * step;
+      else particle.x += (particle.vx + (spec.windX || spec.mode === 'fall' ? windDrift : 0)) * step;
       particle.y += particle.vy * step;
+      if (spec.name === 'rain_streak') image.setRotation(-Math.atan2(windDrift, particle.vy));
       if (spec.mode === 'fall') particle.x += Math.sin(time * 0.002 + particle.phase) * 12 * step;
       if (spec.mode === 'wander') {
         particle.x += Math.sin(time * 0.001 + particle.phase) * 8 * step;

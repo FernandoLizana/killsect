@@ -40,6 +40,7 @@ import { LightRig } from '../fx/LightRig';
 import { BlobShadows } from '../fx/BlobShadows';
 import { Backdrop } from '../fx/Backdrop';
 import { biomeForLevel, resolveBiomeForLevel } from '../fx/biomes';
+import { weatherForBiome } from '../fx/biomeWeather';
 import { prepareBiomeAssets } from '../fx/biomeDerive';
 import { SurfaceProps } from '../fx/SurfaceProps';
 import { PostFx } from '../fx/PostFx';
@@ -86,7 +87,7 @@ type OnlineSnapshot = {
   carves: TerrainCarve[];
   statuses: Record<string, Status>;
   inventory: Record<string, { ammo: number | 'infinite'; delay: number }>[];
-  wind: Vec2; simParticles: (SimParticle | null)[]; worldObjects: WorldObjectsSnapshot; projectiles: ProjectileSnapshot;
+  wind: Vec2; drag?: number; simParticles: (SimParticle | null)[]; worldObjects: WorldObjectsSnapshot; projectiles: ProjectileSnapshot;
   sprayHits: Record<string, Record<string, number>>; fireCooldown: Record<string, number>;
   scorches: { pos: Vec2; team: number }[]; wingEnergy: number; wingActive: boolean; sprayMs: number; emitted: number;
   simTicks: number; tick: number; hitStop: number; charging: boolean; chargeMs: number; fireHeld: boolean; jumpHeld: boolean; backflipHeld?: boolean;
@@ -165,6 +166,7 @@ export class Game extends Phaser.Scene {
   private simParticles = new SimParticles();
   private statuses: Record<string, Status> = {};
   private wind: Vec2 = { x: 0, y: 0 };
+  private weatherDrag = 0;
   private sprayMs = -1;
   private emitted = 0;
   private sprayHits: Record<string, Record<string, number>> = {};
@@ -1757,7 +1759,7 @@ export class Game extends Phaser.Scene {
       })),
       turnManager: this.turns.snapshot(),
       flow: { round: this.flow.round, scores: this.flow.scores, matchMs: this.flow.matchMs, roundMs: this.flow.roundMs, turnMs: this.flow.turnMs, shotMs: this.flow.shotMs, settledMs: this.flow.settledMs, endWaitMs: this.flow.endWaitMs, killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, modeState: this.flow.modeSnapshot() },
-      carves: this.terrain.carves, statuses: this.statuses, inventory: this.inventory, wind: this.wind,
+      carves: this.terrain.carves, statuses: this.statuses, inventory: this.inventory, wind: this.wind, drag: this.weatherDrag,
       simParticles: this.simParticles.pool, worldObjects: this.objects.snapshot(), projectiles: this.projectiles.snapshot(),
       sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, scorches: this.scorches, wingEnergy: this.wingEnergy,
       wingActive: this.wingActive, sprayMs: this.sprayMs, emitted: this.emitted, simTicks: this.simTicks, tick: this.tick,
@@ -1839,7 +1841,7 @@ export class Game extends Phaser.Scene {
     if (snapshot.actorKills) this.actorKills = { ...snapshot.actorKills };
     if (snapshot.statusSources) this.statusSources = { ...snapshot.statusSources };
     if (snapshot.statusActorSources) this.statusActorSources = { ...snapshot.statusActorSources };
-    this.wind = { ...snapshot.wind }; this.simParticles.restore(snapshot.simParticles); this.objects.restore(snapshot.worldObjects);
+    this.wind = { ...snapshot.wind }; this.weatherDrag = snapshot.drag ?? 0; this.simParticles.restore(snapshot.simParticles); this.objects.restore(snapshot.worldObjects);
     this.clearObjectViews();
     this.projectiles.restore(snapshot.projectiles, (id) => this.weaponOr(id));
     this.sprayHits = structuredClone(snapshot.sprayHits); this.fireCooldown = { ...snapshot.fireCooldown };
@@ -2177,7 +2179,7 @@ export class Game extends Phaser.Scene {
         } else if (this.outsidePlayableWorld(actor.position)) this.kill(actor, true, 'fall');
       }
       this.splitShotByOwner = {};
-      this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind);
+      this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind, this.weatherDrag);
       for (const body of this.projectiles.bodies) {
         if (body.weaponId !== 'larva') continue;
         const owner = this.actors.find((actor) => actor.id === body.ownerId);
@@ -2185,6 +2187,7 @@ export class Game extends Phaser.Scene {
         const key = `${this.round}:${body.id}`;
         if (stats && !stats.projectileShots[key] && this.splitShotByOwner[body.ownerId]) stats.projectileShots[key] = this.splitShotByOwner[body.ownerId]!;
       }
+      // Sim particles retain their existing wind physics; weather drag affects projectiles only.
       this.simParticles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.wind, this.gravityAt, (pos) => this.terrain.isSolid(pos), (particle, solid) => this.particleContact(particle, solid));
       this.objects.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.actions.length, this.gravityAt, (pos) => this.terrain.isSolid(pos), (pos) => this.terrain.normalAt(pos), this.actors.filter((actor) => actor.hp > 0).map((actor) => actor.position), (body) => {
         if (body.kind === 'mushroom') { this.explodeMushroom(body); return; }
@@ -2258,9 +2261,15 @@ export class Game extends Phaser.Scene {
     this.scorches = this.scorches.filter((scorch) => scorch.team !== this.actors[this.turns.active].team);
     this.turnRandom = matchRandom(this.roundSeed, this.actions.length, 1);
     this.spawnStormCrate();
-    const angle = this.turnRandom() * Math.PI * 2;
+    const roll = this.turnRandom();
+    const recorded = this.replay?.actions[this.actions.length];
+    const legacyWeather = Boolean(recorded && !recorded.weather);
+    const profile = weatherForBiome(this.activeBiome.id);
+    const angle = legacyWeather ? roll * Math.PI * 2 : profile.headingBias + (roll - 0.5) * profile.headingArc;
     const strength = this.match.wind === 'off' ? 0 : this.match.wind === 'gale' ? 200 : this.match.wind === 'strong' ? 120 : 60;
-    this.wind = { x: Math.cos(angle) * strength, y: Math.sin(angle) * strength };
+    const scaledStrength = strength * (legacyWeather ? 1 : profile.strengthScale);
+    this.wind = strength === 0 && !legacyWeather ? { x: 0, y: 0 } : { x: Math.cos(angle) * scaledStrength, y: Math.sin(angle) * scaledStrength };
+    this.weatherDrag = strength === 0 || legacyWeather ? 0 : profile.drag;
     const team = this.actors[this.turns.active].team;
     for (const actor of [...this.actors].sort((a, b) => Number(a.id) - Number(b.id))) {
       if (actor.team !== team || actor.hp <= 0 || !this.statuses[actor.id]) continue;
@@ -2270,7 +2279,7 @@ export class Game extends Phaser.Scene {
       this.recordDamage(actor, hpBefore - actor.hp, this.statusSources[actor.id] ?? -1, this.statusActorSources[actor.id], insectStats.statusShotKey, true, insectStats.statusActorId);
       if (actor.hp <= 0) this.kill(actor);
     }
-    this.action = { turn: this.actions.length, seq: this.actions.length, team, insectId: this.turns.active, weaponId: this.weapon.id, moves: [], fire: null, hash: '' };
+    this.action = { turn: this.actions.length, seq: this.actions.length, team, insectId: this.turns.active, weaponId: this.weapon.id, moves: [], fire: null, hash: '', ...(legacyWeather ? {} : { weather: { wind: { ...this.wind }, drag: this.weatherDrag } }) };
     if (this.onlineReplayAction) this.inputSource = new ReplayInputSource(this.onlineReplayAction, () => this.tick);
     else if (this.replay) this.inputSource = new ReplayInputSource(this.replay.actions[this.actions.length], () => this.tick);
     else if (!this.online && active && this.match.teams[team]?.controller === 'cpu') this.inputSource = this.createPlagaInput(active, team);
@@ -2339,7 +2348,7 @@ export class Game extends Phaser.Scene {
           : adaptation === 'grenades' || adaptation === 'launchers' ? weapon.id === 'bazooka' ? 5 : 0 : 0,
         preview: (weapon, angle, power, fuseMs, bounceMode, windScale, origin) => previewShot({
           weapon, origin, localUp: activePreview.localUp, angle, power, fuseMs, bounce: bounceMode,
-          wind: { x: this.wind.x * windScale, y: this.wind.y * windScale }, gravityAt: this.gravityAt,
+          wind: { x: this.wind.x * windScale, y: this.wind.y * windScale }, drag: this.weatherDrag, gravityAt: this.gravityAt,
           isSolid: (point) => this.terrain.isSolid(point),
           normalAt: (point) => { const normal = this.terrain.normalAt(point); return { x: normal.x, y: normal.y }; },
           hazardAt: (point, radius) => this.gravityWellNormalAt(point, radius), actors: actorPreviews,
@@ -2629,7 +2638,7 @@ export class Game extends Phaser.Scene {
       actors: this.actors.map(({ id, position, velocity, hp, planetIndex, waitingToRespawn, spawnShield }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, planetIndex, ...(this.match.mode === 'classic' ? {} : { waitingToRespawn, spawnShield }) })),
       carves: this.terrain.carves, activeInsectId: this.turns.active, startingTeam: (this.round - 1) % this.match.teams.length,
       ...(this.level.motion?.length ? { levelMotion: this.levelMotion } : {}),
-    turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}), killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
+    turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}), killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, ...(this.action.weather ? { drag: this.weatherDrag } : {}), particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
     });
     this.actions.push(this.action);
     if (this.online) {
