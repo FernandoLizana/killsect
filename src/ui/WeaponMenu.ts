@@ -19,7 +19,7 @@ type ControlValue = number | 'low' | 'high';
 const descriptions: Record<WeaponIconId, Parameters<typeof t>[0]> = {
   bazooka: 'flavourBazooka', gall_grenade: 'flavourGall', egg_sac: 'flavourEgg', skip: 'flavourSkip',
   formic_spit: 'flavourSpit', hopper_kick: 'flavourKick', blast_cocoon: 'flavourCocoon',
-  antlion_pit: 'flavourPit', insecticide: 'flavourInsecticide', flamethrower: 'flavourFlamethrower', wings: 'flavourWings',
+  antlion_pit: 'flavourPit', insecticide: 'flavourInsecticide', flamethrower: 'flavourFlamethrower', wings: 'flavourWings', silk_line: 'flavourSilkLine',
 };
 
 export class WeaponMenu {
@@ -182,7 +182,7 @@ export class WeaponMenu {
       const color = active ? '#ffe080' : '#ffffff';
       if (control.color !== color) { control.color = color; control.text.setColor(color); }
     });
-    const confirmVisible = selected.id === 'skip' || selected.id === 'wings';
+    const confirmVisible = selected.id === 'skip' || selected.id === 'wings' || selected.id === 'silk_line';
     if (this.confirm.visible !== confirmVisible) this.confirm.setVisible(confirmVisible);
     for (const card of this.cards) {
       const stock = inventory[card.weapon.id];

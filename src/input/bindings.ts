@@ -2,7 +2,7 @@ import { padButtonIndices, type PadButton } from './gamepad';
 import { sanitizeDeviceProfiles, type DeviceProfile } from './joystick';
 
 export const actions = [
-  'walkLeft', 'walkRight', 'aimUp', 'aimDown', 'jump', 'backflip', 'fire', 'precise', 'weaponPanel', 'nextWeapon',
+  'walkLeft', 'walkRight', 'aimUp', 'aimDown', 'jump', 'backflip', 'fire', 'precise', 'rally', 'weaponPanel', 'nextWeapon',
   'category1', 'category2', 'category3', 'category4', 'category5', 'category6',
   'fuse1', 'fuse2', 'fuse3', 'fuse4', 'fuse5', 'bounceToggle', 'frame', 'zoomIn', 'zoomOut', 'centerCamera', 'help', 'pause',
 ] as const;
@@ -14,7 +14,7 @@ export type ActionBindings = Record<Action, string[]>;
 
 const artillery: ActionBindings = {
   walkLeft: ['ArrowLeft'], walkRight: ['ArrowRight'], aimUp: ['ArrowUp'], aimDown: ['ArrowDown'], jump: ['Enter'],
-  backflip: ['Backspace'], fire: ['Space'], precise: ['ShiftLeft', 'ShiftRight'], weaponPanel: ['Tab'], nextWeapon: ['Tab'],
+  backflip: ['Backspace'], fire: ['Space'], precise: ['ShiftLeft', 'ShiftRight'], rally: ['KeyT'], weaponPanel: ['Tab'], nextWeapon: ['Tab'],
   category1: ['F1'], category2: ['F2'], category3: ['F3'], category4: ['F4'], category5: ['F5'], category6: ['F6'],
   fuse1: ['Digit1'], fuse2: ['Digit2'], fuse3: ['Digit3'], fuse4: ['Digit4'], fuse5: ['Digit5'], bounceToggle: ['KeyB'],
   frame: ['KeyZ'], zoomIn: ['Equal', 'NumpadAdd'], zoomOut: ['Minus', 'NumpadSubtract'], centerCamera: ['Home'], help: ['KeyH'], pause: ['Escape'],

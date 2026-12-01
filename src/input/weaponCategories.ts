@@ -7,5 +7,5 @@ export const weaponCategories: { action: Action; label: TextKey; weapons: string
   { action: 'category3', label: 'categoryExplosives', weapons: ['blast_cocoon', 'antlion_pit'] },
   { action: 'category4', label: 'categoryMelee', weapons: ['hopper_kick', 'formic_spit'] },
   { action: 'category5', label: 'categorySprayers', weapons: ['insecticide', 'flamethrower'] },
-  { action: 'category6', label: 'categoryUtility', weapons: ['wings', 'skip'] },
+  { action: 'category6', label: 'categoryUtility', weapons: ['wings', 'silk_line', 'skip'] },
 ];

@@ -1,4 +1,4 @@
-import { SPECIES_IDS } from '../game/species';
+import { getSpeciesDef, SPECIES_IDS } from '../game/species';
 import { t, type TextKey } from '../i18n';
 import { hasProgressUnlock } from '../progress/progress';
 import { FACTION_IDS, factionName, factions, sanitizeFactionId } from './factions';
@@ -67,7 +67,7 @@ function teamEditor(team: TeamProfile, otherTeam: TeamProfile, index: number, im
   const victoryPreset = victoryLineKeys.some((key) => t(key) === team.victoryLine) ? team.victoryLine : '';
   return `<fieldset class="profile-team"><legend>${escapeHtml(t('team'))} ${index + 1}</legend>
     <label>${escapeHtml(t('teamName'))}<input name="profile.team.${index}.name" value="${escapeHtml(team.name)}" maxlength="16" minlength="3"></label>
-    <label>${escapeHtml(t('profileSpecies'))}<select name="profile.team.${index}.species">${options(SPECIES_IDS, team.species, speciesLabel)}</select></label>
+    <label>${escapeHtml(t('profileSpecies'))}<select name="profile.team.${index}.species">${options(SPECIES_IDS, team.species, speciesLabel)}</select><small data-profile-species-trait="${index}">${escapeHtml(t(getSpeciesDef(team.species).passive.traitTextKey))}</small></label>
     <label>${escapeHtml(t('factionLabel'))}<select name="profile.team.${index}.faction"><option value="">${escapeHtml(t('factionNone'))}</option>${FACTION_IDS.map((id) => `<option value="${id}" ${team.faction === id ? 'selected' : ''}>${escapeHtml(factionName(id))} · ${escapeHtml(speciesLabel(factions[id].species))}</option>`).join('')}</select></label>
     <label>${escapeHtml(t('profileColor'))}<select name="profile.team.${index}.color">${options(colors, team.color, (value) => t(`trim${value[0].toUpperCase()}${value.slice(1)}` as TextKey))}</select></label>
     <label>${escapeHtml(t('profileAccessory'))}<select name="profile.team.${index}.accessory">${options(accessories, team.accessory, (value) => t(accessoryLabelKeys[value]))}</select></label>

@@ -20,6 +20,7 @@ import { sfx } from '../audio/Sfx';
 import type { WeaponSoundEvent } from '../audio/weaponSounds';
 import { createInsect, createTombstone, drawInsectView, updateHeldWeaponView, type InsectActor } from '../game/Insect';
 import { findSurface, stepInsect } from '../game/InsectPhysics';
+import { getSpeciesDef } from '../game/species';
 import { InputSource, ReplayInputSource, type KeyBindings, type InputProvider } from '../game/InputSource';
 import { PlagaInput } from '../ai/PlagaInput';
 import { PlagaPlanner } from '../ai/planner';
@@ -70,6 +71,9 @@ const WORLD_HALF = 1600;
 const WALK_SPEED = 220;
 const JUMP_SPEED = 420;
 const STEP = 1 / 120;
+const SILK_LINE_MAX_LENGTH = 360;
+const RALLY_RADIUS = 180;
+const RALLY_HEAL = 8;
 const barkKeys: Record<string, TextKey> = {
   bazooka: 'barkBazooka', gall_grenade: 'barkGall', egg_sac: 'barkEgg', skip: 'barkSkip', formic_spit: 'barkSpit',
   hopper_kick: 'barkKick', blast_cocoon: 'barkCocoon', antlion_pit: 'barkPit', insecticide: 'barkInsecticide',
@@ -77,6 +81,7 @@ const barkKeys: Record<string, TextKey> = {
 };
 
 type Actor = InsectActor;
+type SilkLineState = { anchor: Vec2; length: number; attached: boolean };
 type Star = { x: number; y: number; radius: number; alpha: number; twinkle: boolean; phase: number };
 type StarLayer = { graphics: Phaser.GameObjects.Graphics; stars: Star[] };
 type WorldObjectView = { image: Phaser.GameObjects.Image; x: number; y: number; up: Vec2; falling: boolean; invalidated: boolean };
@@ -91,7 +96,8 @@ type OnlineSnapshot = {
   inventory: Record<string, { ammo: number | 'infinite'; delay: number }>[];
   wind: Vec2; drag?: number; simParticles: (SimParticle | null)[]; worldObjects: WorldObjectsSnapshot; projectiles: ProjectileSnapshot;
   sprayHits: Record<string, Record<string, number>>; fireCooldown: Record<string, number>;
-  scorches: { pos: Vec2; team: number }[]; wingEnergy: number; wingActive: boolean; sprayMs: number; emitted: number;
+  scorches: { pos: Vec2; team: number }[]; wingEnergy: number; wingActive: boolean; silkLines?: Record<string, SilkLineState>;
+  silkAmmo?: (number | 'infinite')[]; rallyUsed?: boolean; rallyHeld?: boolean; sprayMs: number; emitted: number;
   simTicks: number; tick: number; hitStop: number; charging: boolean; chargeMs: number; fireHeld: boolean; jumpHeld: boolean; backflipHeld?: boolean;
   shotCount: number;
   currentAction: TurnAction;
@@ -178,6 +184,10 @@ export class Game extends Phaser.Scene {
   private sprayImpactAt = Number.NEGATIVE_INFINITY;
   private wingEnergy = 0;
   private wingActive = false;
+  private silkLines: Record<string, SilkLineState> = {};
+  private silkTrackedAction = false;
+  private rallyUsed = false;
+  private rallyHeld = false;
   private touchFly = false;
   private touchWalk = 0;
   private touchFire = false;
@@ -390,7 +400,9 @@ export class Game extends Phaser.Scene {
     this.clearObjectViews();
     this.simParticles = new SimParticles(); this.statuses = {}; this.sprayHits = {}; this.fireCooldown = {}; this.sprayMs = -1;
     this.sprayWeaponByTurn.clear(); this.sprayImpactAt = Number.NEGATIVE_INFINITY;
-    this.wingEnergy = 0; this.wingActive = false; this.touchFly = false; this.touchWalk = 0; this.touchFire = false;
+    this.wingEnergy = 0; this.wingActive = false; this.silkLines = {}; this.silkTrackedAction = false;
+    this.rallyUsed = false; this.rallyHeld = false;
+    this.touchFly = false; this.touchWalk = 0; this.touchFire = false;
     this.touchUi = false; this.touchUiCreated = false; this.autoTouchActivated = false; this.touchUiLayer = null;
     this.voiceHp.clear(); this.voiceTurnId = null; this.voiceShotActorId = null; this.voiceShotHit = false; this.voiceActionTurn = -1;
     this.barkAction = null; this.barkSelectCount = 0; this.barkFireSeen = false; this.barkTurn = -1; this.barkUntil = 0;
@@ -691,7 +703,7 @@ export class Game extends Phaser.Scene {
       const owner = this.actors.find((actor) => actor.id === ownerId);
       const stats = owner ? this.matchStats[owner.team] : undefined;
       const sourceKey = this.impactProjectileId ? stats?.projectileShots[`${this.round}:${this.impactProjectileId}`] : undefined;
-      this.damage(pos, radius, max, 520, owner?.team ?? this.action.team, undefined, undefined, sourceKey);
+      this.damage(pos, radius, max, 520, owner?.team ?? this.action.team, undefined, undefined, sourceKey, 'explosion');
     } }, () => this.turnRandom(), {
       onBounce: (body) => this.playWeaponSound(body.weaponId, 'bounce', body.pos),
       onImpact: (body, position) => {
@@ -1102,7 +1114,8 @@ export class Game extends Phaser.Scene {
   }
 
   private announceTurn(name: string, teamIndex: number): void {
-    name = `${teamPatternMark(teamIndex)} ${name}`;
+    const active = this.actors[this.turns.active];
+    name = `${teamPatternMark(teamIndex)} ${name}${active ? ` · ${active.displayName}\n${t(getSpeciesDef(this.match.teams[active.team]!.species).passive.traitTextKey)}` : ''}`;
     const seconds = this.match.scheme.hotSeatHandoffSec;
     if (this.online || seconds === 0) { this.pendingTurnBanner = name; return; }
     this.handoffBanner.setText(`${t('nextPlayer')}: ${name}`).setVisible(true);
@@ -1767,7 +1780,9 @@ export class Game extends Phaser.Scene {
       carves: this.terrain.carves, statuses: this.statuses, inventory: this.inventory, wind: this.wind, drag: this.weatherDrag,
       simParticles: this.simParticles.pool, worldObjects: this.objects.snapshot(), projectiles: this.projectiles.snapshot(),
       sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, scorches: this.scorches, wingEnergy: this.wingEnergy,
-      wingActive: this.wingActive, sprayMs: this.sprayMs, emitted: this.emitted, simTicks: this.simTicks, tick: this.tick,
+      wingActive: this.wingActive, silkLines: this.silkLines, silkAmmo: this.silkAmmoSnapshot(),
+      rallyUsed: this.rallyUsed, rallyHeld: this.rallyHeld,
+      sprayMs: this.sprayMs, emitted: this.emitted, simTicks: this.simTicks, tick: this.tick,
       hitStop: this.hitStop, charging: this.charging, chargeMs: this.chargeMs, fireHeld: this.fireHeld, jumpHeld: this.jumpHeld,
       backflipHeld: this.backflipHeld, shotCount: this.shotCount,
       currentAction: this.action, matchStats: this.matchStats, damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources,
@@ -1841,7 +1856,20 @@ export class Game extends Phaser.Scene {
       this.drawFlatWater();
     }
     this.drawStaticHazards();
-    this.inventory = structuredClone(snapshot.inventory); this.statuses = structuredClone(snapshot.statuses);
+    this.inventory = snapshot.inventory.map((team, index) => ({
+      ...team, silk_line: team.silk_line ?? this.inventory[index]?.silk_line ?? { ammo: 2, delay: 0 },
+    }));
+    if (snapshot.silkAmmo) snapshot.silkAmmo.forEach((ammo, index) => {
+      const stock = this.inventory[index]?.silk_line;
+      if (stock) stock.ammo = ammo;
+    });
+    const savedSilkLines = snapshot.silkLines ?? snapshot.currentAction.reserved?.silkLines;
+    this.silkLines = savedSilkLines && typeof savedSilkLines === 'object'
+      ? structuredClone(savedSilkLines as Record<string, SilkLineState>) : {};
+    this.silkTrackedAction = Object.keys(this.silkLines).length > 0;
+    this.rallyUsed = snapshot.rallyUsed ?? Boolean(snapshot.currentAction.reserved?.rallyUsed);
+    this.rallyHeld = snapshot.rallyHeld ?? Boolean(snapshot.currentAction.moves.at(-1)?.input.rally);
+    this.statuses = structuredClone(snapshot.statuses);
     if (snapshot.matchStats) this.matchStats = structuredClone(snapshot.matchStats);
     if (snapshot.damageSources) this.damageSources = { ...snapshot.damageSources };
     if (snapshot.damageActorSources) this.damageActorSources = { ...snapshot.damageActorSources };
@@ -1926,6 +1954,7 @@ export class Game extends Phaser.Scene {
       const weapon = this.weapons.get(selection);
       const stock = this.inventory[active.team][selection];
       if (weapon && this.availableWeapons().some((entry) => entry.id === selection) && stock && stock.ammo !== 0 && stock.delay === 0 && weapon.id !== this.weapon.id) {
+        if (selection !== 'silk_line') this.cutSilkLine(active.id);
         this.weapon = weapon; this.action.weaponId = weapon.id;
         (this.action.selects ??= []).push({ tick: this.tick, weaponId: weapon.id });
       }
@@ -1956,6 +1985,7 @@ export class Game extends Phaser.Scene {
     }
     if (humanInput && this.pendingSkip) sampled.confirmSkip = true;
     this.pendingSkip = false;
+    if (humanInput && this.weapon.id === 'silk_line' && sampled.confirmSkip) sampled.charge = true;
     if (humanInput && !this.weaponMenu.isOpen && this.cancelCharge) sampled.cancelCharge = true;
     this.cancelCharge = false;
     if (this.inputSource instanceof PlagaInput) {
@@ -2094,15 +2124,42 @@ export class Game extends Phaser.Scene {
         this.time.delayedCall(1500, () => { this.hint.setText(t('gameHint')).setVisible(state.settings.showHints); });
       }
     }
+    if (this.weapon.id === 'silk_line' && fire && !this.fireHeld && active.hp > 0 && this.flow.shotMs < 0 && this.turnTimeAvailable()) {
+      const currentLine = this.silkLines[active.id];
+      const recordedShot = replayAction?.shots?.find((shot) => shot.tick === this.tick) ??
+        (replayAction?.fire?.tick === this.tick ? replayAction.fire : undefined);
+      let params: Record<string, unknown>;
+      if (currentLine?.attached) {
+        this.cutSilkLine(active.id);
+        params = { released: true };
+      } else if (canFireWeapon) {
+        const angle = recordedShot?.angle ?? active.aimAngle;
+        active.aimAngle = angle;
+        const hook = this.findSilkHook(active, angle);
+        const line: SilkLineState = { anchor: hook?.anchor ?? { x: 0, y: 0 }, length: hook?.length ?? 0, attached: hook?.hookable ?? false };
+        this.silkLines[active.id] = line;
+        this.silkTrackedAction = true;
+        params = hook?.hookable ? { hooked: true, anchor: hook.anchor, length: hook.length } : { hooked: false, ...(hook ? { blocked: true } : {}) };
+        const stock = this.inventory[active.team].silk_line;
+        if (stock.ammo !== 'infinite') stock.ammo--;
+      } else params = { hooked: false };
+      const shot = { tick: this.tick, angle: active.aimAngle, power: 0, params };
+      this.action.fire ??= shot; (this.action.shots ??= []).push(shot);
+      this.syncSilkActionState();
+    }
+    if (this.weapon.id !== 'silk_line' && fire && !this.fireHeld) this.cutSilkLine(active.id);
     if (this.shotCount > 0 && this.flow.shotMs < 0 && (!this.turnTimeAvailable() || active.hp <= 0)) this.flow.recordShot();
     if (this.inputSource instanceof PlagaInput && sampled.walk && !this.safePlagaWalk(active, sampled.walk)) sampled.walk = 0;
     this.fireHeld = fire;
     const canMove = active.hp > 0 && this.turnTimeAvailable() && (this.flow.shotMs < 0 || this.flow.shotMs < this.match.scheme.retreatTimeSec * 1000);
     const direction = canMove ? sampled.walk : 0;
     const jump = canMove && sampled.jump;
+    const rallyPressed = Boolean(sampled.rally) && !this.rallyHeld;
+    this.rallyHeld = Boolean(sampled.rally);
+    if (rallyPressed) this.tryRally(active);
     const input: InputState = { ...sampled };
     const previousInput = this.action.moves.at(-1)?.input;
-    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.aimTo !== input.aimTo || previousInput.charge !== input.charge || Boolean(previousInput.backflip) !== Boolean(input.backflip) || Boolean(previousInput.precise) !== Boolean(input.precise) || previousInput.cancelCharge !== input.cancelCharge || previousInput.confirmSkip !== input.confirmSkip || previousInput.pointAngle !== input.pointAngle || previousInput.point?.x !== input.point?.x || previousInput.point?.y !== input.point?.y) this.action.moves.push({ tick: this.tick, input });
+    if (!previousInput || previousInput.walk !== input.walk || previousInput.jump !== input.jump || previousInput.aim !== input.aim || previousInput.aimTo !== input.aimTo || previousInput.charge !== input.charge || Boolean(previousInput.backflip) !== Boolean(input.backflip) || Boolean(previousInput.precise) !== Boolean(input.precise) || Boolean(previousInput.rally) !== Boolean(input.rally) || previousInput.cancelCharge !== input.cancelCharge || previousInput.confirmSkip !== input.confirmSkip || previousInput.pointAngle !== input.pointAngle || previousInput.point?.x !== input.point?.x || previousInput.point?.y !== input.point?.y) this.action.moves.push({ tick: this.tick, input });
     this.tick++;
     if (sampled.confirmSkip && this.weapon.id === 'wings' && active.hp > 0 && this.flow.shotMs < 0 && !this.wingActive) {
       const stock = this.inventory[active.team].wings;
@@ -2133,22 +2190,23 @@ export class Game extends Phaser.Scene {
       return;
     }
     const backflip = canMove && Boolean(sampled.backflip);
+    const jumpSpeed = JUMP_SPEED * getSpeciesDef(this.match.teams[active.team]!.species).passive.jumpScale;
     if (backflip && !this.backflipHeld && active.grounded && !this.wingActive) {
       sfx.play('jump', 48, 0.68);
       const normal = active.localUp;
       const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
       const backward = -Math.sign(active.aimAngle || 1);
-      active.velocity.copy(normal).scale(JUMP_SPEED * 1.45).add(tangent.scale(backward * WALK_SPEED * 0.35));
+      active.velocity.copy(normal).scale(jumpSpeed * 1.45).add(tangent.scale(backward * WALK_SPEED * 0.35));
       const gravity = this.gravityAt(active.position);
       const gravityAlongNormal = Math.abs(gravity.x * normal.x + gravity.y * normal.y);
-      active.backflipDuration = Phaser.Math.Clamp(2 * JUMP_SPEED * 1.45 / Math.max(100, gravityAlongNormal) * 1000, 600, 2400);
+      active.backflipDuration = Phaser.Math.Clamp(2 * jumpSpeed * 1.45 / Math.max(100, gravityAlongNormal) * 1000, 600, 2400);
       active.backflipStartedAt = _time;
       active.grounded = false;
       active.tookOffAt = _time;
     } else if (jump && !this.jumpHeld && active.grounded && !this.wingActive && !backflip) {
       sfx.play('jump');
       const normal = active.localUp;
-      active.velocity.copy(normal).scale(JUMP_SPEED);
+      active.velocity.copy(normal).scale(jumpSpeed);
       active.velocity.add(new Phaser.Math.Vector2(-normal.y, normal.x).scale(direction * WALK_SPEED));
       active.grounded = false;
       active.tookOffAt = _time;
@@ -2173,9 +2231,17 @@ export class Game extends Phaser.Scene {
         if (actor.hp <= 0) continue;
         const wasGrounded = actor.grounded;
         const landingSpeed = actor.velocity.length();
+        const passive = getSpeciesDef(this.match.teams[actor.team]!.species).passive;
+        const silkLine = this.silkLines[actor.id];
+        if (silkLine?.attached && (actor.grounded || !this.terrain.isHookableAt(silkLine.anchor))) silkLine.attached = false;
         stepInsect(actor, {
           walk: actor === active ? direction : 0,
           chilled: actor === active && Boolean(this.statuses[actor.id]?.chilled),
+          gravityScale: passive.gravityScale,
+          walkSpeedScale: passive.walkSpeedScale,
+          jump: actor === active && jump,
+          aim: actor === active ? sampled.aim : 0,
+          silkLine: silkLine?.attached ? silkLine : undefined,
         }, this.terrain, this.gravityAt, STEP);
         const planet = this.terrain.planets[actor.planetIndex];
         if (actor.grounded && planet?.isIceAt(actor.position.x - actor.localUp.x * 1.5, actor.position.y - actor.localUp.y * 1.5)) {
@@ -2218,7 +2284,7 @@ export class Game extends Phaser.Scene {
         this.carveTerrain(body.pos, cocoon ? 60 : 40);
         const owner = this.actors.find((actor) => actor.id === body.ownerId);
         const sourceKey = owner ? this.matchStats[owner.team]?.objectShots[`${this.round}:${body.id}`] : undefined;
-        this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500, this.action?.team ?? -1, undefined, undefined, sourceKey);
+        this.damage(body.pos, cocoon ? 80 : 45, cocoon ? 70 : 40, cocoon ? 750 : 500, this.action?.team ?? -1, undefined, undefined, sourceKey, 'explosion');
       }, this.terrain.isFlat ? this.terrain.waterLevel : undefined);
       this.checkCratePickups();
     }
@@ -2237,6 +2303,8 @@ export class Game extends Phaser.Scene {
       actor.position.set(quantize(actor.position.x), quantize(actor.position.y));
       actor.velocity.set(quantize(actor.velocity.x), quantize(actor.velocity.y));
     }
+    for (const line of Object.values(this.silkLines)) line.length = quantize(line.length);
+    this.syncSilkActionState();
     for (const body of this.projectiles.bodies) {
       body.pos.x = quantize(body.pos.x); body.pos.y = quantize(body.pos.y);
       body.vel.x = quantize(body.vel.x); body.vel.y = quantize(body.vel.y);
@@ -2277,6 +2345,7 @@ export class Game extends Phaser.Scene {
     if (active) this.respawnQueuedTeam(active.team);
     if (active?.spawnShield) active.spawnShield = false;
     this.wingActive = false; this.wingEnergy = 0;
+    this.rallyUsed = false;
     this.weapon = this.weapons.get(this.defaultWeaponId())!;
     if (this.suddenDeathStarted && this.match.scheme.suddenDeath === 'atmosphere') this.shrinkAtmosphere();
     this.scorches = this.scorches.filter((scorch) => scorch.team !== this.actors[this.turns.active].team);
@@ -2301,6 +2370,8 @@ export class Game extends Phaser.Scene {
       if (actor.hp <= 0) this.kill(actor);
     }
     this.action = { turn: this.actions.length, seq: this.actions.length, team, insectId: this.turns.active, weaponId: this.weapon.id, moves: [], fire: null, hash: '', ...(legacyWeather ? {} : { weather: { wind: { ...this.wind }, drag: this.weatherDrag } }) };
+    this.silkTrackedAction = Object.keys(this.silkLines).length > 0;
+    this.syncSilkActionState();
     if (this.onlineReplayAction) this.inputSource = new ReplayInputSource(this.onlineReplayAction, () => this.tick);
     else if (this.replay) this.inputSource = new ReplayInputSource(this.replay.actions[this.actions.length], () => this.tick);
     else if (!this.online && active && this.match.teams[team]?.controller === 'cpu') this.inputSource = this.createPlagaInput(active, team);
@@ -2649,6 +2720,58 @@ export class Game extends Phaser.Scene {
     return this.weapons.get('skip')!;
   }
 
+  private findSilkHook(actor: Actor, angle: number): { anchor: Vec2; length: number; hookable: boolean } | null {
+    const origin = actor.position.clone().add(actor.localUp.clone().scale(20));
+    const direction = actor.localUp.clone().rotate(angle);
+    for (let distance = 1; distance <= SILK_LINE_MAX_LENGTH; distance++) {
+      const point = { x: origin.x + direction.x * distance, y: origin.y + direction.y * distance };
+      if (!this.terrain.isSolid(point)) continue;
+      return {
+        anchor: point,
+        length: Math.min(SILK_LINE_MAX_LENGTH, Math.hypot(point.x - actor.position.x, point.y - actor.position.y)),
+        hookable: this.terrain.isHookableAt(point),
+      };
+    }
+    return null;
+  }
+
+  private cutSilkLine(actorId: string): void {
+    const line = this.silkLines[actorId];
+    if (!line?.attached) return;
+    line.attached = false;
+    this.silkTrackedAction = true;
+    this.syncSilkActionState();
+  }
+
+  private silkAmmoSnapshot(): (number | 'infinite')[] {
+    return this.inventory.map((team) => team.silk_line?.ammo ?? 0);
+  }
+
+  private syncSilkActionState(): void {
+    if (!this.action || !Object.keys(this.silkLines).length) return;
+    this.silkTrackedAction = true;
+    this.action.reserved = {
+      ...this.action.reserved,
+      silkLines: structuredClone(this.silkLines),
+      silkAmmo: this.silkAmmoSnapshot(),
+    };
+  }
+
+  private tryRally(active: Actor): void {
+    if (this.rallyUsed || active.hp <= 0) return;
+    const ally = this.actors.find((actor) => actor !== active && actor.team === active.team && actor.hp > 0 &&
+      Math.hypot(actor.position.x - active.position.x, actor.position.y - active.position.y) <= RALLY_RADIUS);
+    if (!ally) {
+      this.showPadToast(t('rallyNoAlly'));
+      this.action.reserved = { ...this.action.reserved, rallyUsed: false };
+      return;
+    }
+    active.hp = Math.min(this.match.hp, active.hp + RALLY_HEAL);
+    ally.hp = Math.min(this.match.hp, ally.hp + RALLY_HEAL);
+    this.rallyUsed = true;
+    this.action.reserved = { ...this.action.reserved, rallyUsed: true };
+  }
+
   private defaultWeaponId(): string {
     const team = this.actors[this.turns.active]?.team ?? 0;
     const usable = (id: string): boolean => {
@@ -2681,6 +2804,7 @@ export class Game extends Phaser.Scene {
       ...(this.level.motion?.length ? { levelMotion: this.levelMotion } : {}),
     turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], biomeHazards: this.biomeHazards, playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}), killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, ...(this.action.weather ? { drag: this.weatherDrag } : {}), particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
     });
+    if (this.action.reserved) this.action.hash = stateHash(`${this.action.hash}:${JSON.stringify(this.action.reserved)}`);
     this.actions.push(this.action);
     if (this.online) {
       if (this.onlineReplayAction) {
@@ -3042,7 +3166,7 @@ export class Game extends Phaser.Scene {
 
   private damage(
     pos: Vec2, radius: number, max: number, force = 520, attackerTeam = this.action?.team ?? -1,
-    exactTarget?: Actor, attackerId?: string, shotKey?: string,
+    exactTarget?: Actor, attackerId?: string, shotKey?: string, damageKind: 'explosion' | 'other' = 'other',
   ): void {
     for (const actor of this.actors) {
       if (exactTarget && actor !== exactTarget) continue;
@@ -3051,7 +3175,8 @@ export class Game extends Phaser.Scene {
       const insectCenter = new Phaser.Math.Vector2(actor.position.x + localUp.x * 20, actor.position.y + localUp.y * 20);
       const offset = insectCenter.subtract(pos);
       const scale = Math.max(0, 1 - offset.length() / radius);
-      const amount = this.scaleDamage(Math.round(max * scale));
+      const explosionScale = damageKind === 'explosion' ? getSpeciesDef(this.match.teams[actor.team]!.species).passive.explosionDamageScale : 1;
+      const amount = this.scaleDamage(Math.round(max * scale * explosionScale));
       if (!amount) continue;
       actor.hp -= amount;
       this.recordDamage(actor, amount, attackerTeam, attackerId, shotKey);
@@ -3490,6 +3615,34 @@ export class Game extends Phaser.Scene {
   private drawWeapons(delta: number, active: Actor): void {
     const g = this.weaponGraphics;
     g.clear();
+    for (const actor of this.actors) {
+      const line = this.silkLines[actor.id];
+      if (!line?.attached || actor.hp <= 0) continue;
+      const start = actor.position.clone().add(actor.localUp.clone().scale(20));
+      const dx = line.anchor.x - start.x, dy = line.anchor.y - start.y;
+      const length = Math.hypot(dx, dy);
+      if (length <= 0) continue;
+      const color = teamDisplayColor(0xe4c6ff, actor.team);
+      g.lineStyle(2, color, 0.88);
+      for (let distance = 0; distance < length; distance += 14) {
+        const end = Math.min(length, distance + 8);
+        g.lineBetween(start.x + dx * distance / length, start.y + dy * distance / length,
+          start.x + dx * end / length, start.y + dy * end / length);
+      }
+      g.fillStyle(color, 0.92).fillCircle(line.anchor.x, line.anchor.y, 3);
+    }
+    if (this.weapon.id === 'silk_line' && active.hp > 0 && !this.silkLines[active.id]?.attached) {
+      const origin = active.position.clone().add(active.localUp.clone().scale(20));
+      const direction = active.localUp.clone().rotate(active.aimAngle);
+      const hit = this.findSilkHook(active, active.aimAngle);
+      const range = hit?.length ?? SILK_LINE_MAX_LENGTH;
+      const color = teamDisplayColor(0xe4c6ff, active.team);
+      g.fillStyle(color, 0.7);
+      for (let distance = 12; distance <= range; distance += 18) {
+        g.fillCircle(origin.x + direction.x * distance, origin.y + direction.y * distance, 2);
+      }
+      if (hit) g.lineStyle(2, color, hit.hookable ? 0.95 : 0.55).strokeCircle(hit.anchor.x, hit.anchor.y, 6);
+    }
     if (this.inputSource.read().precise && active.hp > 0) {
       const direction = active.localUp.clone().rotate(active.aimAngle);
       const origin = active.position.clone().add(active.localUp.clone().scale(30));

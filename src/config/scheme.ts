@@ -1,7 +1,7 @@
 import { BIOME_CHOICES, type BiomeChoice } from '../fx/biomeIds';
 
 export type SuddenDeathMode = 'atmosphere' | 'oneHp' | 'plague' | 'off';
-export type SchemeWeaponId = 'bazooka' | 'gall_grenade' | 'egg_sac' | 'skip' | 'formic_spit' | 'hopper_kick' | 'blast_cocoon' | 'antlion_pit' | 'insecticide' | 'flamethrower' | 'wings';
+export type SchemeWeaponId = 'bazooka' | 'gall_grenade' | 'egg_sac' | 'skip' | 'formic_spit' | 'hopper_kick' | 'blast_cocoon' | 'antlion_pit' | 'insecticide' | 'flamethrower' | 'wings' | 'silk_line';
 export type SchemePresetId = 'classic' | 'acorn-only' | 'melee' | 'ultraviolento' | 'ajedrecista' | 'armas-limitadas' | 'relampago' | 'custom';
 export type SchemeArsenalPresetId = 'classic' | 'acorn-only' | 'melee' | 'custom';
 
@@ -59,6 +59,7 @@ const weaponDefaults: Record<SchemeWeaponId, SchemeWeapon> = {
   insecticide: { enabled: true, ammo: 2, delay: 0, crateWeight: 5 },
   flamethrower: { enabled: true, ammo: 3, delay: 1, crateWeight: 4 },
   wings: { enabled: true, ammo: 2, delay: 0, crateWeight: 7 },
+  silk_line: { enabled: true, ammo: 2, delay: 0, crateWeight: 0 },
 };
 
 export const DEFAULT_SCHEME: SchemeDef = {
@@ -93,7 +94,7 @@ const PRESETS: Record<Exclude<SchemePresetId, 'custom'>, SchemeDef> = {
     ...structuredClone(DEFAULT_SCHEME), id: 'ajedrecista', turnTimeSec: 120, retreatTimeSec: 5, wind: 'off', damagePct: 75,
     crates: 'few', crateWeights: { ...DEFAULT_SCHEME.crateWeights, weapon: 0 }, fuseChoice: 'free',
     weapons: Object.fromEntries(Object.entries(weaponDefaults).map(([id, weapon]) => {
-      const ammo: Record<string, number | 'infinite'> = { bazooka: 3, gall_grenade: 2, formic_spit: 3, antlion_pit: 1, wings: 1, skip: 'infinite' };
+      const ammo: Record<string, number | 'infinite'> = { bazooka: 3, gall_grenade: 2, formic_spit: 3, antlion_pit: 1, wings: 1, silk_line: 1, skip: 'infinite' };
       return [id, { ...weapon, enabled: id in ammo, ammo: ammo[id] ?? weapon.ammo }];
     })) as Record<SchemeWeaponId, SchemeWeapon>,
   },

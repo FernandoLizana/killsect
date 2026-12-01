@@ -26,6 +26,7 @@ export class TerrainWorld {
 
   isSolid(pos: Vec2): boolean { return this.planets.some((planet) => planet.isSolid(pos)); }
   isSolidAt(x: number, y: number): boolean { return this.isSolid({ x, y }); }
+  isHookableAt(pos: Vec2): boolean { return this.planets.some((planet) => planet.isHookableAt(pos.x, pos.y)); }
 
   planetIndexAt(pos: Vec2, preferredIndex?: number): number {
     if (this.flatWorld) return 0;

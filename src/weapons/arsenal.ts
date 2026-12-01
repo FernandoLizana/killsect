@@ -29,3 +29,4 @@ export const pit: WeaponDef = { ...bazooka, id: 'antlion_pit', nameKey: 'pit', k
 export const insecticide: WeaponDef = { ...bazooka, id: 'insecticide', nameKey: 'insecticide', kind: 'spray', aimMode: 'point', ammo: 2 };
 export const flamethrower: WeaponDef = { ...bazooka, id: 'flamethrower', nameKey: 'flamethrower', kind: 'spray', aimMode: 'point', ammo: 3, delayTurns: 1 };
 export const wings: WeaponDef = { ...bazooka, id: 'wings', nameKey: 'wings', kind: 'utility', aimMode: 'none', ammo: 2, endsTurn: false };
+export const silkLine: WeaponDef = { ...bazooka, id: 'silk_line', nameKey: 'silkLine', kind: 'utility', aimMode: 'point', ammo: 2, delayTurns: 0, endsTurn: false };

@@ -188,7 +188,8 @@ export class MatchSetup extends MenuScene {
       const border = this.add.graphics().lineStyle(2, displayColor).strokeRoundedRect(x - 48, y - 36, 96, 90, 8); this.layer.add(border);
       this.image(def.portraitKey, x, y + 8, 84, 80);
       this.button(x + 145, y + 8, 48, 48, '▶', () => select(1), undefined, true);
-      this.text(x, y + 59, t(def.nameKey), 16);
+      this.text(x, y + 53, t(def.nameKey), 15);
+      this.text(x, y + 68, t(def.passive.traitTextKey), 11, '#b9d8e5');
       this.text(x - 95, y + 96, t('insects'), 17);
       this.button(x + 12, y + 96, 48, 42, '−', () => { state.scheme.insectsPerTeam = Math.max(1, state.scheme.insectsPerTeam - 1) as 1 | 2 | 3 | 4; this.changed(); }, undefined, true);
       this.text(x + 60, y + 96, String(state.scheme.insectsPerTeam), 21);

@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { effectiveQuality, state, type MatchConfig } from '../config/matchConfig';
 import { prepareGangAssets, queueGangAssets } from '../assets/gangSprites';
 import { bazooka } from '../weapons/bazooka';
-import { gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings } from '../weapons/arsenal';
+import { gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings, silkLine } from '../weapons/arsenal';
 import { WeaponRegistry } from '../weapons/registry';
 import { backdropAssets, prepareBackdropNormalMaps } from '../fx/Backdrop';
 import { PostFx } from '../fx/PostFx';
@@ -243,7 +243,7 @@ export class MatchLoading extends Phaser.Scene {
   create(): void {
     if (this.registry.get('match-assets-ready')) { this.scene.start('Game', this.matchData); return; }
     void sfx.loadWeaponSoundOverrides();
-    const weapons = new WeaponRegistry(); [bazooka, gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings].forEach((weapon) => weapons.register(weapon));
+    const weapons = new WeaponRegistry(); [bazooka, gall, eggSac, skip, spit, kick, cocoon, pit, insecticide, flamethrower, wings, silkLine].forEach((weapon) => weapons.register(weapon));
     this.registry.set('weapons', weapons);
     const background = this.add.rectangle(960, 540, 1920, 1080, 0x080b14);
     const title = this.add.text(960, 420, 'KILLSECT', { ...textStyle(64, { title: true, shadow: true }), letterSpacing: 8 }).setOrigin(0.5);

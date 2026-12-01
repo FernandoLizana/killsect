@@ -3,8 +3,16 @@ import type { TextKey } from '../i18n';
 
 export const SPECIES_IDS = ['ladybug', 'ant', 'bee', 'wasp', 'butterfly', 'moth', 'beetle', 'cockroach', 'grasshopper', 'cricket', 'mantis', 'dragonfly', 'fly', 'mosquito', 'earwig'] as const;
 export type SpeciesId = typeof SPECIES_IDS[number];
+export interface SpeciesPassive {
+  traitTextKey: TextKey;
+  gravityScale: number;
+  walkSpeedScale: number;
+  jumpScale: number;
+  explosionDamageScale: number;
+}
 export interface SpeciesDef {
   id: SpeciesId; nameKey: TextKey; family: 'mancha' | 'cuartel' | 'filo' | 'bajo-tierra';
+  passive: SpeciesPassive;
   palette: { body: number; shell: number; cloth: number; accent: number; trim: number };
   portraitKey: ArtKey; silhouette: SpeciesId; outfit: string; accessory: string; idle: string;
 }
@@ -27,8 +35,16 @@ const details: Record<SpeciesId, [SpeciesDef['family'], number, number, number, 
   earwig: ['bajo-tierra', 0x8c4937, 0x663428, 0x5e493d, 0xe3c699, 0xe8d8b8, 'vest', 'bowtie', 'snip'],
 };
 
+// Small, deterministic family passives keep all species on the same core movement and damage paths.
+const familyPassives: Record<SpeciesDef['family'], SpeciesPassive> = {
+  mancha: { traitTextKey: 'speciesTraitMancha', gravityScale: 0.96, walkSpeedScale: 1, jumpScale: 1, explosionDamageScale: 1 },
+  cuartel: { traitTextKey: 'speciesTraitCuartel', gravityScale: 1, walkSpeedScale: 1.04, jumpScale: 1, explosionDamageScale: 1 },
+  filo: { traitTextKey: 'speciesTraitFilo', gravityScale: 1, walkSpeedScale: 1, jumpScale: 1.05, explosionDamageScale: 1 },
+  'bajo-tierra': { traitTextKey: 'speciesTraitBajoTierra', gravityScale: 1, walkSpeedScale: 1, jumpScale: 1, explosionDamageScale: 0.95 },
+};
+
 export const SPECIES: SpeciesDef[] = SPECIES_IDS.map((id) => {
   const [family, body, shell, cloth, accent, trim, outfit, accessory, idle] = details[id];
-  return { id, nameKey: id === 'fly' ? 'speciesFly' : id, family, palette: { body, shell, cloth, accent, trim }, portraitKey: `portrait-${id}`, silhouette: id, outfit, accessory, idle };
+  return { id, nameKey: id === 'fly' ? 'speciesFly' : id, family, passive: familyPassives[family], palette: { body, shell, cloth, accent, trim }, portraitKey: `portrait-${id}`, silhouette: id, outfit, accessory, idle };
 });
 export function getSpeciesDef(id: unknown): SpeciesDef { return SPECIES.find((def) => def.id === id) ?? SPECIES[0]; }

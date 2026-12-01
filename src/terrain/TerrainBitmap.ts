@@ -252,6 +252,18 @@ export class TerrainBitmap {
     return cellX >= 0 && cellY >= 0 && cellX < this.size && cellY < this.height && this.cells[cellY * this.size + cellX] === MATERIAL_ICE;
   }
 
+  isHookableAt(x: number, y: number): boolean {
+    const cellX = Math.floor((x - this.left) / this.cellSize); const cellY = Math.floor((y - this.top) / this.cellSize);
+    if (cellX < 0 || cellY < 0 || cellX >= this.size || cellY >= this.height) return false;
+    const material = this.cells[cellY * this.size + cellX];
+    if (material === MATERIAL_EMPTY || material === MATERIAL_METAL) return false;
+    if (this.flatTerrain) return true;
+    const cellXWorld = this.left + cellX * this.cellSize;
+    const cellYWorld = this.top + cellY * this.cellSize;
+    const corePoint = this.shape.kind === 'round' ? this.center : this.closestCorePoint({ x: cellXWorld, y: cellYWorld });
+    return (cellXWorld - corePoint.x) ** 2 + (cellYWorld - corePoint.y) ** 2 > this.coreRadius ** 2;
+  }
+
   closestCorePoint(pos: Vec2): Vec2 {
     return closestCorePoint(this.core, pos, this.center);
   }

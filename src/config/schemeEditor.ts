@@ -42,7 +42,7 @@ const weapons: { id: SchemeWeaponId; label: TextKey }[] = [
   { id: 'bazooka', label: 'bazooka' }, { id: 'gall_grenade', label: 'gall' }, { id: 'egg_sac', label: 'eggSac' },
   { id: 'skip', label: 'skip' }, { id: 'formic_spit', label: 'spit' }, { id: 'hopper_kick', label: 'kick' },
   { id: 'blast_cocoon', label: 'cocoon' }, { id: 'antlion_pit', label: 'pit' }, { id: 'insecticide', label: 'insecticide' },
-  { id: 'flamethrower', label: 'flamethrower' }, { id: 'wings', label: 'wings' },
+  { id: 'flamethrower', label: 'flamethrower' }, { id: 'wings', label: 'wings' }, { id: 'silk_line', label: 'silkLine' },
 ];
 function display(value: string | number | boolean, labels?: Partial<Record<string, TextKey>>): string {
   const key = labels?.[String(value)];

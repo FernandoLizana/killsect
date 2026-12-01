@@ -39,7 +39,7 @@ export function deviceActionGlyph(profile: DeviceProfile, action: Action): Devic
 export const controlsHelpGroups: ControlsHelpGroup[] = [
   { title: 'controlsGroupMove', rows: [
     { action: 'walkLeft', label: 'controlMove' }, { action: 'walkRight', label: 'controlMoveRight' },
-    { action: 'jump', label: 'controlJump' }, { action: 'backflip', label: 'controlBackflip' },
+    { action: 'jump', label: 'controlJump' }, { action: 'backflip', label: 'controlBackflip' }, { action: 'rally', label: 'rally' },
   ] },
   { title: 'controlsGroupAim', rows: [
     { action: 'aimUp', label: 'controlAimUp' }, { action: 'aimDown', label: 'controlAimDown' },

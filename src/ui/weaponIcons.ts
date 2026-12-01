@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 
 export const weaponIconIds = [
   'bazooka', 'gall_grenade', 'egg_sac', 'skip', 'formic_spit', 'hopper_kick',
-  'blast_cocoon', 'antlion_pit', 'insecticide', 'flamethrower', 'wings',
+  'blast_cocoon', 'antlion_pit', 'insecticide', 'flamethrower', 'wings', 'silk_line',
 ] as const;
 
 export type WeaponIconId = typeof weaponIconIds[number];
@@ -112,6 +112,13 @@ const icons: Record<WeaponIconId, Pixel[]> = {
     { x: 17, y: 11, w: 4, h: 4, color: 0x9bd8e8, alpha: 0.8 }, { x: 8, y: 11, w: 1, h: 9, color: 0xc1f0f3, alpha: 0.8 },
     { x: 10, y: 14, w: 4, h: 1, color: 0xc1f0f3 }, { x: 22, y: 11, w: 1, h: 9, color: 0xc1f0f3, alpha: 0.8 },
     { x: 18, y: 14, w: 4, h: 1, color: 0xc1f0f3 }, { x: 15, y: 24, w: 2, h: 4, color: 0x7c6038 },
+  ],
+  silk_line: [
+    { x: 5, y: 24, w: 5, h: 4, color: outline }, { x: 6, y: 25, w: 3, h: 2, color: 0x8a603f },
+    { x: 9, y: 22, w: 3, h: 2, color: 0xe7d2a0 }, { x: 12, y: 19, w: 3, h: 2, color: 0xe7d2a0 },
+    { x: 15, y: 16, w: 3, h: 2, color: 0xe7d2a0 }, { x: 18, y: 13, w: 3, h: 2, color: 0xe7d2a0 },
+    { x: 21, y: 10, w: 3, h: 2, color: 0xe7d2a0 }, { x: 24, y: 7, w: 4, h: 4, color: outline },
+    { x: 25, y: 8, w: 2, h: 2, color: 0xa2c985 }, { x: 8, y: 27, w: 5, h: 2, color: 0xb27b4c },
   ],
 };
 

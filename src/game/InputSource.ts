@@ -30,7 +30,7 @@ export class InputSource implements InputProvider {
   hasAnyKey(): boolean { return this.keys.size > 0; }
 
   read(localUp?: { x: number; y: number }): InputState {
-    if (this.suspended) return { walk: 0, jump: false, aim: 0, charge: false, backflip: false, precise: false };
+    if (this.suspended) return { walk: 0, jump: false, aim: 0, charge: false, backflip: false, precise: false, rally: false };
     const pad = this.pad?.();
     const down = (action: Action): boolean => this.isDown(action) || (!!pad && padActionDown(pad, action, this.padBindings));
     const fire = this.pointerDown() || down('fire');
@@ -53,6 +53,7 @@ export class InputSource implements InputProvider {
       charge: fire,
       backflip: down('backflip'),
       precise: down('precise'),
+      rally: down('rally'),
       ...(aimTo !== undefined ? { aimTo } : {}),
     };
   }
@@ -62,7 +63,7 @@ export class ReplayInputSource implements InputProvider {
   constructor(private readonly action: TurnAction, private readonly tick: () => number) {}
 
   read(): InputState {
-    let input: InputState = { walk: 0, jump: false, aim: 0, charge: false, backflip: false, precise: false };
+    let input: InputState = { walk: 0, jump: false, aim: 0, charge: false, backflip: false, precise: false, rally: false };
     for (const move of this.action.moves) {
       if (move.tick > this.tick()) break;
       input = { ...move.input, backflip: move.input.backflip ?? false, precise: move.input.precise ?? false };

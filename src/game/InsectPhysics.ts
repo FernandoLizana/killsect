@@ -30,7 +30,7 @@ export function updateInsectLocalUp(actor: InsectActor, terrain: TerrainWorld): 
 
 export function stepInsect(
   actor: InsectActor,
-  input: Pick<InputState, 'walk'> & { chilled?: boolean },
+  input: Pick<InputState, 'walk'> & { chilled?: boolean; jump?: boolean; aim?: number; gravityScale?: number; walkSpeedScale?: number; silkLine?: { anchor: Vec2; length: number; attached: boolean } },
   terrain: TerrainWorld,
   gravityAt: (pos: Vec2) => Vec2,
   dt: number,
@@ -48,7 +48,7 @@ export function stepInsect(
       if (support) {
         const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
         const icySupport = planet.isIceAt(support.x - normal.x * 1.5, support.y - normal.y * 1.5);
-        let walkSpeed = input.walk * WALK_SPEED * (input.chilled ? 0.5 : 1);
+        let walkSpeed = input.walk * WALK_SPEED * (input.chilled ? 0.5 : 1) * (input.walkSpeedScale ?? 1);
         if (icySupport) {
           const currentSpeed = velocity.dot(tangent);
           walkSpeed = currentSpeed + (walkSpeed - currentSpeed) * Math.min(1, dt * 5);
@@ -67,8 +67,24 @@ export function stepInsect(
     }
     actor.grounded = false;
   }
+  const silkLine = input.silkLine;
+  if (silkLine?.attached && !actor.grounded) {
+    const shortening = input.jump || (input.aim ?? 0) < 0;
+    const lengthening = !shortening && (input.aim ?? 0) > 0;
+    silkLine.length = Phaser.Math.Clamp(silkLine.length + (lengthening ? 24 : shortening ? -24 : 0) * dt, 40, 360);
+    const radial = position.clone().subtract(silkLine.anchor);
+    const distance = radial.length();
+    if (distance > 0) {
+      radial.scale(1 / distance);
+      const ropeTangent = new Phaser.Math.Vector2(-radial.y, radial.x);
+      const localTangent = new Phaser.Math.Vector2(-actor.localUp.y, actor.localUp.x);
+      const orientation = Math.sign(ropeTangent.dot(localTangent)) || 1;
+      velocity.add(ropeTangent.scale(input.walk * orientation * 260 * dt));
+    }
+  }
   const previous = position.clone();
-  integrate(position, velocity, gravityAt(position), dt);
+  const gravity = gravityAt(position);
+  integrate(position, velocity, { x: gravity.x * (input.gravityScale ?? 1), y: gravity.y * (input.gravityScale ?? 1) }, dt);
   const movement = position.clone().subtract(previous);
   const steps = Math.max(1, Math.ceil(movement.length() * 2));
   for (let i = 1; i <= steps; i++) {
@@ -86,6 +102,17 @@ export function stepInsect(
         break;
       }
       velocity.set(0, 0); actor.grounded = true; break;
+    }
+  }
+  if (silkLine?.attached) {
+    if (actor.grounded) { silkLine.attached = false; return; }
+    const radial = position.clone().subtract(silkLine.anchor);
+    const distance = radial.length();
+    if (distance > silkLine.length && distance > 0) {
+      radial.scale(1 / distance);
+      position.set(silkLine.anchor.x + radial.x * silkLine.length, silkLine.anchor.y + radial.y * silkLine.length);
+      const outwardSpeed = velocity.dot(radial);
+      if (outwardSpeed > 0) velocity.subtract(radial.scale(outwardSpeed));
     }
   }
 }

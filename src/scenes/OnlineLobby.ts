@@ -21,7 +21,7 @@ const TOKEN_KEY = 'killsect.online.token';
 const NAME_KEY = 'killsect.online.name';
 const weaponNames: Record<WeaponIconId, TextKey> = {
   bazooka: 'bazooka', gall_grenade: 'gall', egg_sac: 'eggSac', skip: 'skip', formic_spit: 'spit', hopper_kick: 'kick',
-  blast_cocoon: 'cocoon', antlion_pit: 'pit', insecticide: 'insecticide', flamethrower: 'flamethrower', wings: 'wings',
+  blast_cocoon: 'cocoon', antlion_pit: 'pit', insecticide: 'insecticide', flamethrower: 'flamethrower', wings: 'wings', silk_line: 'silkLine',
 };
 function schemeTitle(id: string): string {
   const keys: Record<string, TextKey> = {
@@ -81,6 +81,10 @@ export class OnlineLobby extends Phaser.Scene {
       updateProfileField(profileState, input.name, input.value); this.name = profileState.playerName; sessionStorage.setItem(NAME_KEY, this.name); saveProfile();
       const index = Number(input.name.match(/^profile\.team\.([01])\./)?.[1]);
       if (Number.isInteger(index) && profileState.teams[index]) {
+        if (input.name.endsWith('.species')) {
+          const trait = this.root.querySelector<HTMLElement>(`[data-profile-species-trait="${index}"]`);
+          if (trait) trait.textContent = t(getSpeciesDef(profileState.teams[index]!.species).passive.traitTextKey);
+        }
         if (input.name.endsWith('.victoryLine')) {
           const preset = this.root.querySelector<HTMLSelectElement>(`[data-profile-victory="${index}"]`);
           if (preset) preset.value = Array.from(preset.options).some((option) => option.value && option.value === input.value) ? input.value : '';
