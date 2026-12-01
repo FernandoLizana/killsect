@@ -13,6 +13,14 @@ import { flatBendOffset, flatSurfaceAt, offsetFlatLand, rasterizeFlatTerrain, ty
 type TexturePixels = { data: Uint8ClampedArray; width: number; height: number };
 type TerrainArt = { inner: TexturePixels; crust: TexturePixels; innerNormal: TexturePixels | null; crustNormal: TexturePixels | null };
 
+const MATERIAL_EMPTY = 0;
+const MATERIAL_DIRT = 1;
+const MATERIAL_PACKED = 2;
+const MATERIAL_ICE = 3;
+const MATERIAL_METAL = 4;
+const PACKED_CARVE_THRESHOLD = 34;
+const ICE_CARVE_BONUS = 1.16;
+
 const texturePixels = new WeakMap<Phaser.Textures.Texture, TexturePixels>();
 let textureId = 0;
 
@@ -170,6 +178,7 @@ export class TerrainBitmap {
         }
       }
     }
+    this.paintMaterials();
     if (!this.flatTerrain) this.makeSurfaceDetails();
     const sceneId = options.biome?.base ?? sceneForPreset(preset);
     const artTextureId = options.biome ? biomeTextureId(options.biome) : sceneId;
@@ -227,6 +236,7 @@ export class TerrainBitmap {
     }));
     this.flatTerrain.bend = bend ? { ...bend } : undefined;
     rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, this.seed, this.flatTerrain.bend);
+    this.paintMaterials();
     this.carves.length = 0;
     this.redraw(0, 0, this.size - 1, this.height - 1);
     for (const carve of carves) this.carve({ x: carve.x, y: carve.y }, carve.radius);
@@ -234,7 +244,12 @@ export class TerrainBitmap {
 
   isSolidAt(x: number, y: number): boolean {
     const cellX = Math.floor((x - this.left) / this.cellSize); const cellY = Math.floor((y - this.top) / this.cellSize);
-    return cellX >= 0 && cellY >= 0 && cellX < this.size && cellY < this.height && this.cells[cellY * this.size + cellX] !== 0;
+    return cellX >= 0 && cellY >= 0 && cellX < this.size && cellY < this.height && this.cells[cellY * this.size + cellX] !== MATERIAL_EMPTY;
+  }
+
+  isIceAt(x: number, y: number): boolean {
+    const cellX = Math.floor((x - this.left) / this.cellSize); const cellY = Math.floor((y - this.top) / this.cellSize);
+    return cellX >= 0 && cellY >= 0 && cellX < this.size && cellY < this.height && this.cells[cellY * this.size + cellX] === MATERIAL_ICE;
   }
 
   closestCorePoint(pos: Vec2): Vec2 {
@@ -385,21 +400,24 @@ export class TerrainBitmap {
   }
 
   carve(pos: Vec2, radius: number): void {
-    const minX = Math.max(0, Math.floor((pos.x - radius - this.left) / this.cellSize));
-    const maxX = Math.min(this.size - 1, Math.ceil((pos.x + radius - this.left) / this.cellSize));
-    const minY = Math.max(0, Math.floor((pos.y - radius - this.top) / this.cellSize));
-    const maxY = Math.min(this.height - 1, Math.ceil((pos.y + radius - this.top) / this.cellSize));
+    const maxRadius = radius * ICE_CARVE_BONUS;
+    const minX = Math.max(0, Math.floor((pos.x - maxRadius - this.left) / this.cellSize));
+    const maxX = Math.min(this.size - 1, Math.ceil((pos.x + maxRadius - this.left) / this.cellSize));
+    const minY = Math.max(0, Math.floor((pos.y - maxRadius - this.top) / this.cellSize));
+    const maxY = Math.min(this.height - 1, Math.ceil((pos.y + maxRadius - this.top) / this.cellSize));
     if (minX > maxX || minY > maxY) return;
     let changed = false;
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
         const wx = this.left + x * this.cellSize; const wy = this.top + y * this.cellSize;
         const corePoint = this.shape.kind === 'round' ? this.center : this.closestCorePoint({ x: wx, y: wy });
-        const inCarve = (wx - pos.x) ** 2 + (wy - pos.y) ** 2 <= radius ** 2;
-        if (this.flatTerrain ? inCarve && this.cells[y * this.size + x] : inCarve &&
-            (wx - corePoint.x) ** 2 + (wy - corePoint.y) ** 2 > this.coreRadius ** 2 && this.cells[y * this.size + x]) {
-          this.cells[y * this.size + x] = 0; changed = true;
-        }
+        const index = y * this.size + x;
+        const material = this.cells[index]!;
+        if (material === MATERIAL_EMPTY || material === MATERIAL_METAL || (material === MATERIAL_PACKED && radius < PACKED_CARVE_THRESHOLD)) continue;
+        const effectiveRadius = material === MATERIAL_ICE ? radius * ICE_CARVE_BONUS : radius;
+        const inCarve = (wx - pos.x) ** 2 + (wy - pos.y) ** 2 <= effectiveRadius ** 2;
+        const outsideCore = this.flatTerrain || (wx - corePoint.x) ** 2 + (wy - corePoint.y) ** 2 > this.coreRadius ** 2;
+        if (inCarve && outsideCore) { this.cells[index] = MATERIAL_EMPTY; changed = true; }
       }
     }
     if (changed) {
@@ -412,6 +430,7 @@ export class TerrainBitmap {
   restoreCarves(carves: { x: number; y: number; radius: number }[]): void {
     if (this.flatTerrain) {
       rasterizeFlatTerrain(this.cells, this.size, this.height, this.left, this.top, this.cellSize, this.flatTerrain.pieces, this.seed, this.flatTerrain.bend);
+      this.paintMaterials();
       this.carves.length = 0;
       this.redraw(0, 0, this.size - 1, this.height - 1);
       for (const carve of carves) this.carve(carve, carve.radius);
@@ -454,9 +473,70 @@ export class TerrainBitmap {
         }
       }
     }
+    this.paintMaterials();
     this.carves.length = 0;
     this.redraw(0, 0, this.size - 1, this.size - 1);
     for (const carve of carves) this.carve(carve, carve.radius);
+  }
+
+  private paintMaterials(): void {
+    const biomeId = this.biome?.id;
+    const icyBiome = biomeId === 'hielo' || biomeId === 'colmena-helada' || biomeId === 'geoda-cristal';
+    const packedBiome = biomeId === 'volcan-hormiguero' || biomeId === 'desierto-vidrio';
+    const scrapBiome = biomeId === 'chatarreria';
+    if (!icyBiome && !packedBiome && !scrapBiome) return;
+
+    const hash = (x: number, y: number): number => {
+      const value = Math.sin(x * 127.1 + y * 311.7 + this.seed * 74.7) * 43758.5453;
+      return value - Math.floor(value);
+    };
+    for (let y = 0; y < this.height; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const index = y * this.size + x;
+        if (this.cells[index] === MATERIAL_EMPTY) continue;
+        this.cells[index] = MATERIAL_DIRT;
+        const worldX = this.left + x * this.cellSize;
+        const worldY = this.top + y * this.cellSize;
+        let depth: number;
+        if (this.flatTerrain) {
+          const surface = flatSurfaceAt(this.flatTerrain.pieces, worldX, this.seed, this.left, this.flatTerrain.bend) ?? worldY;
+          depth = worldY - surface;
+        } else {
+          const dx = worldX - this.center.x;
+          const dy = worldY - this.center.y;
+          const distance = Math.hypot(dx, dy);
+          const coreT = this.shape.kind === 'round' ? 0 : this.coreTAt(worldX, worldY);
+          const coreX = this.shape.kind === 'round' ? this.center.x : this.core.a.x + this.coreDx * coreT;
+          const coreY = this.shape.kind === 'round' ? this.center.y : this.core.a.y + this.coreDy * coreT;
+          const surface = this.shape.kind === 'round'
+            ? this.surfaceForAngle(Math.atan2(dy, dx))
+            : this.surfaceDistanceForArt(worldX, worldY, coreX, coreY);
+          depth = surface - (this.shape.kind === 'round' ? distance : Math.hypot(worldX - coreX, worldY - coreY));
+        }
+        if (depth < 0 || depth > 80) continue;
+        const patch = (Math.sin((worldX + this.seed * 19) * 0.035) * Math.sin((worldY - this.seed * 11) * 0.043) + 1) / 2;
+        const variation = patch * 0.55 + hash(Math.floor(worldX / 8), Math.floor(worldY / 8)) * 0.45;
+        if (icyBiome && depth <= 54 && variation > 0.25) this.cells[index] = MATERIAL_ICE;
+        else if (packedBiome && depth <= 38 && variation > 0.4) this.cells[index] = MATERIAL_PACKED;
+        else if (scrapBiome && depth <= 76 && variation > 0.992) this.cells[index] = MATERIAL_METAL;
+      }
+    }
+  }
+
+  private tintMaterial(data: Uint8ClampedArray, index: number, material: number): void {
+    if (material === MATERIAL_ICE) {
+      data[index] = data[index]! * 0.84 + 150 * 0.16;
+      data[index + 1] = data[index + 1]! * 0.84 + 205 * 0.16;
+      data[index + 2] = data[index + 2]! * 0.84 + 240 * 0.16;
+    } else if (material === MATERIAL_PACKED) {
+      data[index] = data[index]! * 0.88;
+      data[index + 1] = data[index + 1]! * 0.88;
+      data[index + 2] = data[index + 2]! * 0.88;
+    } else if (material === MATERIAL_METAL) {
+      data[index] = data[index]! * 0.88 + 190 * 0.12;
+      data[index + 1] = data[index + 1]! * 0.88 + 198 * 0.12;
+      data[index + 2] = data[index + 2]! * 0.88 + 205 * 0.12;
+    }
   }
 
   private makeSurfaceDetails(): void {
@@ -660,6 +740,7 @@ export class TerrainBitmap {
             }
             normalImage.data[i + 3] = 255;
           }
+          this.tintMaterial(image.data, i, this.cells[y * this.size + x]!);
           continue;
         }
         if (!sceneArt) {
@@ -680,6 +761,7 @@ export class TerrainBitmap {
             const color = ramp[distance <= this.coreRadius ? 0 : detail ? 3 : 1];
             image.data[i] = (color >> 16) & 255; image.data[i + 1] = (color >> 8) & 255; image.data[i + 2] = color & 255;
           }
+          this.tintMaterial(image.data, i, this.cells[y * this.size + x]!);
           image.data[i + 3] = 255;
           continue;
         }
@@ -747,6 +829,7 @@ export class TerrainBitmap {
         const rim = this.craterEdgeDistance(worldX, worldY);
         if (rim <= 2) { image.data[i] = 42; image.data[i + 1] = 27; image.data[i + 2] = 24; }
         else if (rim <= 5) { image.data[i] *= 0.55; image.data[i + 1] *= 0.55; image.data[i + 2] *= 0.55; }
+        this.tintMaterial(image.data, i, this.cells[y * this.size + x]!);
         if (normalImage) {
           const rotatedX = nx * Math.cos(angle) - ny * Math.sin(angle);
           const rotatedY = nx * Math.sin(angle) + ny * Math.cos(angle);

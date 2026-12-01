@@ -6,6 +6,7 @@ import { t, type TextKey } from '../i18n';
 import { baseRadius, surfaceRadius } from '../planet';
 import { TerrainBitmap } from '../terrain/TerrainBitmap';
 import { TerrainWorld, type FlatWorldState, type TerrainCarve } from '../terrain/TerrainWorld';
+import { flatBendOffset } from '../terrain/flat';
 import { getLevelDef, playlistLevelId } from '../levels/registry';
 import type { LevelDef } from '../levels/LevelDef';
 import { dueMotions, type LevelMotionState } from '../levels/motion';
@@ -49,6 +50,7 @@ import { textStyle } from '../ui/theme';
 import { accessibleTextSize, shakeScale, teamDisplayColor, teamPatternMark } from '../ui/accessibility';
 import { matchRandom } from '../game/Random';
 import { WorldObjects, type WorldObjectsSnapshot } from '../game/WorldObjects';
+import { createBiomeHazards, type BiomeHazardState } from '../game/BiomeHazards';
 import { hitscan } from '../weapons/hitscan';
 import { meleeContains } from '../weapons/melee';
 import { SimParticles, type SimParticle } from '../sim/SimParticles';
@@ -99,7 +101,7 @@ type OnlineSnapshot = {
   actorKills?: Record<string, number>;
   statusSources?: Record<string, number>;
   statusActorSources?: Record<string, string>;
-  suddenDeathStarted: boolean; worldHalf: number; flatWaterLevel?: number; levelMotion?: LevelMotionState;
+  suddenDeathStarted: boolean; worldHalf: number; flatWaterLevel?: number; levelMotion?: LevelMotionState; biomeHazards?: BiomeHazardState[];
 };
 type PendingSnapshot = { seq: number; hash: string; state: OnlineSnapshot };
 export class Game extends Phaser.Scene {
@@ -162,6 +164,7 @@ export class Game extends Phaser.Scene {
   private lightRig!: LightRig;
   private shadowRig!: BlobShadows;
   private objects = new WorldObjects();
+  private biomeHazards: BiomeHazardState[] = [];
   private readonly objectViews = new Map<number, WorldObjectView>();
   private simParticles = new SimParticles();
   private statuses: Record<string, Status> = {};
@@ -362,7 +365,7 @@ export class Game extends Phaser.Scene {
     this.charging = false; this.fireHeld = true; this.cancelCharge = false; this.toggleChargeHeld = false; this.toggleFireDown = false;
     this.chargeMs = 0; this.starLayers = []; this.waterGraphics = null;
     this.waterCameraX = Number.NaN; this.waterCameraY = Number.NaN; this.waterCameraZoom = Number.NaN;
-    this.actors = []; this.respawnSamples = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
+    this.actors = []; this.biomeHazards = []; this.respawnSamples = []; this.hitStop = 0; this.pendingTurnBanner = null; this.pendingRoundBanner = null;
     this.levelMotion = { turn: -1, steps: (this.level.motion ?? []).map(() => 0), offsets: this.level.planets.map(() => ({ x: 0, y: 0 })), acidRadius: 0 };
     this.pendingDamageNumbers = []; this.pendingDeaths = []; this.pendingFlashes = [];
     this.frameAccumulator = 0; this.tick = 0; this.simTicks = 0; this.actions = data.actions ?? [];
@@ -582,6 +585,8 @@ export class Game extends Phaser.Scene {
       this.lightRig.apply(actor.gangSprite);
       this.actors.push(actor);
     });
+    this.biomeHazards = createBiomeHazards(this.activeBiome.id, this.roundSeed, this.terrain, this.actors,
+      this.objects.bodies.map((body) => body.pos));
     this.surfaceProps.excludePositions(this.actors.map((actor) => ({ x: actor.position.x, y: actor.position.y, planetIndex: actor.planetIndex })));
     this.turns = new TurnManager(this.actors, (this.round - 1) % this.match.teams.length);
     this.flow = new MatchFlow(this.match, this.actors, this.turns, this.round, this.scores, this.matchMs, this.roundMs);
@@ -1767,6 +1772,7 @@ export class Game extends Phaser.Scene {
       backflipHeld: this.backflipHeld, shotCount: this.shotCount,
       currentAction: this.action, matchStats: this.matchStats, damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources,
       suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf,
+      biomeHazards: this.biomeHazards,
       ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}),
       ...(this.level.motion?.length ? { levelMotion: this.levelMotion } : {}),
     });
@@ -1807,6 +1813,7 @@ export class Game extends Phaser.Scene {
       this.syncBendMotion(previousSteps);
     }
     this.terrain.restoreCarves(snapshot.carves);
+    if (snapshot.biomeHazards) this.biomeHazards = structuredClone(snapshot.biomeHazards);
     for (const saved of snapshot.actors) {
       const actor = this.actors.find((item) => item.id === saved.id);
       if (!actor) continue;
@@ -2178,6 +2185,7 @@ export class Game extends Phaser.Scene {
           this.kill(actor, false, 'drowning');
         } else if (this.outsidePlayableWorld(actor.position)) this.kill(actor, true, 'fall');
       }
+      this.stepBiomeHazards(active, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2));
       this.splitShotByOwner = {};
       this.projectiles.step(STEP, substep === 0 ? Math.floor(elapsed / 2) : Math.ceil(elapsed / 2), this.wind, this.weatherDrag);
       for (const body of this.projectiles.bodies) {
@@ -2460,6 +2468,11 @@ export class Game extends Phaser.Scene {
         const next = { amplitude: motion.amplitude, wavelength: motion.wavelength, phase: step * motion.stepPhase };
         this.terrain.planets[0]?.setFlatBend(next);
         this.surfaceProps?.bendFlat(previous, next);
+        const flatLeft = this.terrain.flatWorld?.bounds.left ?? CENTER.x;
+        for (const hazard of this.biomeHazards) {
+          if (hazard.planetIndex === 0) hazard.pos.y += flatBendOffset(hazard.pos.x, next, flatLeft) - flatBendOffset(hazard.pos.x, previous, flatLeft);
+        }
+        this.drawStaticHazards();
         changed = true;
       }
     }
@@ -2531,7 +2544,12 @@ export class Game extends Phaser.Scene {
       const next = step ? { amplitude: motion.amplitude, wavelength: motion.wavelength, phase: step * motion.stepPhase } : undefined;
       this.terrain.planets[0]?.setFlatBend(next);
       this.surfaceProps?.bendFlat(previous, next);
+      const flatLeft = this.terrain.flatWorld?.bounds.left ?? CENTER.x;
+      for (const hazard of this.biomeHazards) {
+        if (hazard.planetIndex === 0) hazard.pos.y += flatBendOffset(hazard.pos.x, next, flatLeft) - flatBendOffset(hazard.pos.x, previous, flatLeft);
+      }
     }
+    if (this.hazardGraphics?.active) this.drawStaticHazards();
   }
 
   private translateMoon(index: number, dx: number, dy: number, carry: boolean): void {
@@ -2551,8 +2569,12 @@ export class Game extends Phaser.Scene {
     }
     planet.translate(dx, dy);
     this.surfaceProps?.translatePlanet(index, dx, dy);
+    for (const hazard of this.biomeHazards) {
+      if (hazard.planetIndex === index) { hazard.pos.x += dx; hazard.pos.y += dy; }
+    }
     for (const sample of this.respawnSamples) if (sample.planetIndex === index) { sample.point.x += dx; sample.point.y += dy; }
     for (const sample of this.schemeSurfaceSamples[index] ?? []) { sample.point.x += dx; sample.point.y += dy; }
+    if (this.hazardGraphics?.active) this.drawStaticHazards();
     if (carry) this.fadeMotionView(planet.image);
   }
 
@@ -2638,7 +2660,7 @@ export class Game extends Phaser.Scene {
       actors: this.actors.map(({ id, position, velocity, hp, planetIndex, waitingToRespawn, spawnShield }) => ({ id, position: { x: position.x, y: position.y }, velocity: { x: velocity.x, y: velocity.y }, hp, planetIndex, ...(this.match.mode === 'classic' ? {} : { waitingToRespawn, spawnShield }) })),
       carves: this.terrain.carves, activeInsectId: this.turns.active, startingTeam: (this.round - 1) % this.match.teams.length,
       ...(this.level.motion?.length ? { levelMotion: this.levelMotion } : {}),
-    turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}), killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, ...(this.action.weather ? { drag: this.weatherDrag } : {}), particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
+    turn: this.action.turn, weaponId: this.weapon.id, reserved: { ...(this.match.mode === 'classic' ? {} : { mode: this.match.mode, modeState: this.flow.modeSnapshot(), turnManager: this.turns.snapshot(), damageSources: this.damageSources, damageActorSources: this.damageActorSources, actorKills: this.actorKills, statusSources: this.statusSources, statusActorSources: this.statusActorSources }), levelId: this.level.id, roundSeed: this.roundSeed, hazards: this.level.hazards ?? [], biomeHazards: this.biomeHazards, playlist: this.match.playlist, playlistOffset: this.playlistOffset, scheme: this.match.scheme, roundMs: this.flow.roundMs, suddenDeathStarted: this.suddenDeathStarted, worldHalf: this.worldHalf, ...(this.terrain.isFlat ? { flatWaterLevel: this.terrain.waterLevel } : {}), killRepeatAvailable: this.flow.killRepeatAvailable, killRepeatSpent: this.flow.killRepeatSpent, repeatShotActive: this.flow.repeatShotActive, statuses: this.statuses, worldObjects: this.objects.snapshot(), ammo: this.inventory, wind: this.wind, ...(this.action.weather ? { drag: this.weatherDrag } : {}), particles: this.simParticles.pool.map((p) => p && { ...p, x: Math.round(p.x * 256), y: Math.round(p.y * 256), vx: Math.round(p.vx * 256), vy: Math.round(p.vy * 256) }), sprayHits: this.sprayHits, fireCooldown: this.fireCooldown, wingEnergy: this.wingEnergy, wingActive: this.wingActive },
     });
     this.actions.push(this.action);
     if (this.online) {
@@ -2972,6 +2994,29 @@ export class Game extends Phaser.Scene {
     const team = this.matchStats[actor.team];
     if (team) registerMatchShot(team, actor.id, weaponId, shotKey, origin);
     return shotKey;
+  }
+
+  private stepBiomeHazards(actor: Actor, elapsed: number): void {
+    for (const hazard of this.biomeHazards) {
+      hazard.damageCooldownMs = Math.max(0, hazard.damageCooldownMs - elapsed);
+      if (hazard.kind === 'vent') hazard.phaseMs = (hazard.phaseMs + elapsed) % 4200;
+      const touching = actor.grounded && Math.hypot(actor.position.x - hazard.pos.x, actor.position.y - hazard.pos.y) <= hazard.radius + 22;
+      if (hazard.kind === 'spark') {
+        if (!touching) {
+          if (hazard.occupiedActorId === actor.id) hazard.occupiedActorId = null;
+          continue;
+        }
+        if (hazard.occupiedActorId === actor.id) continue;
+        hazard.occupiedActorId = actor.id;
+      } else if (!touching || hazard.phaseMs >= 1400 || hazard.damageCooldownMs > 0) continue;
+      if (actor.hp <= 0 || actor.spawnShield) continue;
+      this.damage(hazard.pos, hazard.radius + 42, hazard.kind === 'vent' ? 9 : 8, 0, -1, actor);
+      if (hazard.kind === 'vent') hazard.damageCooldownMs = 1800;
+      if (!hazard.announced) {
+        hazard.announced = true;
+        this.pendingTurnBanner = t(hazard.kind === 'vent' ? 'biomeVentHint' : 'biomeSparkHint');
+      }
+    }
   }
 
   private damage(
@@ -3478,6 +3523,18 @@ export class Game extends Phaser.Scene {
       } else {
         g.lineStyle(6, 0xff627e, 0.58).strokeCircle(CENTER.x, CENTER.y, hazard.radius);
         g.lineStyle(2, 0xffb3bc, 0.44).strokeCircle(CENTER.x, CENTER.y, hazard.radius - 9);
+      }
+    }
+    for (const hazard of this.biomeHazards) {
+      if (hazard.kind === 'vent') {
+        g.fillStyle(0xd94b28, 0.34).fillCircle(hazard.pos.x, hazard.pos.y, hazard.radius + 9);
+        g.fillStyle(0xff713b, 0.88).fillCircle(hazard.pos.x, hazard.pos.y, hazard.radius * 0.55);
+        g.lineStyle(3, 0xffc078, 0.82).strokeCircle(hazard.pos.x, hazard.pos.y, hazard.radius);
+      } else {
+        g.fillStyle(0x263344, 0.92).fillRoundedRect(hazard.pos.x - 25, hazard.pos.y - 7, 50, 14, 3);
+        g.lineStyle(3, 0xffd25c, 0.9).strokeRoundedRect(hazard.pos.x - 25, hazard.pos.y - 7, 50, 14, 3);
+        g.lineStyle(2, 0x7fe8ff, 0.82).lineBetween(hazard.pos.x - 13, hazard.pos.y - 4, hazard.pos.x - 5, hazard.pos.y + 4)
+          .lineBetween(hazard.pos.x + 5, hazard.pos.y - 4, hazard.pos.x + 13, hazard.pos.y + 4);
       }
     }
     const acidCenter = this.terrain.planets[0]?.center;

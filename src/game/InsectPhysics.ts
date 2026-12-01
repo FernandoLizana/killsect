@@ -47,15 +47,22 @@ export function stepInsect(
       const support = findSurface(position, normal, 2, 3, planet);
       if (support) {
         const tangent = new Phaser.Math.Vector2(-normal.y, normal.x);
-        if (!input.walk) { position.copy(support); return; }
-        const next = support.clone().add(tangent.clone().scale(input.walk * WALK_SPEED * dt));
+        const icySupport = planet.isIceAt(support.x - normal.x * 1.5, support.y - normal.y * 1.5);
+        let walkSpeed = input.walk * WALK_SPEED;
+        if (icySupport) {
+          const currentSpeed = velocity.dot(tangent);
+          walkSpeed = currentSpeed + (walkSpeed - currentSpeed) * Math.min(1, dt * 5);
+          velocity.copy(tangent).scale(walkSpeed);
+          if (!input.walk && Math.abs(walkSpeed) < 1) { velocity.set(0, 0); position.copy(support); return; }
+        } else if (!input.walk) { position.copy(support); return; }
+        const next = support.clone().add(tangent.clone().scale(walkSpeed * dt));
         const surface = findSurface(next, normal, 8, 8, planet);
         if (surface) {
           const surfaceUp = planet.normalAt(surface, surfaceNormal);
           const surfaceRadialUp = terrain.isFlat ? radialUp : planet.shape.kind === 'round' ? surface.clone().subtract(planet.center).normalize() : planet.outwardAt(surface);
           if (terrain.isFlat ? surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180) : planet.shape.kind !== 'round' || surfaceUp.dot(surfaceRadialUp) >= Math.cos(70 * Math.PI / 180)) { position.copy(surface); return; }
         }
-        velocity.copy(tangent).scale(input.walk * WALK_SPEED);
+        velocity.copy(tangent).scale(walkSpeed);
       }
     }
     actor.grounded = false;
