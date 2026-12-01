@@ -54,7 +54,7 @@ export interface Settings {
 }
 
 export const defaultMatch: MatchConfig = {
-  mode: 'classic', killTarget: 10, planetSeed: 173, planetPreset: 'medium', levelId: 'medium', playlist: false,
+  mode: 'classic', killTarget: 10, planetSeed: 173, planetPreset: 'medium', levelId: 'pebble-duel', playlist: false,
   teams: teamDefaults.slice(0, 2).map((team) => ({ ...team })),
   hp: 100, turnTimeSec: 45, winsRequired: 2, matchTimeSec: 150, wind: 'soft', scheme: loadScheme(),
 };
@@ -144,12 +144,14 @@ export function effectiveQuality(game: Phaser.Game): 'high' | 'low' {
   return typeof navigator === 'undefined' || typeof navigator.hardwareConcurrency !== 'number' || navigator.hardwareConcurrency >= 4 ? 'high' : 'low';
 }
 export function loadMatch(scheme = loadScheme()): MatchConfig {
-  const data = record(read('killsect.match'));
+  const savedMatch = read('killsect.match');
+  const data = record(savedMatch);
+  const hasSavedMatch = savedMatch !== null && typeof savedMatch === 'object' && !Array.isArray(savedMatch);
   const teams = Array.isArray(data.teams) ? data.teams : [];
   const mode = choice(data.mode, ['classic', 'deathmatch', 'ffa'] as const, 'classic');
   const teamCount = mode === 'classic' ? 2 : Math.max(mode === 'ffa' ? 3 : 2, Math.min(4, teams.length || 2));
   const legacyPreset = choice(data.planetPreset, ['small', 'medium', 'large'] as const, defaultMatch.planetPreset);
-  const levelId = typeof data.levelId === 'string' && isLevelId(data.levelId) ? data.levelId : legacyPreset;
+  const levelId = typeof data.levelId === 'string' && isLevelId(data.levelId) ? data.levelId : hasSavedMatch ? legacyPreset : defaultMatch.levelId;
   return {
     mode, killTarget: choice(data.killTarget, [5, 10, 15] as const, defaultMatch.killTarget),
     planetSeed: typeof data.planetSeed === 'number' && Number.isSafeInteger(data.planetSeed) ? data.planetSeed : defaultMatch.planetSeed,

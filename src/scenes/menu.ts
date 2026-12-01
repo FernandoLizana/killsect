@@ -3,6 +3,7 @@ import { sfx } from '../audio/Sfx';
 import { artKey, type ArtKey } from '../assets/art';
 import { state } from '../config/matchConfig';
 import { FONT_UI, palette, textStyle } from '../ui/theme';
+import { accessibleTextSize } from '../ui/accessibility';
 import { actions } from '../input/bindings';
 import { copyPadSnapshot, createPadSnapshot, livePads, padActionDown, padBindingsFor, padInUse, readJoystickProfiles, readStandardPad } from '../input/gamepad';
 import { claimJoystickPrompt, joystickLabel, markLastUsedDevice } from '../input/joystick';
@@ -10,7 +11,7 @@ import { t, type TextKey } from '../i18n';
 import { isTouchDevice } from '../ui/device';
 import { loadScenes } from './loadScenes';
 
-type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void; adjust?: (direction: number) => void };
+type Item = { x: number; y: number; container: Phaser.GameObjects.Container; panel: Phaser.GameObjects.Graphics; glow: Phaser.GameObjects.Image | null; label: Phaser.GameObjects.Text; value?: Phaser.GameObjects.Text; focusMark?: Phaser.GameObjects.Text; hit: Phaser.GameObjects.Zone; action: () => void; hover?: () => void; adjust?: (direction: number) => void };
 
 function drawFrame(graphics: Phaser.GameObjects.Graphics, x: number, y: number, width: number, height: number, button = false, active = false): void {
   const left = Math.round(x - width / 2); const top = Math.round(y - height / 2);
@@ -20,6 +21,7 @@ function drawFrame(graphics: Phaser.GameObjects.Graphics, x: number, y: number, 
   graphics.lineStyle(3, 0x5a3d2b).strokeRect(left, top, width, height);
   graphics.lineStyle(1, active ? 0xffcf6b : 0x9cae8c, button ? 0.9 : 0.72)
     .strokeRect(left + 5, top + 5, width - 10, height - 10);
+  if (active) graphics.lineStyle(2, 0xffffff, 1).strokeRect(left + 2, top + 2, width - 4, height - 4);
   const trim = active ? 0x8fd16a : 0x527a48;
   graphics.fillStyle(trim).fillRect(left + 10, top + 2, 20, 3).fillRect(left + 2, top + 10, 3, 20)
     .fillRect(left + width - 30, top + height - 5, 20, 3).fillRect(left + width - 5, top + height - 30, 3, 20);
@@ -27,6 +29,12 @@ function drawFrame(graphics: Phaser.GameObjects.Graphics, x: number, y: number, 
     graphics.fillStyle(0x8fd16a).fillRect(left + 14, top + 13, 7, 2).fillRect(left + 16, top + 11, 2, 7)
       .fillRect(left + width - 21, top + height - 15, 7, 2).fillRect(left + width - 18, top + height - 18, 2, 7);
   }
+}
+
+function fitText(text: Phaser.GameObjects.Text, fontSize: number, maxWidth: number, maxHeight: number): void {
+  if (!text.width || !text.height) return;
+  const scale = Math.min(1, maxWidth / text.width, maxHeight / text.height);
+  if (scale < 1) text.setFontSize(Math.max(12, Math.floor(fontSize * scale)));
 }
 
 export abstract class MenuScene extends Phaser.Scene {
@@ -174,23 +182,32 @@ export abstract class MenuScene extends Phaser.Scene {
     return image;
   }
   protected text(x: number, y: number, value: string, size = 32, color = '#e5eaf2', fontFamily = FONT_UI): Phaser.GameObjects.Text {
-    const text = this.add.text(Math.round(x), Math.round(y), value, { ...textStyle(size, { color, fontFamily, shadow: true }), align: 'center' }).setOrigin(0.5);
+    const text = this.add.text(Math.round(x), Math.round(y), value, { ...textStyle(accessibleTextSize(size), { color, fontFamily, shadow: true }), align: 'center' }).setOrigin(0.5);
     this.layer.add(text); return text;
   }
   protected panel(x: number, y: number, w: number, h: number): void {
     const g = this.add.graphics(); drawFrame(g, x, y, w, h); this.layer.add(g);
   }
-  protected button(x: number, y: number, w: number, h: number, label: string, action: () => void, hover?: () => void, compactTouch = false): Phaser.GameObjects.Container {
+  protected button(x: number, y: number, w: number, h: number, label: string, action: () => void, hover?: () => void, compactTouch = false, value?: string): Phaser.GameObjects.Container {
     const container = this.add.container(x, y); this.layer.add(container);
     const glow = this.textures.exists('hd2d2-common-glow')
       ? this.add.image(0, 0, 'hd2d2-common-glow').setDisplaySize(w * 1.4, h * 1.4).setAlpha(0).setBlendMode(Phaser.BlendModes.ADD)
       : null;
     if (glow) container.add(glow);
     const panel = this.add.graphics(); container.add(panel);
-    const text = this.add.text(0, 0, label, { ...textStyle(h > 100 ? 38 : 28, { shadow: true }), align: 'center' }).setOrigin(0.5);
+    const labelSize = accessibleTextSize(value ? 17 : h > 100 ? 38 : 28);
+    const text = this.add.text(0, value ? -17 : 0, label, { ...textStyle(labelSize, { shadow: true }), align: 'center' }).setOrigin(0.5);
+    fitText(text, labelSize, w - 68, value ? h / 2 - 7 : h - 12);
     container.add(text);
+    const valueText = value ? this.add.text(0, 15, value, { ...textStyle(accessibleTextSize(20), { color: palette.amber, shadow: true }), align: 'center' }).setOrigin(0.5) : undefined;
+    if (valueText) {
+      fitText(valueText, accessibleTextSize(20), w - 68, h / 2 - 7);
+      container.add(valueText);
+    }
+    const focusMark = label.length > 1 || value ? this.add.text(-w / 2 + 17, -h / 2 + Math.min(20, h / 2 - 2), '▶', { ...textStyle(accessibleTextSize(15), { color: '#ffffff', shadow: true }), align: 'center' }).setOrigin(0.5).setVisible(false) : undefined;
+    if (focusMark) container.add(focusMark);
     const hit = this.add.zone(0, 0, w, isTouchDevice() && !compactTouch ? Math.max(h, 120) : h).setInteractive({ useHandCursor: true }); container.add(hit);
-    const item: Item = { x, y, container, panel, glow, label: text, hit, action, hover };
+    const item: Item = { x, y, container, panel, glow, label: text, ...(valueText ? { value: valueText } : {}), focusMark, hit, action, hover };
     const index = this.items.push(item) - 1;
     panel.setData('w', w); panel.setData('h', h); this.paint(item, index === this.selected);
     hit.on('pointerover', () => this.select(index));
@@ -208,7 +225,7 @@ export abstract class MenuScene extends Phaser.Scene {
       this.button(x, y, width, 66, `${index === active ? '◆ ' : ''}${t(key)}`, () => onSelect(index));
     });
   }
-  protected slider(x: number, y: number, width: number, height: number, label: string, value: number, onChange: (value: number) => void, step = 5): void {
+  protected slider(x: number, y: number, width: number, height: number, label: string, value: number, onChange: (value: number) => void, step = 5, compactTouch = false): void {
     const container = this.add.container(x, y); this.layer.add(container);
     const glow = this.textures.exists('hd2d2-common-glow')
       ? this.add.image(0, 0, 'hd2d2-common-glow').setDisplaySize(width * 1.4, height * 1.4).setAlpha(0).setBlendMode(Phaser.BlendModes.ADD)
@@ -216,17 +233,19 @@ export abstract class MenuScene extends Phaser.Scene {
     if (glow) container.add(glow);
     const panel = this.add.graphics(); container.add(panel);
     panel.setData('w', width); panel.setData('h', height);
-    const text = this.add.text(0, -9, '', { ...textStyle(25, { shadow: true }), align: 'center' }).setOrigin(0.5);
+    const text = this.add.text(0, -15, '', { ...textStyle(accessibleTextSize(25), { shadow: true }), align: 'center' }).setOrigin(0.5);
     container.add(text);
     const track = this.add.graphics(); container.add(track);
-    const hit = this.add.zone(0, 0, width, isTouchDevice() ? Math.max(height, 120) : height).setInteractive({ useHandCursor: true }); container.add(hit);
+    const focusMark = this.add.text(-width / 2 + 20, 0, '▶', { ...textStyle(accessibleTextSize(17), { color: '#ffffff', shadow: true }), align: 'center' }).setOrigin(0.5).setVisible(false);
+    container.add(focusMark);
+    const hit = this.add.zone(0, 0, width, isTouchDevice() && !compactTouch ? Math.max(height, 120) : height).setInteractive({ useHandCursor: true }); container.add(hit);
     let current = Math.max(0, Math.min(100, Math.round(value)));
     const left = -width / 2 + 55; const right = width / 2 - 55;
     const draw = (): void => {
       text.setText(`${label}: ${current}%`);
-      track.clear().lineStyle(8, 0x52667c).lineBetween(left, 19, right, 19);
-      track.lineStyle(8, 0x72e0cb).lineBetween(left, 19, left + (right - left) * current / 100, 19);
-      track.fillStyle(0x72e0cb).fillCircle(left + (right - left) * current / 100, 19, 12);
+      track.clear().lineStyle(8, 0x52667c).lineBetween(left, 23, right, 23);
+      track.lineStyle(8, 0x72e0cb).lineBetween(left, 23, left + (right - left) * current / 100, 23);
+      track.fillStyle(0x72e0cb).fillCircle(left + (right - left) * current / 100, 23, 12);
     };
     const set = (next: number): void => {
       current = Math.max(0, Math.min(100, Math.round(next / step) * step));
@@ -234,7 +253,7 @@ export abstract class MenuScene extends Phaser.Scene {
     };
     const updatePointer = (pointer: Phaser.Input.Pointer): void => set((pointer.worldX - (x + left)) * 100 / (right - left));
     const item: Item = {
-      x, y, container, panel, glow, label: text, hit,
+      x, y, container, panel, glow, label: text, focusMark, hit,
       action: () => set(current + step), adjust: (direction) => set(current + direction * step),
     };
     const index = this.items.push(item) - 1; this.paint(item, index === this.selected); draw();
@@ -247,6 +266,8 @@ export abstract class MenuScene extends Phaser.Scene {
     if (!w || !h) return;
     drawFrame(item.panel, 0, 0, w, h, true, active);
     item.label.setColor(active ? palette.amber : palette.text);
+    item.value?.setColor(active ? '#ffffff' : palette.amber);
+    item.focusMark?.setVisible(active);
     item.glow?.setAlpha(active ? 0.25 : 0);
   }
   private select(index: number): void {

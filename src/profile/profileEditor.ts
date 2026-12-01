@@ -3,7 +3,7 @@ import { t, type TextKey } from '../i18n';
 import { hasProgressUnlock } from '../progress/progress';
 import { FACTION_IDS, factionName, factions, sanitizeFactionId } from './factions';
 import {
-  ACCESSORY_IDS, EMBLEM_ICONS, SHOT_TRAIL_TINTS, TEAM_TRIMS, TOMBSTONE_IDS, VOICE_IDS, randomizeInsectNames,
+  ACCESSORY_IDS, EMBLEM_ICONS, SHOT_TRAIL_TINTS, TEAM_TRIMS, TOMBSTONE_IDS, TRIM_COLORS, VOICE_IDS, randomizeInsectNames,
   type AccessoryId, type PlayerProfile, type ShotTrailTint, type TeamProfile, sanitizeProfile,
 } from './playerProfile';
 
@@ -54,16 +54,22 @@ export function profilePreviewHtml(team: TeamProfile, index: number, imageSource
   return `<div class="profile-preview" data-profile-preview="${index}">${insects}</div>`;
 }
 
-function teamEditor(team: TeamProfile, index: number, imageSource: (team: TeamProfile, slot: number) => string): string {
+function colorsClose(left: number, right: number): boolean {
+  return Math.abs(((left >> 16) & 0xff) - ((right >> 16) & 0xff)) +
+    Math.abs(((left >> 8) & 0xff) - ((right >> 8) & 0xff)) + Math.abs((left & 0xff) - (right & 0xff)) < 90;
+}
+
+function teamEditor(team: TeamProfile, otherTeam: TeamProfile, index: number, imageSource: (team: TeamProfile, slot: number) => string, avoidColorClashes: boolean): string {
   const speciesLabel = (species: typeof SPECIES_IDS[number]): string => t(species === 'fly' ? 'speciesFly' : species);
   const accessories = availableAccessories();
   const accessoryOptions = (slot: number): string => options(accessories, team.insectAccessories?.[slot] ?? team.accessory, (value) => t(accessoryLabelKeys[value]));
+  const colors = TEAM_TRIMS.filter((color) => !avoidColorClashes || color === team.color || !colorsClose(TRIM_COLORS[color], TRIM_COLORS[otherTeam.color]));
   const victoryPreset = victoryLineKeys.some((key) => t(key) === team.victoryLine) ? team.victoryLine : '';
   return `<fieldset class="profile-team"><legend>${escapeHtml(t('team'))} ${index + 1}</legend>
     <label>${escapeHtml(t('teamName'))}<input name="profile.team.${index}.name" value="${escapeHtml(team.name)}" maxlength="16" minlength="3"></label>
     <label>${escapeHtml(t('profileSpecies'))}<select name="profile.team.${index}.species">${options(SPECIES_IDS, team.species, speciesLabel)}</select></label>
     <label>${escapeHtml(t('factionLabel'))}<select name="profile.team.${index}.faction"><option value="">${escapeHtml(t('factionNone'))}</option>${FACTION_IDS.map((id) => `<option value="${id}" ${team.faction === id ? 'selected' : ''}>${escapeHtml(factionName(id))} · ${escapeHtml(speciesLabel(factions[id].species))}</option>`).join('')}</select></label>
-    <label>${escapeHtml(t('profileColor'))}<select name="profile.team.${index}.color">${options(TEAM_TRIMS, team.color, (value) => t(`trim${value[0].toUpperCase()}${value.slice(1)}` as TextKey))}</select></label>
+    <label>${escapeHtml(t('profileColor'))}<select name="profile.team.${index}.color">${options(colors, team.color, (value) => t(`trim${value[0].toUpperCase()}${value.slice(1)}` as TextKey))}</select></label>
     <label>${escapeHtml(t('profileAccessory'))}<select name="profile.team.${index}.accessory">${options(accessories, team.accessory, (value) => t(accessoryLabelKeys[value]))}</select></label>
     <label>${escapeHtml(t('profileTombstone'))}<select name="profile.team.${index}.tombstone">${options(availableTombstones(), team.tombstone, (value) => t(tombstoneKeys[value]))}</select></label>
     <label>${escapeHtml(t('profileEmblem'))}<select name="profile.team.${index}.emblem.icon">${options(availableEmblems(), team.emblem.icon, (value) => t(emblemKeys[value]))}</select></label>
@@ -78,10 +84,10 @@ function teamEditor(team: TeamProfile, index: number, imageSource: (team: TeamPr
     ${profilePreviewHtml(team, index, imageSource)}
   </fieldset>`;
 }
-export function profileEditorHtml(profile: PlayerProfile, imageSource: (team: TeamProfile, slot: number) => string): string {
+export function profileEditorHtml(profile: PlayerProfile, imageSource: (team: TeamProfile, slot: number) => string, avoidColorClashes = false): string {
   return `<div class="profile-editor"><label>${escapeHtml(t('playerName'))}<input name="profile.playerName" value="${escapeHtml(profile.playerName)}" maxlength="16" minlength="3" autocomplete="nickname"></label>
     <label>${escapeHtml(t('profileActiveTeam'))}<select name="profile.activeTeam"><option value="0" ${profile.activeTeam === 0 ? 'selected' : ''}>${escapeHtml(t('team'))} 1</option><option value="1" ${profile.activeTeam === 1 ? 'selected' : ''}>${escapeHtml(t('team'))} 2</option></select></label>
-    <div class="profile-teams">${profile.teams.map((team, index) => teamEditor(team, index, imageSource)).join('')}</div></div>`;
+    <div class="profile-teams">${profile.teams.map((team, index) => teamEditor(team, profile.teams[1 - index]!, index, imageSource, avoidColorClashes)).join('')}</div></div>`;
 }
 
 export function refreshProfilePreview(root: ParentNode, profile: PlayerProfile, index: number, imageSource: (team: TeamProfile, slot: number) => string): void {

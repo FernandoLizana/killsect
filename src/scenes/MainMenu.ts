@@ -122,7 +122,7 @@ export class MainMenu extends MenuScene {
     cards.forEach((card, i) => {
       const x = 550 + i % 3 * 410; const y = 420 + Math.floor(i / 3) * 230;
       const cardButton = this.button(x, y, 350, 180, t(card.key), card.action, () => updateDescription(card.desc));
-      cardButton.add(this.add.image(0, -55, `menu-icon-${card.key as CardIcon}`).setDisplaySize(48, 48));
+      cardButton.add(this.add.image(0, -64, `menu-icon-${card.key as CardIcon}`).setDisplaySize(48, 48));
       cardButton.setAlpha(0);
       if (!state.settings.reducedMotion) cardButton.y = y + 28;
       this.tweens.add({ targets: cardButton, y, alpha: 1, duration: 220, delay: i * 40, ease: 'Sine.Out' });
@@ -131,7 +131,7 @@ export class MainMenu extends MenuScene {
     const install = getInstallPresentation();
     if (install === 'prompt') this.button(960, 985, 540, 70, t('installGame'), () => { void promptInstall(); });
     else if (install === 'ios') {
-      this.text(960, 980, t('installIos'), 20, palette.amber);
+      this.text(760, 980, t('installIos'), 20, palette.amber);
       this.button(1280, 980, 150, 54, t('dismiss'), () => {
         state.settings.iosInstallHintDismissed = true;
         saveSettings();
@@ -156,8 +156,8 @@ export class MainMenu extends MenuScene {
       const y = 470 + index * 100;
       const done = progress.daily.done.includes(challenge.id);
       this.text(48, y, done ? '✓' : '○', 25, done ? '#9ce17b' : '#a7c7d8');
-      this.text(218, y, t(challenge.labelKey), 17, '#e5eaf2').setWordWrapWidth(265);
-      this.text(218, y + 34, `+${challenge.reward} ${t('nectarUnit')}`, 14, '#ffdc77');
+      this.text(218, y, t(challenge.labelKey), 14, '#e5eaf2').setWordWrapWidth(265);
+      this.text(218, y + 50, `+${challenge.reward} ${t('nectarUnit')}`, 14, '#ffdc77');
     });
   }
 

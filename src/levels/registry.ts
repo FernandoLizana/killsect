@@ -14,7 +14,7 @@ export const FEATURED_LEVEL_IDS = [
 ] as const;
 
 const legacyLevel = (id: typeof LEGACY_LEVEL_IDS[number]): LevelDef => ({
-  id, nameKey: id === 'small' ? 'small' : id === 'medium' ? 'medium' : 'large',
+  id, nameKey: id === 'small' ? 'levelBasicSmall' : id === 'medium' ? 'levelBasicMedium' : 'levelBasicLarge',
   descriptionKey: `levelLegacy${id[0].toUpperCase()}${id.slice(1)}`,
   planets: [{ offset: { x: 0, y: 0 }, preset: id, seedOffset: 0 }],
   spawnRules: { minSeparation: 150, spreadTeams: false }, cameraFrame: { padding: 120 },

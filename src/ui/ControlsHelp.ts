@@ -6,6 +6,7 @@ import { t, type TextKey } from '../i18n';
 import { textStyle } from './theme';
 import { padBindingsFor } from '../input/gamepad';
 import type { DeviceProfile } from '../input/joystick';
+import { accessibleTextSize } from './accessibility';
 
 export type ControlsHelpRow = { action?: Action; label: TextKey; keys?: string[] };
 export type ControlsHelpGroup = { title: TextKey; rows: ControlsHelpRow[] };
@@ -70,8 +71,8 @@ export function formatKeyCode(code: string): string {
 export function createControlsHelp(scene: Phaser.Scene, parent: Phaser.GameObjects.Container | Phaser.GameObjects.Layer, options: ControlsHelpOptions): Phaser.GameObjects.Container {
   const { x, y, width, height, compact = false, background = false, title = false, onRebind, gamepad = false, deviceProfile = null } = options;
   if (gamepad) createPadGlyphs(scene);
-  const rowHeight = options.rowHeight ?? (compact ? 23 : 27);
-  const fontSize = options.fontSize ?? (compact ? 15 : 17);
+  const fontSize = accessibleTextSize(options.fontSize ?? (compact ? 15 : 17));
+  const rowHeight = Math.max(options.rowHeight ?? (compact ? 23 : 27), fontSize * 1.4);
   const bindings = bindingsFor(state.settings.controls);
   const root = scene.add.container(x, y);
   parent.add(root);
@@ -83,12 +84,12 @@ export function createControlsHelp(scene: Phaser.Scene, parent: Phaser.GameObjec
   }
   let contentTop = -height / 2 + 16;
   if (title) {
-    root.add(scene.add.text(0, contentTop + 14, t('controlsHelpTitle'), { ...textStyle(34, { color: '#72e0cb' }) }).setOrigin(0.5));
+    root.add(scene.add.text(0, contentTop + 14, t('controlsHelpTitle'), { ...textStyle(accessibleTextSize(34), { color: '#72e0cb' }) }).setOrigin(0.5));
     const deviceHelp = deviceProfile ? deviceActionGlyph(deviceProfile, 'help')?.label
       : gamepad ? padBindingsFor(state.settings.controls).help : undefined;
     const helpKeys = deviceHelp ?? bindings.help.map(formatKeyCode).join(' / ');
     root.add(scene.add.text(width / 2 - 22, contentTop + 14, `${helpKeys} · ${t('controlsClose')}`, {
-      ...textStyle(18, { color: '#aab6c8' }), align: 'right',
+      ...textStyle(accessibleTextSize(18), { color: '#aab6c8' }), align: 'right',
     }).setOrigin(1, 0.5));
     contentTop += 48;
   }
@@ -138,7 +139,7 @@ export function createControlsHelp(scene: Phaser.Scene, parent: Phaser.GameObjec
   });
   if (onRebind) {
     const button = scene.add.text(0, height / 2 - 28, t('editControls'), {
-      ...textStyle(20, { color: '#ffe080' }), backgroundColor: '#253d55', padding: { x: 14, y: 7 },
+      ...textStyle(accessibleTextSize(20), { color: '#ffe080' }), backgroundColor: '#253d55', padding: { x: 14, y: 7 },
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
     button.on('pointerdown', onRebind);
     root.add(button);
