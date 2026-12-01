@@ -328,7 +328,11 @@ export class Game extends Phaser.Scene {
     if (![5, 10, 15].includes(this.match.killTarget)) this.match.killTarget = 10;
     this.match.teams = this.match.mode === 'classic' ? this.match.teams.slice(0, 2) : this.match.teams.slice(0, 4);
     if (data.online === true) {
-      this.match.mode = 'classic'; this.match.teams = this.match.teams.slice(0, 2);
+      if (this.match.mode === 'ffa' && this.match.teams.length < 3) {
+        const teams = this.match.teams.slice(0, 2);
+        teams.push(...teamDefaults.slice(teams.length, 2).map((team) => structuredClone(team)));
+        this.match.mode = 'classic'; this.match.teams = teams;
+      }
       this.match.teams.forEach((team) => { team.controller = 'human'; });
     }
     this.match.scheme = sanitizeScheme(data.scheme ?? this.match.scheme ?? state.scheme);
@@ -1473,7 +1477,11 @@ export class Game extends Phaser.Scene {
   private updateOnlineStatus(): void {
     if (!this.onlineStatus?.active) return;
     const active = this.actors[this.turns.active];
-    this.onlineStatus.setText(this.onlineNotice || (active?.team === this.onlineTeam ? t('yourTurn') : t('opponentTurn')));
+    const activeTeam = active ? this.match.teams[active.team] : undefined;
+    const waitingText = this.match.teams.length > 2 && activeTeam
+      ? t('teamTurn').replace('{team}', activeTeam.name)
+      : t('opponentTurn');
+    this.onlineStatus.setText(this.onlineNotice || (active?.team === this.onlineTeam ? t('yourTurn') : waitingText));
     this.onlineConfirmText?.setVisible(this.onlineExitConfirm);
     this.onlineConfirmButton?.setVisible(this.onlineExitConfirm);
     this.onlineCancelButton?.setVisible(this.onlineExitConfirm);

@@ -91,17 +91,19 @@ export default async function operation(req: Request, res: Response): Promise<vo
         const player = authenticate(stored, data.playerToken);
         if (room.status === 'finished') return { room };
         if (room.status !== 'in_match' || player.team === undefined) return fail(409, 'Match is not in progress');
-        room.status = 'finished'; room.winnerTeam = 1 - player.team; room.finishedReason = 'forfeit';
+        const winner = room.players.find((item) => item.id !== player.id);
+        if (!winner || winner.team === undefined) return fail(409, 'No opponent is available');
+        room.status = 'finished'; room.winnerTeam = winner.team; room.finishedReason = 'forfeit';
       } else if (op === 'claim') {
         const player = authenticate(stored, data.playerToken);
         if (room.status === 'finished') return { room };
         if (room.status !== 'in_match' || player.team === undefined) return fail(409, 'Match is not in progress');
-        const opponent = room.players.find((item) => item.id !== player.id);
-        if (opponent && Date.now() - (opponent.lastSeen ?? room.createdAt) <= 40000) return fail(409, 'Opponent is still connected');
+        const opponentConnected = room.players.some((item) => item.id !== player.id && Date.now() - (item.lastSeen ?? room.createdAt) <= 40000);
+        if (opponentConnected) return fail(409, 'Opponent is still connected');
         room.status = 'finished'; room.winnerTeam = player.team; room.finishedReason = 'forfeit';
       } else if (op === 'finish') {
         authenticate(stored, data.playerToken);
-        if (!Number.isSafeInteger(data.winnerTeam) || (data.winnerTeam as number) < -1 || (data.winnerTeam as number) > 1) return fail(400, 'Invalid winnerTeam');
+        if (!Number.isSafeInteger(data.winnerTeam) || (data.winnerTeam as number) < -1 || (data.winnerTeam as number) >= room.maxPlayers) return fail(400, 'Invalid winnerTeam');
         if (!Number.isSafeInteger(data.finalSeq) || (data.finalSeq as number) < -1) return fail(400, 'Invalid finalSeq');
         if (room.status === 'finished') return { room };
         if (room.status !== 'in_match') return fail(409, 'Match is not in progress');
@@ -129,7 +131,7 @@ export default async function operation(req: Request, res: Response): Promise<vo
         if (room.maxPlayers < room.players.length) return fail(409, 'maxPlayers is below player count');
       } else if (op === 'start') {
         host(stored, data.playerToken); waiting(room);
-        if (room.players.length < 2 || room.players.some((player) => !player.ready)) return fail(409, 'At least two players must be ready');
+        if (room.players.length !== room.maxPlayers || room.players.some((player) => !player.ready)) return fail(409, 'All seats must be filled and players ready');
         room.players.forEach((player, index) => { player.team = index; });
         room.roundSeed = crypto.getRandomValues(new Uint32Array(1))[0]; room.status = 'in_match';
       } else {

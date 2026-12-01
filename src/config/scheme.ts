@@ -38,7 +38,7 @@ export interface SchemeDef {
   ammoBetweenRounds: 'reset' | 'accumulate';
   startingAmmo: 'scheme' | 'infinite' | 'one-each';
   fuseChoice: 'free' | 'fixed';
-  onlineMode: 'classic' | 'deathmatch';
+  onlineMode: 'classic' | 'deathmatch' | 'ffa';
   killTarget: 5 | 10 | 15;
   superWeapons: 'off' | 'crates-only' | 'team-special';
   arsenalPreset: SchemeArsenalPresetId;
@@ -164,7 +164,7 @@ export function sanitizeScheme(value: unknown): SchemeDef {
     ammoBetweenRounds: choice(data.ammoBetweenRounds, ['reset', 'accumulate'] as const, DEFAULT_SCHEME.ammoBetweenRounds),
     startingAmmo: choice(data.startingAmmo, ['scheme', 'infinite', 'one-each'] as const, DEFAULT_SCHEME.startingAmmo),
     fuseChoice: choice(data.fuseChoice, ['free', 'fixed'] as const, DEFAULT_SCHEME.fuseChoice),
-    onlineMode: choice(data.onlineMode, ['classic', 'deathmatch'] as const, DEFAULT_SCHEME.onlineMode),
+    onlineMode: choice(data.onlineMode, ['classic', 'deathmatch', 'ffa'] as const, DEFAULT_SCHEME.onlineMode),
     killTarget: choice(data.killTarget, [5, 10, 15] as const, DEFAULT_SCHEME.killTarget),
     superWeapons: choice(data.superWeapons, ['off', 'crates-only', 'team-special'] as const, DEFAULT_SCHEME.superWeapons),
     arsenalPreset: choice(data.arsenalPreset, ['classic', 'acorn-only', 'melee', 'custom'] as const, DEFAULT_SCHEME.arsenalPreset),

@@ -144,7 +144,7 @@ export class MatchSetup extends MenuScene {
     ([1, 2, 3] as const).forEach((value, index) => this.button(685 + index * 155, 296, 140, 50, String(value), () => { state.scheme.winsRequired = value; this.changed(); }));
     if (state.match.mode === 'ffa') {
       this.text(1510, 260, t('teamCount'), 19);
-      [2, 3, 4].forEach((value, index) => this.button(1360 + index * 165, 296, 155, 50, `${t('teamCount')}: ${value}`, () => this.setTeamCount(value)));
+      [3, 4].forEach((value, index) => this.button(1360 + index * 165, 296, 155, 50, `${t('teamCount')}: ${value}`, () => this.setTeamCount(value)));
     }
   }
   private renderTeamEditor(): void {
@@ -213,16 +213,16 @@ export class MatchSetup extends MenuScene {
     }
   }
   private setMode(mode: MatchMode): void {
-    const previous = state.match.mode;
     state.match.mode = mode;
     if (mode === 'classic') this.setTeamCount(2, false);
-    else if (mode === 'ffa' && previous === 'classic') this.setTeamCount(3, false);
+    else if (mode === 'ffa' && state.match.teams.length < 3) this.setTeamCount(3, false);
     if (mode === 'deathmatch' && state.match.matchTimeSec < 150) state.match.matchTimeSec = 150;
     this.changed();
   }
   private setTeamCount(count: number, refresh = true): void {
     if (state.match.mode === 'classic') count = 2;
-    const teams = Array.from({ length: Math.max(2, Math.min(4, count)) }, (_, index) => {
+    const minTeams = state.match.mode === 'ffa' ? 3 : 2;
+    const teams = Array.from({ length: Math.max(minTeams, Math.min(4, count)) }, (_, index) => {
       const existing = state.match.teams[index];
       return existing ? { ...existing } : { ...teamDefaults[index]!, insects: state.scheme.insectsPerTeam };
     });

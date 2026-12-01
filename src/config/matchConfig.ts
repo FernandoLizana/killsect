@@ -147,7 +147,7 @@ export function loadMatch(scheme = loadScheme()): MatchConfig {
   const data = record(read('killsect.match'));
   const teams = Array.isArray(data.teams) ? data.teams : [];
   const mode = choice(data.mode, ['classic', 'deathmatch', 'ffa'] as const, 'classic');
-  const teamCount = mode === 'classic' ? 2 : Math.max(2, Math.min(4, teams.length || 2));
+  const teamCount = mode === 'classic' ? 2 : Math.max(mode === 'ffa' ? 3 : 2, Math.min(4, teams.length || 2));
   const legacyPreset = choice(data.planetPreset, ['small', 'medium', 'large'] as const, defaultMatch.planetPreset);
   const levelId = typeof data.levelId === 'string' && isLevelId(data.levelId) ? data.levelId : legacyPreset;
   return {
